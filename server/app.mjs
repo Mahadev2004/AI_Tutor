@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
-import { readFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, extname, resolve, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer } from 'ws'
@@ -10,6 +10,7 @@ import { verifySiteToken, readCookie, sessionCookie } from './auth.mjs'
 import { generateText, ProviderError } from './provider.mjs'
 import { buildTutorInstruction, boundedHistory, effectiveMode, isSummaryRequest, progressReply } from './policy.mjs'
 import { attachLiveSession } from './live.mjs'
+import { loadDemoCurriculum } from './curriculum.mjs'
 
 const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
@@ -43,7 +44,13 @@ async function readJson(req) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
   catch { throw new AppError(400, 'INVALID_JSON', 'The request is not valid JSON.') }
 }
-function publicQuestion(q) { return { id: q.id, topic: q.topic, stem: q.stem, displayNumber: q.display_number ?? q.displayNumber, slot: q.slot, mode: q.mode || 'explain' } }
+function publicQuestion(q) {
+  const value = { id: q.id, topic: q.topic, stem: q.stem, displayNumber: q.display_number ?? q.displayNumber, slot: q.slot, mode: q.mode || 'explain' }
+  for (const key of ['bankId', 'section', 'questionType', 'context', 'contextTitle', 'options', 'sourceDocumentId', 'sourcePages', 'referenceStatus']) if (q[key] !== undefined) value[key] = q[key]
+  // The question list never contains answer keys, reference solutions or
+  // review notes that might themselves reveal an answer.
+  return value
+}
 function loopback(address) { return address === '::1' || address === '127.0.0.1' || address?.startsWith('::ffff:127.') }
 
 export function createApp({ config = loadConfig(), store: suppliedStore, textProvider = generateText, liveFactory = attachLiveSession } = {}) {
@@ -53,7 +60,14 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
   const tickets = new Map()
   const rates = new Map()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024, perMessageDeflate: false })
-  const demoQuestions = config.mode === 'demo' ? JSON.parse(readFileSync(resolve(config.root, 'data/tutor15_questions.json'), 'utf8')).questions : []
+  const curriculum = config.mode === 'demo' ? loadDemoCurriculum(config.root) : { questions: [], banks: [], sources: new Map() }
+  const demoQuestions = curriculum.questions
+  const seededDemoUsers = new Set()
+  function seedDemoUser(userId) {
+    if (config.mode !== 'demo' || seededDemoUsers.has(userId)) return
+    for (const question of demoQuestions) store.saveQuestion(userId, question)
+    seededDemoUsers.add(userId)
+  }
 
   function rate(key, limit = 40, window = 60_000) {
     const now = Date.now()
@@ -77,6 +91,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
     const token = readCookie(req)
     const session = token && store.getSession(token)
     if (!session || (config.mode === 'site' && !Array.isArray(session.questionIds))) throw new AppError(401, 'SIGN_IN_REQUIRED', 'Sign in to Cly before continuing.')
+    seedDemoUser(session.userId)
     return { ...session, token }
   }
   function questionAccess(session, questionId) {
@@ -105,7 +120,9 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
     if (method === 'GET' && path === '/health') return json(res, 200, publicConfig(config))
     if (method === 'GET' && path === '/session') {
       const token = readCookie(req)
-      return json(res, 200, sessionObject(token ? store.getSession(token) : null))
+      const session = token ? store.getSession(token) : null
+      if (session) seedDemoUser(session.userId)
+      return json(res, 200, sessionObject(session))
     }
     if (!['GET', 'POST'].includes(method)) throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
     if (method === 'POST') checkOrigin(req)
@@ -117,7 +134,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       if (!Object.hasOwn(profiles, body.profileId)) throw new AppError(400, 'INVALID_PROFILE', 'Choose one of the two demo profiles.')
       closeSession(readCookie(req))
       store.upsertUser({ id: body.profileId, displayName: profiles[body.profileId] })
-      for (const question of demoQuestions) store.saveQuestion(body.profileId, question)
+      seedDemoUser(body.profileId)
       const token = store.createSession(body.profileId)
       res.setHeader('set-cookie', sessionCookie(token, { secure: config.secureCookie, maxAge: 28800 }))
       return json(res, 200, sessionObject(store.getSession(token)))
@@ -142,7 +159,15 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       res.setHeader('set-cookie', sessionCookie('', { secure: config.secureCookie, maxAge: 0 }))
       return json(res, 200, { ok: true })
     }
-    if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion) })
+    if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion), banks: curriculum.banks })
+    const paperMatch = path.match(/^\/papers\/([a-z0-9-]{1,80})\/source$/)
+    if (method === 'GET' && paperMatch) {
+      const file = config.mode === 'demo' && curriculum.sources.get(paperMatch[1])
+      if (!file) throw new AppError(404, 'NOT_FOUND', 'This paper is not available in this session.')
+      const bytes = await readFile(file)
+      res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'inline; filename="CAT_2025_Slot_I_Full_Paper.pdf"', 'cache-control': 'private, no-store', 'content-length': bytes.length })
+      return res.end(bytes)
+    }
     if (method === 'GET' && path === '/progress') return json(res, 200, { progress: store.getProgress(session.userId) })
     if (method === 'POST' && path === '/progress') {
       const body = await readJson(req); keys(body, ['questionId', 'status'])

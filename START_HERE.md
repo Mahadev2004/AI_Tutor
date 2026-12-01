@@ -1,6 +1,6 @@
-# Start here · Cly voice tutor 1.1.0
+# Start here · Cly voice tutor 1.2.0
 
-Use Node.js 24 to test the original Cly orb/panel, the 15 demo questions, symbolic equations and Gemini voice locally. The website integration files load authorized Clymber questions and teaching material after they are installed in the complete host app.
+Use Node.js 24 to test the original Cly orb/panel, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. The website integration files load authorized Clymber questions and teaching material after they are installed in the complete host app.
 
 ## Windows: first run
 
@@ -24,6 +24,10 @@ No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini c
 ## First useful test
 
 Open **http://localhost:8787/test-cly.html** with the service running.
+
+For the new paper, open **http://localhost:8787/?bank=cat2025-slot1-full**, choose Aditi or Rohan, and select a section/question. Start with **QA Q47** (99 students), **DILR Q25** (B, 70%) or **VARC Q10** (D), then click the Cly orb. The full passage or set data is included automatically. Use **Open uploaded PDF** to compare the original source. VARC Q6, Q14 and Q16 are flagged for source review; do not use them as single-answer grading benchmarks.
+
+The paper is loaded as teaching context and reference solutions. It has not retrained Gemini. To test the older set, choose **Original 15-question trial** and follow these checks:
 
 - Open question 1, **Linear equations**, and click the Cly orb. Ask for a compact full solution; the reference answer is **18**.
 - Ask **“Why can b minus c be treated as one variable?”** Check that the explanation addresses that doubt.

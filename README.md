@@ -1,10 +1,21 @@
-# Cly tutor · voice pilot 1.1.0
+# Cly tutor · voice pilot 1.2.0
 
-Cly explains the current CAT QA question in text or voice, using the question and teaching material authorized by Clymber's backend. This repository includes a standalone 15-question test host and the integration files for the complete Clymber website.
+Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
 
-## What changed in 1.1.0
+## Uploaded full paper in 1.2.0
+
+Choose **CAT 2025 Slot I — full paper** in the **Test paper** selector, or open `http://localhost:8787/?bank=cat2025-slot1-full` after starting the service. Filter by VARC, DILR or QA, open a question and click the original Cly orb.
+
+- **68 source-numbered questions:** 24 VARC, 22 DILR and 22 QA, with options and complete shared passages/data sets.
+- **Source fidelity:** the original PDF is included and linked from each question. The two trade charts have accessible numeric tables. The source numbering is preserved, including the cases where the PDF groups reading passages before verbal questions.
+- **Reviewed reference explanations:** 65 references are ready for normal explanation checks. VARC **Q6, Q14 and Q16** carry source/key review notices; their supplied keys remain recorded but are not treated as unique verified answers.
+- **Separate progress:** the original 15-question IDs, conversations and understanding marks remain. The new paper uses distinct IDs. Existing signed-in demo sessions receive the paper on refresh.
+
+This is a reference-assisted teaching test, not a model-weight training job. Selecting a question supplies its relevant material to the current text/voice request. No fine-tuning, API credit usage or automatic grading is implied by importing the PDF. See [the paper review and suggested tests](docs/PAPER_REVIEW.md).
+
+## Retained from 1.1.0
 
 - **Website teaching material:** the integration reads Clymber's authored QA hints and solutions and available CAT QA option explanations through the website's existing server loaders. Material is refreshed when the question connection is opened or refreshed.
 - **Symbolic mathematics:** written explanations render fractions, powers, subscripts, roots and multiline equations with KaTeX. Voice can display an equation in the same conversation through `show_math` while explaining it naturally aloud. Displayed voice equations are saved with the assistant turn.
@@ -56,11 +67,11 @@ The original Cly export used Vertex AI and the complete site's dependencies. Thi
 
 ## Question and explanation behavior
 
-The standalone demo contains the original 15 QA references. Site mode instead receives the current question from the host after login, availability and entitlement checks. It is not restricted to the demo's question IDs.
+The standalone demo contains two independent test sets: the original 15 QA references and the uploaded full paper. Paper/section selectors, demo profiles and source-PDF links belong to this local test host. Site mode receives the current question from the website after login, availability and entitlement checks; it is not restricted to the demo's question IDs.
 
 Replies address the latest doubt, use one method and expand when asked. A hint remains a hint even if the learner requests a full solution. The host's current mode controls which answers, worked steps and source excerpts may enter the prompt. Cly may name a supplied source that supports its explanation; it must not claim to have read unavailable website notes or unrelated course pages.
 
-The supplied adapter covers **QA practice and submitted CAT QA review**. Figures requiring image interpretation, VARC, DILR and active-test assistance need their own reviewed host adapters. A figure asset is currently rejected rather than silently omitted.
+The supplied production adapter still covers **QA practice and submitted CAT QA review**. The full-paper demo's VARC/DILR support does not automatically extend that host adapter. Website VARC, DILR, active tests and untranscribed figure assets need their own reviewed host context. The uploaded paper's charts are explicitly transcribed, so its local questions have complete text/data evidence.
 
 ## Equation display
 
@@ -86,6 +97,8 @@ With the server running, open **http://localhost:8787/test-cly.html**. Use the c
 
 For question 1, ask for a compact full solution, then ask why `b − c` can be treated as one variable. Check the arithmetic and whether the reply addresses that step. In Gemini mode, ask Cly to display the equation while speaking, interrupt with a correction, and confirm that ending voice releases the microphone. Check that fractions and aligned equations are rendered symbolically and remain visible after reopening the saved conversation.
 
+That question 1 belongs to the **Original 15-question trial**. For the uploaded paper, try QA **Q47 (99 students)**, DILR **Q25 (B, 70%)** and VARC **Q10 (D)**. Ask a follow-up, challenge a step, request a simpler explanation and check the same flow by voice. **Q6/Q14/Q16** should disclose their ambiguity. See [how Cly appears on the real website](docs/WEBSITE_DISPLAY.md); the surrounding test host is not the deployed website UI.
+
 Use the two demo profiles to check separate saved conversations and explicit progress. The checklist's downloaded notes are your assessment; automated tests do not mark the explanations satisfactory.
 
 With the local service running, the separate acceptance runner is:
@@ -102,8 +115,11 @@ Additional checks:
 npm test
 npm run build
 npm run typecheck:integration
+npx playwright install chromium
 npm run test:browser
 ```
+
+The Chromium installation is needed only for the optional browser test suite. You can instead set `CLY_CHROMIUM_PATH` to an existing compatible Chromium executable.
 
 The integration typecheck uses declared contracts from the partial host export. It checks the real bridge/wrapper files but does not substitute for building the complete Clymber app. Browser tests use simulated model responses. `npm run check:api` is an optional model-metadata probe, not a generation or Live-voice test. See [TEST_REPORT.md](TEST_REPORT.md) for recorded results and limits.
 

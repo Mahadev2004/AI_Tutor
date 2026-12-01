@@ -39,7 +39,8 @@ try {
   const a = await request('/demo/login', null, { profileId: 'learner-a' })
   ok('Demo profile A signs in', a.status === 200 && a.data.profile?.displayName === 'Aditi')
   const questions = await request('/questions', a.cookie)
-  ok('All 15 question references are available', questions.data.questions?.length === 15)
+  ok('Original 15 and uploaded 68-question paper are available', questions.data.questions?.length === 83 && questions.data.questions.filter(question => question.bankId === 'tutor15').length === 15 && questions.data.questions.filter(question => question.bankId === 'cat2025-slot1-full').length === 68)
+  ok('Uploaded paper includes every section and flags source ambiguities', ['VARC', 'DILR', 'QA'].every(section => questions.data.questions.some(question => question.bankId === 'cat2025-slot1-full' && question.section === section)) && questions.data.banks?.find(bank => bank.id === 'cat2025-slot1-full')?.reviewNeeded === 3)
   const opened = await request('/conversations', a.cookie, { questionId: 'q01', newChat: true })
   ok('Question-specific chat opens', opened.status === 200 && opened.data.messages?.length === 0)
   const id = opened.data.conversation.id

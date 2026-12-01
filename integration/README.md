@@ -1,6 +1,6 @@
 # Connect the upgraded Cly tutor to Clymber
 
-The standalone app is a 15-question test host. The files in `nextjs/` connect the tutor to the **complete, signed-in Clymber website**, using its current question and authorized teaching material. They retain the original Cly entry and layout rather than installing the standalone demo page inside the site.
+The standalone app is a local test host containing the original 15-question trial and the uploaded 68-question paper. The files in `nextjs/` connect the tutor to the **complete, signed-in Clymber website**, using its current question and authorized teaching material. They retain the original Cly entry and layout rather than installing the standalone demo page inside the site.
 
 The supplied Cly export contains the question/companion interfaces, but not the complete authentication, database, content catalogue or a separate notes/CMS implementation. The adapter uses the existing question interfaces directly. The separate notes source must be bound in the real website. This repository update is not a deployment to Clymber.
 

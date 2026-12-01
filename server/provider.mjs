@@ -86,8 +86,18 @@ export async function generateText(config, { question, message, history = [], mo
 
 function mockReply(question, message, mode) {
   const prefix = '**Mock demonstration. This is a saved reference, not a Gemini response.**\n\n'
-  if (effectiveMode(question, mode) === 'hint') return prefix + 'Look for the repeated quantity or the constraint that connects the given values. This mock checks the hint flow; use Gemini mode to evaluate a real hint.'
+  if (effectiveMode(question, mode) === 'hint') {
+    const hint = question.referenceStatus === 'needs_review'
+      ? 'This item has a source ambiguity. Compare the supplied wording carefully and avoid assuming there is one verified answer.'
+      : question.section === 'VARC'
+        ? 'Find the relevant sentence or connecting phrase, then compare what each option adds, changes or leaves out.'
+        : question.section === 'DILR'
+          ? 'List the given constraints and identify one total or relation that connects them. Keep the chart row and column meanings clear.'
+          : 'Look for the repeated quantity or the constraint that connects the given values.'
+    return prefix + hint + ' This mock checks the hint flow; use Gemini mode to evaluate a real hint.'
+  }
   if (question.id === 'q01' && /why|difference|b\s*[-−]\s*c|combine|kyu/i.test(message)) return prefix + 'Both equations use b and c only through their difference, b − c. Calling it d leaves two unknown quantities, a and d. We can solve for those without finding b and c separately.'
   const steps = (question.solution_steps || []).map((step, i) => typeof step === 'string' ? `${i + 1}. ${step}` : `${i + 1}. ${step.explanation}${step.expression ? `\n   ${step.expression}` : ''}`).join('\n\n')
+  if (question.referenceStatus === 'needs_review') return prefix + `**Source review needed.** ${question.referenceNote || 'This question or its supplied key has an unresolved ambiguity.'}\n\n${steps}\n\nThe supplied key is not being treated as a unique verified answer.`
   return prefix + (steps ? `${steps}\n\n**Answer: ${question.answer || 'see the final step'}.**` : 'This host question has no reference solution in the test data. Connect Gemini to test its explanation.')
 }

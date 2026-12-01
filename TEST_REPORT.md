@@ -1,4 +1,4 @@
-# Cly voice tutor 1.1.0 — verification report
+# Cly voice tutor 1.2.0 — verification report
 
 Reviewed on 1 December 2026. Automated provider responses were simulated. These checks establish application behavior; they do not grade Gemini's real teaching quality or establish a deployment on clymber.in.
 
@@ -6,11 +6,11 @@ Reviewed on 1 December 2026. Automated provider responses were simulated. These 
 
 | Check | Result | What it establishes |
 | --- | --- | --- |
-| Unit and HTTP integration suite | **163 passed, 0 failed** | Existing account, storage, provider and audio coverage plus website-material authorization, math rendering, equation persistence and connection ordering. No external inference. |
+| Unit and HTTP integration suite | **174 passed, 0 failed** | Existing coverage plus full-paper completeness, source checksum, context/option delivery, review-status handling, source access and old-session preservation. No external inference. |
 | Frontend typecheck and production build | Passed | The standalone app compiles and builds. `npm run build` also checks the integration files. |
 | Next.js integration contract typecheck | Passed | Actual bridge, resolver, wrapper and client connection files compile against explicit host contracts taken from the partial original export; `skipLibCheck` is false. This is not a full website build. |
-| Chromium browser suite | **8 passed, 0 failed** | Original closed launcher, desktop/mobile layout, symbolic written replies, saved voice equations, profile separation, microphone cleanup and the separate manual checklist. All model/audio responses are simulated. |
-| Standalone acceptance runner | **11 checks passed** | The actual `server/index.mjs --mock` entry point supports the 15 references, saved exchanges, deduplication, explicit progress, summary, profile isolation and origin checks. A temporary local database was used. |
+| Chromium browser suite | **11 passed, 0 failed** | Existing launcher/voice checks plus full-paper selection, 24/22/22 section filters, VARC passage/review notices, DILR tables, mobile symbolic QA, paper-switch microphone cleanup and separate old history. Provider/audio responses are simulated. |
+| Standalone acceptance runner | **12 checks passed** | The actual `server/index.mjs --mock` entry point supports both test sets (15 + 68), all sections, source-review status, saved exchanges, progress, profile isolation and origin checks. A temporary local database was used. |
 | Desktop/mobile screenshots | Inspected | Formula layout, fractions, aligned steps, inline notation, restored composer and launcher checked at 1440 × 1000 and 390 × 844. |
 | Real Gemini text or voice | **Not run** | No user's key or physical microphone was used. Model access, pronunciation, recognition accuracy and latency still need the live local acceptance test. |
 | Complete Clymber website build/deployment | **Not run** | The supplied source is a partial export. The live website, authentication stack and CMS were not deployed or tested here. |
@@ -50,7 +50,15 @@ The browser suite uses Playwright 1.65.1 and Chromium 158.0.8127.0 with a fake m
 - Question connection exchanges are serialized so a delayed previous response cannot replace the current question's cookie. Logout invalidates queued opens.
 - Browser checks cover text/math persistence, profile changes, question changes during voice, microphone cleanup on failure and a manual checklist that starts entirely untested.
 
-The 163 automated tests consist of the original 120 checks, 4 additional live-relay checks, 8 teaching/math persistence checks, 10 rendering checks, 18 website material/bridge checks and 3 connection/selection checks.
+The 174 automated tests include the 163 checks from version 1.1.0, eight full-paper/reference checks and three added HTTP/session checks. The original 15-question records retain their IDs; the full paper has 68 distinct IDs.
+
+## Uploaded paper review
+
+All 68 source questions, their options and the supplied answer key were imported. All 22 QA and 22 DILR keys agree with independent mathematical/constraint checks. Of 24 VARC references, 21 were reviewed as usable and Q6, Q14 and Q16 remain explicitly flagged for source ambiguity. Their keys are preserved but excluded from the prompt's verified-answer field. See [PAPER_REVIEW.md](docs/PAPER_REVIEW.md) for details and verification limits.
+
+The 30-page PDF is byte-for-byte preserved and covered by a SHA-256 check. Shared reading passages and DILR caselets remain attached to every relevant question. The two tariff charts are supplied as visually checked text tables. Model weights were not trained, and no real provider inference was used to import or test the pack.
+
+Browser inspection also checked the standalone host's closed mobile rail clearance, ensuring long passages and tables stay outside the orb's widest curve. Tables scroll inside their own containers without widening the page. This host spacing change does not redesign the website tutor component.
 
 ## Repeating the checks
 
@@ -85,7 +93,7 @@ The runner writes test activity to the two demo profiles. In Gemini mode it skip
 
 Open `http://localhost:8787/test-cly.html`. Its twelve rows start as **Not tested** and remain under human control. Select a demo profile in the tutor and open the **Chat with Cly** orb.
 
-For question 1, whose reference answer is 18, ask why the repeated difference can be replaced by one variable. Request the written symbolic solution, then repeat in voice. Verify the expression is displayed clearly, the spoken explanation is natural, and the equation remains after ending voice and reloading. Try an English/Hindi/Hinglish follow-up and interrupt an explanation.
+In the Original 15-question trial, question 1 has reference answer 18. Ask why the repeated difference can be replaced by one variable. For the uploaded full paper, use QA Q47 (99), DILR Q25 (B, 70%) and VARC Q10 (D). Request a precise explanation, then repeat in voice. Verify symbolic expressions, natural speech and persistence. Try an English/Hindi/Hinglish follow-up and interruption. Check that Q6/Q14/Q16 acknowledge their source ambiguity.
 
 On the full website, verify that a change in an authorized hint or note is reflected after reopening the question, and that a learner without answer access cannot obtain hidden solution material. Connect the actual notes source before marking that assessment passed. Test the existing host theme, history/usage controls, active-attempt permissions and account logout there.
 

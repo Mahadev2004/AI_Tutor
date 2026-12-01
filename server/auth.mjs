@@ -93,6 +93,47 @@ export function normalizeQuestion(input) {
     if (!Number.isInteger(input.slot) || input.slot < 1 || input.slot > 20) throw new TypeError('Invalid slot.');
     result.slot = input.slot;
   }
+  const bankId = input.bankId ?? input.bank_id;
+  if (bankId !== undefined) {
+    if (typeof bankId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(bankId)) throw new TypeError('Invalid paper identifier.');
+    result.bankId = bankId;
+  }
+  if (input.section !== undefined) {
+    if (!['QA', 'VARC', 'DILR'].includes(input.section)) throw new TypeError('Invalid paper section.');
+    result.section = input.section;
+  }
+  const questionType = input.questionType ?? input.type;
+  if (questionType !== undefined) {
+    if (!['MCQ', 'TITA'].includes(questionType)) throw new TypeError('Invalid question type.');
+    result.questionType = questionType;
+  }
+  if (input.context !== undefined && input.context !== '') result.context = boundedString(input.context, 20_000);
+  const contextTitle = input.contextTitle ?? input.context_title;
+  if (contextTitle !== undefined && contextTitle !== '') result.contextTitle = boundedString(contextTitle, 160);
+  if (input.options !== undefined) {
+    if (!Array.isArray(input.options) || input.options.length > 8) throw new TypeError('Invalid question options.');
+    const labels = new Set();
+    result.options = input.options.map(option => {
+      if (!plainObject(option) || typeof option.label !== 'string' || !/^[A-H]$/.test(option.label) || labels.has(option.label)) throw new TypeError('Invalid option label.');
+      labels.add(option.label);
+      return { label: option.label, text: boundedString(option.text, 2_000) };
+    });
+  }
+  const sourcePages = input.sourcePages ?? input.source_pages;
+  if (sourcePages !== undefined) {
+    if (!Array.isArray(sourcePages) || sourcePages.length > 12 || sourcePages.some(page => !Number.isInteger(page) || page < 1 || page > 10_000)) throw new TypeError('Invalid source pages.');
+    result.sourcePages = [...new Set(sourcePages)].sort((a, b) => a - b);
+  }
+  const sourceDocumentId = input.sourceDocumentId ?? input.source_document_id;
+  if (sourceDocumentId !== undefined) {
+    if (typeof sourceDocumentId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(sourceDocumentId)) throw new TypeError('Invalid source document.');
+    result.sourceDocumentId = sourceDocumentId;
+  }
+  const referenceStatus = input.referenceStatus ?? input.reference_status;
+  if (referenceStatus !== undefined) {
+    if (!['reviewed', 'key_only', 'needs_review'].includes(referenceStatus)) throw new TypeError('Invalid reference status.');
+    result.referenceStatus = referenceStatus;
+  }
   const materials = normalizeTeachingMaterials(input.teaching_materials, mode);
   if (materials !== undefined) result.teaching_materials = materials;
   if (input.materials_status !== undefined) {
@@ -102,6 +143,13 @@ export function normalizeQuestion(input) {
   // A signed hint context must never carry a hidden answer key, even if the
   // host accidentally passes its entire resolved object to the signer.
   if (mode === 'explain') {
+    const referenceNote = input.referenceNote ?? input.reference_note;
+    if (referenceNote !== undefined && referenceNote !== '') result.referenceNote = boundedString(referenceNote, 4_000);
+    const providedAnswerKey = input.providedAnswerKey ?? input.answer_key;
+    if (providedAnswerKey !== undefined) {
+      if (typeof providedAnswerKey !== 'string' && (typeof providedAnswerKey !== 'number' || !Number.isFinite(providedAnswerKey))) throw new TypeError('Invalid provided answer key.');
+      result.providedAnswerKey = boundedString(String(providedAnswerKey), 200);
+    }
     if (input.answer !== undefined) {
       if (typeof input.answer !== 'string' && (typeof input.answer !== 'number' || !Number.isFinite(input.answer))) throw new TypeError('Invalid answer reference.');
       result.answer = boundedString(String(input.answer), 2_000);

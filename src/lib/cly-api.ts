@@ -2,7 +2,14 @@ import type { MathSnippet } from './math-types'
 export type Provider = 'gemini' | 'mock'
 export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string }
 export type Session = { authenticated: boolean; mode: 'demo' | 'site'; provider: Provider; profile?: { id: string; displayName: string } }
-export type Question = { id: string; topic: string; stem: string; displayNumber?: number; slot?: number }
+export type PaperSection = 'QA' | 'VARC' | 'DILR'
+export type TestBank = { id: string; title: string; description: string; sections: PaperSection[]; questionCount: number; reviewNeeded: number; sourceDocumentId?: string; sourcePageCount?: number }
+export type Question = {
+  id: string; topic: string; stem: string; displayNumber?: number; slot?: number
+  bankId?: string; section?: PaperSection; questionType?: 'MCQ' | 'TITA'
+  context?: string; contextTitle?: string; options?: Array<{ label: string; text: string }>
+  sourceDocumentId?: string; sourcePages?: number[]; referenceStatus?: 'reviewed' | 'key_only' | 'needs_review'
+}
 export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean; math?: MathSnippet[] }
 export type ProgressStatus = 'not_started' | 'in_progress' | 'understood' | 'needs_review'
 export type Progress = { totalQuestions: number; discussed: number; understood: number; needsReview: number; doubtsAsked: number; items: Array<{ questionId: string; topic: string; status: ProgressStatus; doubtsAsked: number; lastActivityAt: string | null }>; summary: string }

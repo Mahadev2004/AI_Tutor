@@ -1,4 +1,18 @@
-# Upgrade to Cly tutor 1.1.0
+# Upgrade to Cly tutor 1.2.0
+
+## New in 1.2.0: uploaded full-paper test
+
+The local host now includes the supplied CAT 2025 Slot I paper, all 68 questions, its answer key, full reading passages, data-set context and original worked explanations. The original 15-question trial remains separate. The paper, section and source-PDF controls belong only to the test host; this update does not replace the deployed Clymber interface.
+
+Update the checkout, run `npm ci` and `npm run build`, then restart the service. Open `http://localhost:8787/?bank=cat2025-slot1-full`, choose a demo profile and select a section. Existing demo sessions receive the new references on refresh, without deleting old conversation/progress records. No database reset is required.
+
+VARC Q6, Q14 and Q16 have explicit source-review notices. The supplied keys are preserved, but these items are not presented as uniquely verified answers. The other 65 questions have reviewed reference explanations. See [PAPER_REVIEW.md](docs/PAPER_REVIEW.md) for provenance, checks and useful test cases.
+
+The runtime supplies only the selected question's passage/data, options and references to each model session. This is not fine-tuning or model-weight training, and no real Gemini inference was run to import the paper. Real speech and teaching quality remain your live test.
+
+The closed mobile rail now has reserved space in the standalone host so long passages and tables stay readable. The Cly tutor component and website wrapper retain the existing interface. The next deployed-site screenshot can be used to check exact host styling; see [WEBSITE_DISPLAY.md](docs/WEBSITE_DISPLAY.md).
+
+## Previous upgrade: 1.1.0
 
 This release adds website teaching-material adapters and symbolic equation display, while restoring the original closed Cly orb/panel entry. The standalone 15-question host remains available for testing. Updating this repository does not deploy the changes to the live Clymber website.
 

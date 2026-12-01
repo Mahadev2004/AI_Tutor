@@ -209,9 +209,19 @@ After installing into the complete website:
 
 Automated tests and simulated browser voice do not establish real Gemini account access, teaching quality, pronunciation or a successful live Clymber deployment. See [TEST_REPORT.md](../TEST_REPORT.md) for the repository's recorded checks.
 
+## Homepage after student login
+
+Version 1.4.0 adds **`ClyDashboardMount`** for the signed-in homepage. It uses the same closed curved rail and purple **Need help?** orb, then opens an actual progress overview and last-doubt card. The student decides whether to continue that question, ask for a summary or make another request. The mount does not open the panel, microphone or a model reply automatically.
+
+Follow [DASHBOARD_INTEGRATION.md](../docs/DASHBOARD_INTEGRATION.md) for its additional installation table and source contract. Install the new dashboard bridge at **`/api/cly-dashboard-bridge`** on Next.js, alongside the existing question bridge. Bind **`site-dashboard-source.ts`** to the real authenticated overall-progress loader. That source is deliberately `undefined` in this partial export; unconfigured mode is explicitly labelled as tutor-only activity, and an installed loader failure is reported.
+
+Both context types use the updated shared **`connect-cly.ts`** queue and the same logout function. Mount one active Cly owner per view. The new question bridge saves an authorized `resumeRequest`; Continue rechecks it through the existing question authorization flow and uses the fresh question ID. The mount supports in-place resumption with **Back to progress**, or a host-owned navigation callback. Old records without a safe locator cannot be resumed automatically.
+
+Update the Node service as well as the UI and bridges. Dashboard conversations have their own scoped endpoints and storage; they do not create fake questions or increase question-doubt counts. The existing question-mode wrapper and its selected-text flow remain available.
+
 ## Data and progress scope
 
-The service keys questions, messages, transcripts and progress to the verified learner. Its summary covers tutor discussions and explicit progress choices; it is not an import of the user's entire Clymber history, CAT score or an automatic mastery judgment. A broader website progress summary needs a separate, authorized read-only adapter.
+The service keys questions, messages, transcripts and progress to the verified learner. Tutor activity covers discussions and explicit progress choices, not automatic mastery. Homepage Cly can additionally use a separately labelled website snapshot from the new authorized server-only loader. This is not an automatic import of all Clymber records: the complete host must bind that loader, identify its coverage and omit measurements it does not have.
 
 Keep `runtime/cly.sqlite` on a persistent volume. The pilot is a single-process service; multiple replicas need coordinated persistence and sessions. Raw microphone recordings and the Gemini key are not written to SQLite. Text, authorized context and microphone audio are sent to Google in real Gemini mode.
 

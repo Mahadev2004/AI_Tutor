@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import { normalizeMath, MATH_LIMITS } from './math.mjs';
+import { normalizeDashboardToolFacts } from './dashboard.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -169,6 +170,7 @@ function progressForTool(progress) {
     doubtsAsked: Number.isSafeInteger(item.doubtsAsked) && item.doubtsAsked >= 0 ? item.doubtsAsked : 0,
     lastActivityAt: typeof item.lastActivityAt === 'string' ? item.lastActivityAt.slice(0, 40) : null,
   })) : [];
+  if (progress.scope === 'dashboard') Object.assign(result, normalizeDashboardToolFacts(progress));
   return result;
 }
 

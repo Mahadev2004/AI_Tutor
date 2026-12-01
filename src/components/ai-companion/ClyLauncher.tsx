@@ -140,6 +140,7 @@ export function ClyLauncher({
   voiceConnecting = false,
   composerTop = null,
   voiceLevelRef,
+  showHelpLabel = false,
   className,
 }: {
   onClick: () => void
@@ -168,6 +169,8 @@ export function ClyLauncher({
   /** Viewport y of the composer's top edge, measured by the panel. */
   composerTop?: number | null
   className?: string
+  /** Home offers the original invitation immediately, without opening Cly. */
+  showHelpLabel?: boolean
 }) {
   const { hasAsked, width } = useClyPanel()
   // Both measurements the rail and the orb are placed against: how wide the
@@ -219,7 +222,7 @@ export function ClyLauncher({
   // window's top left and becomes its mark.
   const sidePanelOpen = open && docked
   const seamRight = sidePanelOpen ? orbRightOpen(panelWidth) : railWidth
-  const nudging = dwellReached && !hasAsked && !open
+  const nudging = !open && (showHelpLabel || (dwellReached && !hasAsked))
   const travel = 'transition-[top,right,width,height] duration-500 ease-out motion-reduce:transition-none'
 
   // In voice the orb is the conversation's centrepiece, so it is sized and

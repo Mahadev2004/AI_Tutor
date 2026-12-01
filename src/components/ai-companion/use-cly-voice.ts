@@ -4,7 +4,7 @@ import { updateTranscript, updateMathTranscript, cancelPendingMath, type Transcr
 import { api, type Progress } from '@/lib/cly-api'
 import { readMathSnippets } from '@/lib/math-types'
 
-export function useClyVoice({ conversationId, onEnded, onProgress }: { conversationId: string | null; onEnded: () => void; onProgress: (progress: Progress) => void }) {
+export function useClyVoice({ conversationId, conversationBase = '/conversations', onEnded, onProgress }: { conversationId: string | null; conversationBase?: '/conversations' | '/dashboard/conversations'; onEnded: () => void; onProgress: (progress: Progress) => void }) {
   const [state, setState] = useState<VoiceState>('idle')
   const [turns, setTurns] = useState<Transcript[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -41,11 +41,11 @@ export function useClyVoice({ conversationId, onEnded, onProgress }: { conversat
     })
     controller.current = session
     return () => { ++lifetime.current; session.stop(false); if (controller.current === session) controller.current = null }
-  }, [conversationId])
+  }, [conversationId, conversationBase])
   const start = useCallback((voice: string, language: string) => {
     if (!conversationId) return
     setTurns([]); setError(null)
-    void controller.current?.start(() => api<{ wsPath: string }>(`/conversations/${encodeURIComponent(conversationId)}/voice-ticket`, { method: 'POST', body: { voice, language } }))
-  }, [conversationId])
+    void controller.current?.start(() => api<{ wsPath: string }>(`${conversationBase}/${encodeURIComponent(conversationId)}/voice-ticket`, { method: 'POST', body: { voice, language } }))
+  }, [conversationId, conversationBase])
   return { state, turns, error, levelRef, start, end: () => controller.current?.stop(), sendText: (text: string) => controller.current?.sendText(text) ?? false, clearTurns: () => setTurns([]), clearError: () => setError(null) }
 }

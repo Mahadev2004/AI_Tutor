@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { History, X } from 'lucide-react'
-import { api, errorMessage, type PastConversation, type QuestionUsage } from '@/lib/cly-api'
+import { api, errorMessage, type PastConversation, type QuestionUsage, type DashboardUsage } from '@/lib/cly-api'
 
 const pill = 'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line-2 bg-paper px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-paper-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:cursor-not-allowed disabled:opacity-40'
 
@@ -26,8 +26,8 @@ function ClyDialog({ open, title, description, onClose, children }: { open: bool
   </dialog>
 }
 
-/** A question change, close, or unmount invalidates every in-flight read. */
-function useQuestionResource<T>(questionId: string | null, endpoint: string) {
+/** A scope change, close, or unmount invalidates every in-flight read. */
+function useScopedResource<T>(questionId: string | null, endpoint: string) {
   const [open, setOpen] = useState(false)
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(false)
@@ -43,7 +43,7 @@ function useQuestionResource<T>(questionId: string | null, endpoint: string) {
     const token = ++generation.current
     const controller = new AbortController(); abort.current = controller
     setLoading(true); setError(null); setData(null)
-    void api<T>(`${endpoint}?questionId=${encodeURIComponent(questionId)}`, { signal: controller.signal })
+    void api<T>(endpoint, { signal: controller.signal })
       .then(result => { if (generation.current === token && question.current === questionId) setData(result) })
       .catch(error => { if (generation.current === token && !controller.signal.aborted) setError(errorMessage(error)) })
       .finally(() => { if (generation.current === token) setLoading(false) })
@@ -52,13 +52,14 @@ function useQuestionResource<T>(questionId: string | null, endpoint: string) {
   return { open, setOpen, close, data, loading, error, retry: () => setRevision(value => value + 1), generation }
 }
 
-export function ClyPastChatsButton({ questionId, disabled, compact = false, onSelect }: { questionId: string | null; disabled: boolean; compact?: boolean; onSelect: (id: string, signal: AbortSignal) => Promise<boolean> }) {
-  const resource = useQuestionResource<{ conversations: PastConversation[] }>(questionId, '/conversations')
+export function ClyPastChatsButton({ questionId, disabled, compact = false, mode = 'question', onSelect }: { questionId: string | null; disabled: boolean; compact?: boolean; mode?: 'question' | 'dashboard'; onSelect: (id: string, signal: AbortSignal) => Promise<boolean> }) {
+  const dashboard = mode === 'dashboard'
+  const resource = useScopedResource<{ conversations: PastConversation[] }>(dashboard ? 'dashboard' : questionId, dashboard ? '/dashboard/conversations' : `/conversations?questionId=${encodeURIComponent(questionId ?? '')}`)
   const [selecting, setSelecting] = useState<string | null>(null)
   const selectionAbort = useRef<AbortController | null>(null)
   const close = useCallback(() => { selectionAbort.current?.abort(); resource.close() }, [resource.close])
   useEffect(() => { if (!resource.open) setSelecting(null) }, [resource.open])
-  useEffect(() => () => { selectionAbort.current?.abort() }, [questionId])
+  useEffect(() => () => { selectionAbort.current?.abort() }, [questionId, mode])
   async function select(id: string) {
     if (selecting || disabled) return
     const token = resource.generation.current
@@ -72,22 +73,23 @@ export function ClyPastChatsButton({ questionId, disabled, compact = false, onSe
     resource.close()
   }
   return <>
-    <button type="button" onClick={() => resource.setOpen(true)} disabled={disabled || !questionId} className={`${pill}${compact ? ' !px-2' : ''}`}><History aria-hidden="true" className="size-3.5" />Past chats</button>
-    <ClyDialog open={resource.open} onClose={close} title="Past chats" description="Your saved conversations for this question. Select one to continue.">
+    <button type="button" onClick={() => resource.setOpen(true)} disabled={disabled || (!dashboard && !questionId)} className={`${pill}${compact ? ' !px-2' : ''}`}><History aria-hidden="true" className="size-3.5" />Past chats</button>
+    <ClyDialog open={resource.open} onClose={close} title="Past chats" description={dashboard ? "Your saved progress conversations. Select one to continue." : "Your saved conversations for this question. Select one to continue."}>
       {resource.loading ? <p role="status" className="px-5 py-8 text-center text-sm text-ink-muted">Loading past chats…</p> : null}
       {resource.error ? <div role="alert" className="space-y-3 p-5"><p className="text-sm text-rose-ink">{resource.error}</p><button type="button" onClick={resource.retry} className="cly-chip">Try loading again</button></div> : null}
-      {resource.data && !resource.data.conversations.length ? <p className="px-5 py-8 text-center text-sm text-ink-muted">No past chats yet. Your conversations for this question will appear here.</p> : null}
+      {resource.data && !resource.data.conversations.length ? <p className="px-5 py-8 text-center text-sm text-ink-muted">No past chats yet. Your saved {dashboard ? 'progress conversations' : 'conversations for this question'} will appear here.</p> : null}
       {resource.data?.conversations.length ? <ul className="divide-y divide-line">{resource.data.conversations.map(chat => <li key={chat.id}><button type="button" disabled={Boolean(selecting) || disabled} onClick={() => void select(chat.id)} className="flex w-full flex-col gap-2 px-5 py-4 text-left transition-colors hover:bg-paper-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo disabled:cursor-wait disabled:opacity-50"><span className="line-clamp-2 break-words text-sm leading-6">{chat.preview || 'Conversation without messages'}</span><span className="text-xs leading-5 text-ink-muted">{new Date(chat.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} · {chat.messageCount} messages{selecting === chat.id ? ' · Opening…' : ''}</span></button></li>)}</ul> : null}
     </ClyDialog>
   </>
 }
 
-export function ClyUsageButton({ questionId, disabled }: { questionId: string | null; disabled: boolean }) {
-  const resource = useQuestionResource<{ usage: QuestionUsage }>(questionId, '/usage')
+export function ClyUsageButton({ questionId, disabled, mode = 'question' }: { questionId: string | null; disabled: boolean; mode?: 'question' | 'dashboard' }) {
+  const dashboard = mode === 'dashboard'
+  const resource = useScopedResource<{ usage: QuestionUsage | DashboardUsage }>(dashboard ? 'dashboard' : questionId, dashboard ? '/dashboard/usage' : `/usage?questionId=${encodeURIComponent(questionId ?? '')}`)
   const usage = resource.data?.usage
   return <>
-    <button type="button" disabled={disabled || !questionId} onClick={() => resource.setOpen(true)} className="shrink-0 rounded-sm font-medium text-indigo underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40">Usage</button>
-    <ClyDialog open={resource.open} onClose={resource.close} title="Usage" description="Recorded activity for this question">
+    <button type="button" disabled={disabled || (!dashboard && !questionId)} onClick={() => resource.setOpen(true)} className="shrink-0 rounded-sm font-medium text-indigo underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40">Usage</button>
+    <ClyDialog open={resource.open} onClose={resource.close} title="Usage" description={dashboard ? "Recorded activity in Cly home" : "Recorded activity for this question"}>
       {resource.loading ? <p role="status" className="px-5 py-8 text-center text-sm text-ink-muted">Loading usage…</p> : null}
       {resource.error ? <div role="alert" className="space-y-3 p-5"><p className="text-sm text-rose-ink">{resource.error}</p><button type="button" onClick={resource.retry} className="cly-chip">Try loading again</button></div> : null}
       {usage ? <div className="space-y-4 p-5"><dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-3 text-sm"><dt>Saved conversations</dt><dd className="text-right font-semibold tabular-nums">{usage.conversations}</dd><dt>Your messages</dt><dd className="text-right font-semibold tabular-nums">{usage.learnerMessages}</dd><dt>Text replies</dt><dd className="text-right font-semibold tabular-nums">{usage.textReplies}</dd><dt>Voice replies</dt><dd className="text-right font-semibold tabular-nums">{usage.voiceReplies}</dd></dl><p className="border-t border-line pt-4 text-xs leading-5 text-ink-muted">These counts show saved activity in this tutor. They do not show API charges, remaining credits or your Clymber plan allowance.</p></div> : null}

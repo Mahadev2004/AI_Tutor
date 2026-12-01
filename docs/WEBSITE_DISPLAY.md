@@ -1,15 +1,23 @@
-# How Cly appears on the real website · 1.3.0
+# How Cly appears on the real website · 1.4.0
 
-Cly remains a companion beside the question the learner has opened. The three supplied screenshots—closed edge orb, empty panel and conversation—now guide the component's presentation. The standalone paper-testing page runs that component before integration; it is not a replacement for the full Clymber dashboard.
+Cly is available on the signed-in homepage and beside the question the learner has opened. The supplied screenshots—closed edge orb, empty panel and conversation—guide the component's presentation. The local Dashboard/Practice pages run that component before integration; they are not a replacement for the full Clymber dashboard.
+
+## Homepage after student login
+
+The homepage keeps the same curved right-edge rail and purple **Need help?** orb shown in the latest screenshot. It starts closed, with that label immediately visible. Opening it shows **Your progress**, the learner's recorded progress overview and their last doubt. No microphone or spoken response starts automatically.
+
+The learner chooses **Continue last doubt**, **Summarize my progress**, **What should I work on next?**, or **Ask something else**. Continue rechecks question access and opens the existing conversation; **Back to progress** returns to the homepage flow. The opening view does not reveal a previous solution. Homepage chats have their own saved history, feedback, retry and Usage.
+
+The local demo explicitly reports activity saved in Cly. On the real website, `ClyDashboardMount` can also use the host's authenticated overall-progress snapshot after `site-dashboard-source.ts` is bound. Missing measurements are not shown as zero, partial sources are labelled, and understanding marks remain self-reported. See [the homepage integration guide](DASHBOARD_INTEGRATION.md).
 
 ## What matches the screenshots
 
-| Part | Version 1.3.0 behavior |
+| Part | Version 1.4.0 behavior |
 | --- | --- |
 | Typography and color | Montserrat, the bright `#5036ff` violet, a white panel and pale learner-message bubbles. The standalone font is served locally. |
-| Closed entry | The original orb asset and curved edge rail. The existing “Need help?” nudge appears after three minutes on a question, while closed and before the learner has asked. |
+| Closed entry | The original orb asset and curved edge rail. Homepage shows “Need help?” immediately; the existing question-page nudge still appears after three minutes while closed and before the learner has asked. |
 | Panel geometry | Existing panel widths, responsive breakpoints, desktop offsets, orb size, padding and compact composer. The screenshot's enlarged display scale is not used to inflate the component. |
-| Header | Cly, a compact question label, Past chats, New chat and Close. The local demo uses `Question N`; the website supplies its own question label. |
+| Header | Cly, `Your progress` on the homepage or a compact question label, Past chats, New chat and Close. The website supplies its own question label. |
 | Empty explanation view | “What would you like help with?” and the three screenshot-aligned prompts listed below. |
 | Conversation | Right-aligned learner bubbles, readable tutor text and symbolic equations, feedback, eligible Try again and follow-up chips. |
 | Composer/footer | One compact text input, Enter-to-send, the violet voice button, the existing accuracy reminder and Usage. |
@@ -35,7 +43,7 @@ The wrapper keeps the host's availability/entitlement checks, dashboard panel st
 
 ## Try it locally at desktop and mobile sizes
 
-Start the service and open **http://localhost:8787/test-cly.html**. Expand **Preview the website-style Cly panel at desktop and mobile sizes** and choose a **Preview size**:
+Start the service and open **http://localhost:8787/test-cly.html**. Expand **Preview the website-style Cly panel at desktop and mobile sizes**, choose **After login · Dashboard** or **Question · Practice**, then a **Preview size**:
 
 | Preset | Viewport |
 | --- | --- |
@@ -48,7 +56,7 @@ Choose Aditi or Rohan inside the frame and open the orb. Test the empty panel, a
 
 The panel is clean by default. Select **Show testing controls** outside Cly, or open `/?controls=test`, to add progress marks, language/voice selectors and the extra Send button. The older `/?preview=site` URL still starts clean. You can ask “How am I doing?” without enabling extra controls.
 
-The **Try your tutor** heading, demo profiles, **Test paper** selector, section filter, original 15 questions and uploaded 68-question paper belong only to this test host. Their passages, tables and references supply question context; they do not train model weights. These controls and banks are not the page to embed on the real website.
+The local **Dashboard/Practice** switch, demo profiles, **Test paper** selector, section filter, original 15 questions and uploaded 68-question paper belong only to this test host. Their passages, tables and references supply question context; they do not train model weights. These controls and banks are not the page to embed on the real website.
 
 ## Integration still required
 

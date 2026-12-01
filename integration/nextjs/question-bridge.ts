@@ -6,6 +6,8 @@ export type ClyQuestionRequest =
   | { domain: 'CAT'; mockId: string; questionNumber: number }
 export type ClyBridgeQuestion = {
   id: string; topic: string; stem: string; mode: 'hint' | 'explain'
+  /** Reauthorize this locator before resuming from the dashboard. It grants no access by itself. */
+  resumeRequest: ClyQuestionRequest
   answer?: string; solution_steps?: string[]
   teaching_materials: ClyTeachingMaterial[]
   /** Availability of additional site notes, separate from the question's authored hints/solution. */
@@ -81,7 +83,7 @@ export function createClyBridgeResolver<User extends { id: string }>(dependencie
         source.contentUnitId, source.attemptId, source.contentFingerprint, mode, materials, notes.status,
       ])).digest('hex').slice(0, 40),
       topic: checkedText(source.topic, 160), stem: checkedText(lines.join('\n\n'), 12_000),
-      mode, teaching_materials: materials, materials_status: notes.status,
+      mode, resumeRequest: request, teaching_materials: materials, materials_status: notes.status,
     }
     if (mode === 'explain') {
       if (evidence.canonicalAnswer) question.answer = checkedText(evidence.canonicalAnswer, 2_000)

@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeQuestion, safeId } from './auth.mjs';
 import { normalizeMath } from './math.mjs';
+import { normalizeDashboardContext, normalizeResumeRequest } from './dashboard.mjs';
 
 export class StoreError extends Error {
   constructor(message = 'That item was not found.', { status = 404, code = 'NOT_FOUND' } = {}) {
@@ -89,6 +90,33 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       FOREIGN KEY(conversation_id,user_id) REFERENCES cly_conversations(id,user_id) ON DELETE CASCADE,
       FOREIGN KEY(message_id) REFERENCES cly_messages(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS cly_dashboard_conversations (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+      UNIQUE(id,user_id), FOREIGN KEY(user_id) REFERENCES cly_users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS cly_dashboard_owner ON cly_dashboard_conversations(user_id,created_at DESC);
+    CREATE TABLE IF NOT EXISTS cly_dashboard_messages (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+      sequence INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('USER','ASSISTANT')),
+      content_markdown TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('TEXT','VOICE','SUMMARY')),
+      interrupted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+      math_json TEXT NOT NULL DEFAULT '[]', feedback TEXT CHECK(feedback IN ('up','down')),
+      UNIQUE(conversation_id,sequence),
+      FOREIGN KEY(conversation_id,user_id) REFERENCES cly_dashboard_conversations(id,user_id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS cly_dashboard_turn_results (
+      user_id TEXT NOT NULL, conversation_id TEXT NOT NULL, client_turn_id TEXT NOT NULL,
+      result_json TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY(user_id,conversation_id,client_turn_id),
+      FOREIGN KEY(conversation_id,user_id) REFERENCES cly_dashboard_conversations(id,user_id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS cly_dashboard_reply_retries (
+      user_id TEXT NOT NULL, conversation_id TEXT NOT NULL, client_turn_id TEXT NOT NULL,
+      message_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY(user_id,conversation_id,client_turn_id),
+      FOREIGN KEY(conversation_id,user_id) REFERENCES cly_dashboard_conversations(id,user_id) ON DELETE CASCADE,
+      FOREIGN KEY(message_id) REFERENCES cly_dashboard_messages(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS cly_sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, scope_json TEXT,
       FOREIGN KEY(user_id) REFERENCES cly_users(id) ON DELETE CASCADE
@@ -103,6 +131,9 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
     // Old sessions have no proven scope. Reauthenticate instead of silently
     // granting a site user access to every historical imported reference.
     db.exec('DELETE FROM cly_sessions');
+  }
+  if (!db.prepare('PRAGMA table_info(cly_sessions)').all().some((column) => column.name === 'dashboard_json')) {
+    db.exec('ALTER TABLE cly_sessions ADD COLUMN dashboard_json TEXT');
   }
 
   // Existing messages predate the trusted hint marker. Keep their default
@@ -145,6 +176,16 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
   }
   function requireConversation(userId, conversationId) {
     const row = ownConversation(userId, conversationId);
+    if (!row) throw new StoreError();
+    return row;
+  }
+  function ownDashboardConversation(userId, conversationId) {
+    identity(userId); itemId(conversationId);
+    const row = query('SELECT id FROM cly_dashboard_conversations WHERE user_id=? AND id=?', userId, conversationId);
+    return row ? { id: row.id, kind: 'dashboard', questionId: null } : null;
+  }
+  function requireDashboardConversation(userId, conversationId) {
+    const row = ownDashboardConversation(userId, conversationId);
     if (!row) throw new StoreError();
     return row;
   }
@@ -193,12 +234,21 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       return all('SELECT reference_json FROM cly_questions WHERE user_id=? ORDER BY rowid', userId).map((row) => JSON.parse(row.reference_json));
     },
     getQuestion: ownQuestion,
-    openConversation(userId, questionId, { newChat = false } = {}) {
-      input(typeof newChat === 'boolean');
+    openConversation(userId, questionId, { newChat = false, resumeLastDoubt = false } = {}) {
+      input(typeof newChat === 'boolean' && typeof resumeLastDoubt === 'boolean' && !(newChat && resumeLastDoubt));
       const question = ownQuestion(userId, questionId);
       if (!question) throw new StoreError();
       return transaction(() => {
-        if (!newChat) {
+        if (resumeLastDoubt) {
+          // The host has reauthorized this exact question. Continue its last
+          // visible learner doubt, not an unrelated newer empty New chat.
+          const last = query(`SELECT c.id,c.question_id FROM cly_messages m
+            JOIN cly_conversations c ON c.id=m.conversation_id AND c.user_id=m.user_id
+            WHERE c.user_id=? AND c.question_id=? AND m.role='USER' AND m.mode IN ('TEXT','VOICE')
+            AND (?=0 OR m.hint_only=1) ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1`,
+            userId, questionId, question.mode === 'hint' ? 1 : 0);
+          if (last) return { id: last.id, questionId: last.question_id };
+        } else if (!newChat) {
           // Continuing a restored chat makes it the active conversation again.
           // A newly opened empty chat still wins over older saved activity.
           const current = query(`SELECT c.id,c.question_id FROM cly_conversations c
@@ -343,6 +393,124 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       summary += ' Understanding is self-reported; this is not a test score or a summary of all your activity on Clymber.';
       return { totalQuestions: items.length, discussed, understood, needsReview, doubtsAsked, items, summary };
     },
+    /** Metadata only; a saved locator must be authorized by the host again. */
+    getLastDoubt(userId, { mode = 'site' } = {}) {
+      requireUser(userId);
+      const row = query(`SELECT m.conversation_id,m.sequence,m.created_at,m.interrupted,c.question_id,q.reference_json,p.status
+        FROM cly_messages m JOIN cly_conversations c ON c.id=m.conversation_id AND c.user_id=m.user_id
+        JOIN cly_questions q ON q.id=c.question_id AND q.user_id=c.user_id
+        LEFT JOIN cly_progress p ON p.question_id=q.id AND p.user_id=q.user_id
+        WHERE m.user_id=? AND m.role='USER' AND m.mode IN ('TEXT','VOICE')
+        ORDER BY m.created_at DESC,m.rowid DESC LIMIT 1`, userId);
+      if (!row) return null;
+      const question = JSON.parse(row.reference_json);
+      const answer = query(`SELECT COALESCE(MAX(interrupted),0) AS interrupted FROM cly_messages
+        WHERE user_id=? AND conversation_id=? AND role='ASSISTANT' AND sequence>?
+        AND sequence<COALESCE((SELECT MIN(sequence) FROM cly_messages WHERE user_id=? AND conversation_id=? AND role='USER' AND sequence>?),9223372036854775807)`,
+        userId, row.conversation_id, row.sequence, userId, row.conversation_id, row.sequence);
+      let resume = null;
+      if (mode === 'demo') resume = { kind: 'demo', questionId: row.question_id };
+      else if (question.resumeRequest) {
+        try { resume = { kind: 'site', request: normalizeResumeRequest(question.resumeRequest) }; } catch { /* Legacy locators cannot grant access. */ }
+      }
+      const number = question.displayNumber ?? question.resumeRequest?.questionNumber ?? (question.resumeRequest?.domain === 'QA' ? question.resumeRequest.questionIndex + 1 : undefined);
+      return { topic: question.topic, label: number ? `Question ${number}` : question.topic, lastActivityAt: iso(row.created_at),
+        status: row.status ?? 'not_started', interrupted: Boolean(row.interrupted || answer.interrupted), resume };
+    },
+    openDashboardConversation(userId, { newChat = false } = {}) {
+      requireUser(userId); input(typeof newChat === 'boolean');
+      return transaction(() => {
+        if (!newChat) {
+          const current = query(`SELECT c.id FROM cly_dashboard_conversations c WHERE c.user_id=?
+            ORDER BY MAX(c.created_at,COALESCE((SELECT MAX(m.created_at) FROM cly_dashboard_messages m
+              WHERE m.user_id=c.user_id AND m.conversation_id=c.id),c.created_at)) DESC,c.rowid DESC LIMIT 1`, userId);
+          if (current) return { id: current.id, kind: 'dashboard', questionId: null };
+        }
+        const id = randomUUID();
+        run('INSERT INTO cly_dashboard_conversations(id,user_id,created_at) VALUES(?,?,?)', id, userId, now());
+        return { id, kind: 'dashboard', questionId: null };
+      });
+    },
+    getDashboardConversation: ownDashboardConversation,
+    listDashboardConversations(userId) {
+      requireUser(userId);
+      return all(`SELECT c.id,c.created_at,MAX(m.created_at) AS updated_at,COUNT(m.id) AS message_count,
+        (SELECT content_markdown FROM cly_dashboard_messages preview WHERE preview.user_id=c.user_id AND preview.conversation_id=c.id ORDER BY sequence LIMIT 1) AS preview
+        FROM cly_dashboard_conversations c JOIN cly_dashboard_messages m ON m.conversation_id=c.id AND m.user_id=c.user_id
+        WHERE c.user_id=? GROUP BY c.id ORDER BY updated_at DESC,c.rowid DESC LIMIT 40`, userId)
+        .map(row => ({ id: row.id, kind: 'dashboard', questionId: null, createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), preview: row.preview.replace(/\s+/gu, ' ').slice(0, 160), messageCount: row.message_count }));
+    },
+    getDashboardUsage(userId) {
+      requireUser(userId);
+      const counts = query(`SELECT COUNT(DISTINCT conversation_id) AS conversations,
+        COALESCE(SUM(role='USER'),0) AS learnerMessages,COALESCE(SUM(role='ASSISTANT'),0) AS tutorMessages,
+        COALESCE(SUM(role='ASSISTANT' AND mode='TEXT'),0) AS textReplies,
+        COALESCE(SUM(role='ASSISTANT' AND mode='VOICE'),0) AS voiceReplies
+        FROM cly_dashboard_messages WHERE user_id=?`, userId);
+      return { scope: 'dashboard', questionId: null, ...counts };
+    },
+    listDashboardMessages(userId, conversationId) {
+      requireDashboardConversation(userId, conversationId);
+      return all('SELECT * FROM cly_dashboard_messages WHERE user_id=? AND conversation_id=? ORDER BY sequence', userId, conversationId).map(message);
+    },
+    appendDashboardMessage(userId, conversationId, { role, contentMarkdown, mode = 'TEXT', interrupted = false, math = [] }) {
+      requireDashboardConversation(userId, conversationId);
+      input(role === 'USER' || role === 'ASSISTANT', 'Invalid message role.');
+      let checkedMath;
+      try { checkedMath = normalizeMath(math); } catch { throw new StoreError('Invalid symbolic equation.', { status: 400, code: 'INVALID_INPUT' }); }
+      input(role === 'ASSISTANT' || checkedMath.length === 0, 'Only tutor messages can contain displayed equations.');
+      input(typeof contentMarkdown === 'string' && (contentMarkdown.trim().length > 0 || checkedMath.length > 0) && contentMarkdown.length <= 24_000
+        && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(contentMarkdown), 'Invalid message.');
+      input(MODES.has(mode) && typeof interrupted === 'boolean');
+      const id = randomUUID(); const time = now();
+      const sequence = query('SELECT COALESCE(MAX(sequence),0)+1 AS next FROM cly_dashboard_messages WHERE user_id=? AND conversation_id=?', userId, conversationId).next;
+      run('INSERT INTO cly_dashboard_messages(id,user_id,conversation_id,sequence,role,content_markdown,mode,interrupted,created_at,math_json) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        id, userId, conversationId, sequence, role, contentMarkdown.trim(), mode, interrupted ? 1 : 0, time, JSON.stringify(checkedMath));
+      return { id, role, contentMarkdown: contentMarkdown.trim(), mode, createdAt: iso(time), ...(interrupted ? { interrupted: true } : {}), ...(checkedMath.length ? { math: checkedMath } : {}) };
+    },
+    getDashboardTurnResult(userId, conversationId, clientTurnId) {
+      requireDashboardConversation(userId, conversationId); itemId(clientTurnId);
+      const row = query('SELECT result_json FROM cly_dashboard_turn_results WHERE user_id=? AND conversation_id=? AND client_turn_id=?', userId, conversationId, clientTurnId);
+      return row ? JSON.parse(row.result_json) : null;
+    },
+    commitDashboardTurn(userId, conversationId, clientTurnId, { userText, assistantText, mode = 'TEXT' }) {
+      requireDashboardConversation(userId, conversationId); itemId(clientTurnId); input(mode === 'TEXT' || mode === 'SUMMARY');
+      return transaction(() => {
+        if (store.getDashboardTurnResult(userId, conversationId, clientTurnId)) return;
+        const user = store.appendDashboardMessage(userId, conversationId, { role: 'USER', contentMarkdown: userText, mode });
+        const assistant = store.appendDashboardMessage(userId, conversationId, { role: 'ASSISTANT', contentMarkdown: assistantText, mode });
+        run('INSERT INTO cly_dashboard_turn_results(user_id,conversation_id,client_turn_id,result_json,created_at) VALUES(?,?,?,?,?)', userId, conversationId, clientTurnId, JSON.stringify({ userMessageId: user.id, assistantMessageId: assistant.id }), now());
+      });
+    },
+    setDashboardFeedback(userId, conversationId, messageId, rating) {
+      requireDashboardConversation(userId, conversationId); itemId(messageId); input(rating === null || rating === 'up' || rating === 'down', 'Invalid reply feedback.');
+      if (!query("SELECT id FROM cly_dashboard_messages WHERE user_id=? AND conversation_id=? AND id=? AND role='ASSISTANT'", userId, conversationId, messageId)) throw new StoreError();
+      run('UPDATE cly_dashboard_messages SET feedback=? WHERE user_id=? AND conversation_id=? AND id=?', rating, userId, conversationId, messageId);
+      return { messageId, feedback: rating };
+    },
+    getDashboardRetryTarget(userId, conversationId) {
+      requireDashboardConversation(userId, conversationId);
+      const [answer, request] = all('SELECT * FROM cly_dashboard_messages WHERE user_id=? AND conversation_id=? ORDER BY sequence DESC LIMIT 2', userId, conversationId);
+      if (!answer || !request || answer.role !== 'ASSISTANT' || request.role !== 'USER' || answer.mode !== 'TEXT' || request.mode !== 'TEXT' || answer.interrupted || request.interrupted) return null;
+      return { messageId: answer.id, userMessageId: request.id, message: request.content_markdown };
+    },
+    getDashboardReplyRetry(userId, conversationId, clientTurnId) {
+      requireDashboardConversation(userId, conversationId); itemId(clientTurnId);
+      return query('SELECT message_id AS messageId FROM cly_dashboard_reply_retries WHERE user_id=? AND conversation_id=? AND client_turn_id=?', userId, conversationId, clientTurnId) ?? null;
+    },
+    commitDashboardReplyRetry(userId, conversationId, clientTurnId, messageId, assistantText) {
+      requireDashboardConversation(userId, conversationId); itemId(clientTurnId); itemId(messageId);
+      input(typeof assistantText === 'string' && assistantText.trim() && assistantText.length <= 24_000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(assistantText), 'Invalid reply.');
+      return transaction(() => {
+        const replay = store.getDashboardReplyRetry(userId, conversationId, clientTurnId);
+        if (replay) { input(replay.messageId === messageId, 'Retry identifier already used.'); return; }
+        const target = store.getDashboardRetryTarget(userId, conversationId);
+        if (!target || target.messageId !== messageId) throw new StoreError('Only the latest completed text reply can be tried again.', { status: 409, code: 'RETRY_UNAVAILABLE' });
+        const time = now();
+        run("UPDATE cly_dashboard_messages SET content_markdown=?,math_json='[]',feedback=NULL,created_at=? WHERE user_id=? AND conversation_id=? AND id=?", assistantText.trim(), time, userId, conversationId, messageId);
+        run('INSERT INTO cly_dashboard_reply_retries(user_id,conversation_id,client_turn_id,message_id,created_at) VALUES(?,?,?,?,?)', userId, conversationId, clientTurnId, messageId, time);
+      });
+    },
     getTurnResult(userId, conversationId, clientTurnId) {
       if (!ownConversation(userId, conversationId)) return null;
       itemId(clientTurnId);
@@ -372,21 +540,26 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
         return { messages: store.listMessages(userId, conversationId), progress: store.getProgress(userId) };
       });
     },
-    createSession(userId, { ttlSeconds = 28_800, questionIds = null } = {}) {
+    createSession(userId, { ttlSeconds = 28_800, questionIds = null, dashboardContext = null } = {}) {
       requireUser(userId);
       input(Number.isInteger(ttlSeconds) && ttlSeconds > 0 && ttlSeconds <= 86_400, 'Invalid session lifetime.');
       input(questionIds === null || (Array.isArray(questionIds) && questionIds.length <= 15 && new Set(questionIds).size === questionIds.length), 'Invalid session question scope.');
       if (questionIds !== null) for (const questionId of questionIds) { if (!ownQuestion(userId, questionId)) throw new StoreError(); }
+      let dashboard = null;
+      if (dashboardContext !== null) {
+        input(Array.isArray(questionIds) && questionIds.length === 0, 'Dashboard and question capabilities cannot be mixed.');
+        try { dashboard = normalizeDashboardContext(dashboardContext, { checkFreshness: false }); } catch { throw new StoreError('Invalid dashboard context.', { status: 400, code: 'INVALID_INPUT' }); }
+      }
       purgeExpired();
       const token = randomBytes(32).toString('base64url');
-      run('INSERT INTO cly_sessions(token_hash,user_id,expires_at,scope_json) VALUES(?,?,?,?)', hash(token), userId, now() + ttlSeconds * 1000, questionIds === null ? null : JSON.stringify(questionIds));
+      run('INSERT INTO cly_sessions(token_hash,user_id,expires_at,scope_json,dashboard_json) VALUES(?,?,?,?,?)', hash(token), userId, now() + ttlSeconds * 1000, questionIds === null ? null : JSON.stringify(questionIds), dashboard ? JSON.stringify(dashboard) : null);
       return token;
     },
     getSession(token) {
       if (typeof token !== 'string' || !SESSION_TOKEN.test(token)) return null;
-      const row = query(`SELECT s.user_id,u.display_name,s.expires_at,s.scope_json FROM cly_sessions s JOIN cly_users u ON u.id=s.user_id
+      const row = query(`SELECT s.user_id,u.display_name,s.expires_at,s.scope_json,s.dashboard_json FROM cly_sessions s JOIN cly_users u ON u.id=s.user_id
         WHERE s.token_hash=? AND s.expires_at>?`, hash(token), now());
-      return row ? { userId: row.user_id, displayName: row.display_name, expiresAt: row.expires_at, questionIds: row.scope_json === null ? null : JSON.parse(row.scope_json) } : null;
+      return row ? { userId: row.user_id, displayName: row.display_name, expiresAt: row.expires_at, questionIds: row.scope_json === null ? null : JSON.parse(row.scope_json), ...(row.dashboard_json ? { dashboard: JSON.parse(row.dashboard_json) } : {}) } : null;
     },
     deleteSession(token) {
       if (typeof token !== 'string' || !SESSION_TOKEN.test(token)) return false;

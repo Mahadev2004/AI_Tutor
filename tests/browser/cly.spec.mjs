@@ -362,6 +362,55 @@ test('default website controls restore chats, persist feedback, retry without du
   await screenshot(page, 'test-results/cly-website-controls-mobile.png')
 })
 
+test('homepage stays closed and silent, then summarizes saved progress and resumes the real last doubt', async ({ page }) => {
+  await trackMicrophone(page)
+  await login(page, 'Aditi', { path: '/?view=dashboard', open: false })
+  await expect(page.locator('[data-cly-rail]')).toBeVisible()
+  await expect(page.locator('button[data-cly-launcher]')).toContainText('Need help?')
+  expect(await page.evaluate(() => window.__micTracks.length)).toBe(0)
+  await openCly(page)
+  const overview = page.getByRole('region', { name: 'Your progress overview', exact: true })
+  await expect(overview).toContainText('Saved Cly activity')
+  await expect(overview).toContainText('Website-wide practice, mock scores and study time are not connected here.')
+  expect(await page.evaluate(() => window.__micTracks.length)).toBe(0)
+
+  await page.getByRole('button', { name: 'Practice', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Current question', exact: true }).selectOption('q03')
+  await openCly(page)
+  await newChat(page)
+  const prompt = 'Help me understand the first step of this progressions question.'
+  await page.getByRole('textbox', { name: 'Message for Cly' }).fill(prompt)
+  await page.getByRole('textbox', { name: 'Message for Cly' }).press('Enter')
+  await expect(page.getByRole('log')).toContainText('Mock demonstration')
+  // A later empty New chat must not displace the discussion advertised by Home.
+  await newChat(page)
+  await page.getByRole('button', { name: 'Back to progress', exact: true }).click()
+  await expect(overview).toBeVisible()
+  await expect(overview.getByRole('heading', { name: 'Progressions', exact: true })).toBeVisible()
+  await expect(overview).not.toContainText(prompt)
+  const before = (await (await page.request.get('/api/cly/progress')).json()).progress
+  await overview.getByRole('button', { name: 'Summarize my progress', exact: true }).click()
+  await expect(page.getByRole('log')).toContainText('Summarize my progress so far.')
+  await expect(page.getByRole('textbox', { name: 'Message for Cly' })).toBeEnabled()
+  const after = (await (await page.request.get('/api/cly/progress')).json()).progress
+  expect(after.doubtsAsked).toBe(before.doubtsAsked)
+  expect(after.discussed).toBe(before.discussed)
+  const current = (await (await page.request.get('/api/cly/dashboard')).json()).overview
+  expect(current.lastDoubt.resume).toEqual({ kind: 'demo', questionId: 'q03' })
+  await overview.getByRole('button', { name: 'Continue last doubt', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: 'Current question', exact: true })).toHaveValue('q03')
+  await expect(page.getByRole('log')).toContainText(prompt)
+  expect(await page.evaluate(() => window.__micTracks.length)).toBe(0)
+
+  await page.getByRole('button', { name: 'Back to progress', exact: true }).click()
+  await expect(overview).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 740 })
+  const panel = page.getByRole('complementary', { name: 'Cly', exact: true })
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+  await screenshot(page, 'test-results/cly-dashboard-mobile.png')
+})
+
 test('separate test page works and truthfully leaves manual assessments untested', async ({ page }) => {
   await page.goto('/test-cly.html')
   await page.getByRole('button', { name: 'Check connection', exact: true }).click()

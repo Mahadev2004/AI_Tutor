@@ -1,25 +1,42 @@
-# Cly voice tutor 1.3.0 — verification report
+# Cly voice tutor 1.4.0 — verification report
 
-Reviewed on 1 December 2026. The current release aligns Cly with the three supplied website screenshots. Automated provider responses and the interactive browser preview used explicit mock mode. No real Gemini request, physical microphone session or deployment to clymber.in was performed.
+Reviewed on 2 December 2026. This release adds the signed-in homepage overview and last-doubt continuation behind the screenshot's existing closed rail/orb. The rendered preview used explicit mock mode and a separate preview database. No real Gemini request, physical microphone session or deployment to clymber.in was performed.
 
 ## Current release results
 
 | Check | Result | What it establishes |
 | --- | --- | --- |
-| Unit and HTTP integration suite | **186 passed, 0 failed** | Existing coverage plus conversation lists, per-reply feedback, safe retries, activity counts, restored-chat resume order, hint visibility, ownership, migration and preview configuration. No external inference. |
-| Frontend, integration typechecks and production build | **Passed** | `npm run build` checks the standalone TypeScript and the actual integration files, then produces the production bundle. This does not compile the full Clymber website. |
-| Interactive desktop browser checks | **Passed in mock mode** | Closed orb, empty starter view, a mathematical reply, feedback, retry, Usage, New chat, saved-chat restoration, continued replies and close/reopen persistence. |
-| Responsive browser checks | **Passed** | A 448 px compact panel, the 576 px panel at a 1440 × 800 CSS frame, and inline panels at 390 × 844 and 320 × 740. The small-phone page has no horizontal overflow. |
-| Dialog and preview lifecycle checks | **Passed** | Mobile Past chats fits; Escape dismisses its dialog while leaving Cly open. Collapsing the test preview removes the iframe source; reopening reloads a working tutor. This verifies document teardown, not physical audio hardware. |
-| Console inspection | **No application errors observed** | The inspected preview log contained browser-extension metadata errors only; these were distinguished from app errors. |
-| Visual comparison | **Passed for scoped Cly UI** | Source and implementation panel crops were compared at normalized scale. Original rail/orb geometry, Montserrat, colors, header, starters, message actions and composer were reviewed. See [design-qa.md](design-qa.md). |
-| Playwright browser suite | **Updated; not rerun for 1.3.0** | The checked-in suite now includes the new controls. The prior release's 11/11 result is historical, not a current-release pass. Current interactive checks used the cloud browser. |
-| Standalone acceptance runner | **Not rerun for 1.3.0** | The prior release recorded 12/12 checks. Its entry-point/data coverage is retained, while the current HTTP suite covers the new service routes. |
-| Real Gemini teaching and voice | **Not run** | Recognition, pronunciation, response quality, interruption on physical hardware, model access and latency need the local live-key assessment. |
-| Full Clymber deployment and notes/CMS connection | **Not run** | The partial site export does not contain the full authentication, theme or notes/CMS stack. The host contracts compile, but the complete site still needs integration. |
+| Unit and HTTP integration suite | **212 passed, 0 failed** | Existing coverage plus dashboard authorization, source validation, separate durable storage, truthful progress, last-doubt selection, session queue, retries and signed voice gates. No external inference. |
+| Frontend, integration typechecks and production build | **Passed** | The actual React components and Next.js adapters compile, then Vite produces the bundle. This does not compile the complete Clymber website. |
+| Interactive desktop browser flow | **Passed in mock mode** | Closed Need help? entry, actual saved progress, question discussion, newer empty New chat, Back to progress, summary, then Continue restoring the actual prior discussion. |
+| Profile isolation and empty state | **Passed in mock mode** | Aditi showed her two discussed questions and last doubt; Rohan showed zero saved discussions, no last doubt and none of Aditi's homepage history. These are demo tutor records, not website scores. |
+| Dashboard history and Usage | **Passed in mock mode** | Homepage history contained its progress-summary conversation only. Usage was labelled as recorded activity in Cly home, separate from question chats and billing. |
+| Responsive checks | **Passed** | 1440 × 800 and 1366 × 900 desktop frames; inline panels at 390 × 844 and 320 × 740. At 320 px the document client/scroll widths were both 305 px and the panel widths both 271 px. |
+| Compact header and dialogs | **Passed** | Your progress fits the 448 px desktop panel; subtitle client/scroll widths were both 86 px. Mobile history opens and Escape closes its dialog without closing the tutor; the composer remains reachable. |
+| Console inspection | **No application errors observed** | Inspected browser error records contained only browser-extension metadata errors, not application-origin errors. |
+| Visual comparison | **Passed for scoped homepage Cly** | The supplied closed rail reference and rendered closed homepage entry were opened and compared at normalized scale. Original orb/rail assets, geometry and colors are retained. See [design-qa.md](design-qa.md). |
+| Playwright browser suite | **Updated; not rerun for 1.4.0** | Added the closed/silent homepage → doubt → newer empty chat → summary → actual resumption regression. Current interactive checks used the cloud browser. |
+| Standalone acceptance runner | **Not rerun for 1.4.0** | Current HTTP tests cover new and retained routes. Earlier release results remain historical. |
+| Real Gemini teaching and voice | **Not run** | Account/model access, pronunciation, response quality, hardware interruption and latency require a local live-key assessment. Simulated voice tests check routing and policy only. |
+| Full Clymber integration | **Not run** | The partial export omits the overall-progress and notes/CMS loaders. Their typed server hooks must be bound and tested in the complete host. |
 | Windows launchers | **Not executed on Windows** | This release was checked on Linux with Node.js 24.22.3. |
 
-## Changes verified in 1.3.0
+## Changes verified in 1.4.0
+
+- Homepage opening derives an overview from saved facts without calling a model, starting voice, adding a welcome message or counting a new question doubt. Missing site data is explicitly tutor-only; real zero and partial snapshots are distinct.
+- The dashboard bridge reads verified identity and global availability before the installed progress source. It accepts only an empty body/object. Forged client statistics, unexpected fields, stale timestamps and invalid counters are rejected; a failing installed loader does not silently fall back.
+- Dashboard tokens grant an explicit context with no question IDs. They cannot read question conversation bodies; question tokens cannot use dashboard routes. The signed voice flag is enforced at ticket issuance and WebSocket upgrade.
+- Homepage chats use separate persistent tables. Migration preserves existing question messages, equations, feedback, progress and sessions. Account erasure removes only that learner's records.
+- Dashboard text, summary and Live transcript/tool activity do not change question discussion or understanding counts. The Live progress tool keeps labelled website facts and tutor activity separate.
+- Last doubt follows the last actual learner TEXT/VOICE question message, excluding summaries, marks, retries, dashboard activity and empty chats. The initial card includes safe metadata, not a previous prompt, answer or solution.
+- Continue uses a signed normalized locator and reauthorizes through the existing question bridge. The newly authorized question-open request can select its latest eligible learner-doubt conversation over a newer empty chat. Hint access still filters explanation history. Ordinary opens/New chat are unchanged.
+- Dashboard/question opens and logout share one serialized exchange queue. Stale work cannot overwrite a newer context or commit after the verified session changes. The client also cancels pending resume navigation when closed or superseded.
+- Dashboard feedback and text retry enforce ownership, eligibility and idempotency. Failed generation leaves the old reply intact and successful replacement does not add a learner turn or question doubt.
+- The default local page is Dashboard; existing question/test-paper URLs remain Practice-compatible. The separate test page has a Dashboard/Question selector and retains all twelve manual assessment rows.
+
+The full suite completed all 212 tests without failures, skips or cancellations. The older release checks below document retained coverage; older browser and acceptance results are not counted as fresh runs.
+
+## Retained checks from 1.3.0
 
 - Past chats returns only the current learner's visible, nonempty conversations for the authorized question. Restoring a chat permits a follow-up. Continuing older chat A after creating chat B now makes A the resumed chat; a subsequently created empty chat still takes precedence.
 - Helpful/not-helpful feedback persists per assistant message, can be switched or cleared, and does not mark a question understood.
@@ -114,10 +131,10 @@ On the full website, verify that a change in an authorized hint or note is refle
 
 ## Limits
 
-- The package is not a completed deployment of Clymber's full website. The host-specific auth, theme, feature gates and note-loader binding still need the real host environment.
+- The package is not a completed deployment of Clymber's full website. The host-specific auth, theme, feature gates, dashboard-progress loader and note-loader binding still need the real host environment.
 - Separate CMS notes are not silently replaced with copied demo notes or public blog articles.
 - Figure-based questions still need an authorized text description or a reviewed image adapter.
-- The service records this tutor's activity. It does not import website-wide marks or infer mastery from a model response.
+- The service records this tutor's activity. Homepage Cly can read separately labelled website facts only after its authenticated host loader is bound; it does not infer mastery from a model response.
 - SQLite remains a single-process pilot store. Voice sessions retain the configured three-minute default cap and explicit restart behavior.
 - Vite reports its advisory large-JavaScript-chunk warning because the main bundle includes the math renderer; the production build succeeds.
 

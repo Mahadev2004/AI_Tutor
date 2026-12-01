@@ -11,6 +11,7 @@ import { generateText, ProviderError } from './provider.mjs'
 import { buildTutorInstruction, boundedHistory, effectiveMode, isSummaryRequest, progressReply } from './policy.mjs'
 import { attachLiveSession } from './live.mjs'
 import { loadDemoCurriculum } from './curriculum.mjs'
+import { buildDashboardOverview, buildDashboardInstruction, dashboardProgressForTool } from './dashboard.mjs'
 
 const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
@@ -115,6 +116,103 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
     return { conversation: value, messages: store.visibleMessages(userId, value.id), progress: store.getProgress(userId), retryableMessageId: store.getRetryTarget(userId, value.id)?.messageId ?? null }
   }
   function available(userId) { if (active.has(userId)) throw new AppError(409, 'BUSY', 'End the current voice session or wait for the reply before starting another.') }
+  function dashboardAccess(session) {
+    if (config.mode !== 'demo' && !session.dashboard) throw new AppError(403, 'DASHBOARD_ACCESS', 'Open Cly from your signed-in dashboard to refresh access.')
+  }
+  function dashboardOverview(session) {
+    dashboardAccess(session)
+    return buildDashboardOverview({ profile: store.getUser(session.userId), siteProgress: session.dashboard?.siteProgress,
+      tutorProgress: store.getProgress(session.userId), lastDoubt: store.getLastDoubt(session.userId, { mode: config.mode }) })
+  }
+  function dashboardView(session, value) {
+    const overview = dashboardOverview(session)
+    return { conversation: value, messages: store.listDashboardMessages(session.userId, value.id), overview,
+      progress: overview.tutorProgress, retryableMessageId: store.getDashboardRetryTarget(session.userId, value.id)?.messageId ?? null }
+  }
+  async function handleDashboardApi(req, res, url, session) {
+    dashboardAccess(session)
+    const path = url.pathname.slice(PREFIX.length + '/dashboard'.length)
+    const method = req.method
+    if ([...url.searchParams.keys()].length) throw new AppError(400, 'INVALID_INPUT', 'Dashboard requests do not accept question or profile identifiers.')
+    if (method === 'GET' && path === '') return json(res, 200, { overview: dashboardOverview(session) })
+    if (method === 'GET' && path === '/conversations') return json(res, 200, { conversations: store.listDashboardConversations(session.userId) })
+    if (method === 'GET' && path === '/usage') return json(res, 200, { usage: store.getDashboardUsage(session.userId) })
+    if (method === 'POST' && path === '/conversations') {
+      const body = await readJson(req); keys(body, ['newChat'])
+      if (body.newChat !== undefined && typeof body.newChat !== 'boolean') throw new AppError(400, 'INVALID_INPUT', 'newChat must be a boolean.')
+      if (body.newChat) available(session.userId)
+      rate(`open:${session.userId}`, 90)
+      return json(res, 200, dashboardView(session, store.openDashboardConversation(session.userId, { newChat: body.newChat ?? false })))
+    }
+    const match = /^\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(turns|feedback|retry|voice-ticket))?$/.exec(path)
+    if (!match) throw new AppError(404, 'NOT_FOUND', 'This dashboard endpoint does not exist.')
+    const value = store.getDashboardConversation(session.userId, match[1])
+    if (!value) throw new AppError(404, 'NOT_FOUND', 'That dashboard conversation is not available for this profile.')
+    if (method === 'GET' && !match[2]) return json(res, 200, dashboardView(session, value))
+    if (method !== 'POST') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+    const body = await readJson(req)
+    if (match[2] === 'feedback') {
+      keys(body, ['messageId', 'rating']); available(session.userId); rate(`feedback:${session.userId}`, 60)
+      return json(res, 200, store.setDashboardFeedback(session.userId, value.id, string(body.messageId, 128, 'Message identifier'), body.rating))
+    }
+    if (match[2] === 'voice-ticket') {
+      keys(body, ['voice', 'language', 'mode'])
+      if (config.mode === 'site' && session.dashboard.voiceAvailable !== true) throw new AppError(403, 'VOICE_UNAVAILABLE', 'Voice is not available for this dashboard account.')
+      if (body.mode !== undefined && body.mode !== 'explain') throw new AppError(400, 'INVALID_INPUT', 'Dashboard voice has no question answer-access mode.')
+      const selectedLanguage = language(body.language); const voice = body.voice || config.voiceName
+      if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
+      if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved records. Connect Gemini to test real voice.')
+      if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY on the server and restart Cly before starting voice.')
+      available(session.userId); rate(`voice:${session.userId}`, 10)
+      const now = Date.now()
+      for (const [ticket, item] of tickets) if (item.expiresAt < now || item.sessionToken === session.token) tickets.delete(ticket)
+      const ticket = randomBytes(32).toString('base64url')
+      tickets.set(ticket, { scope: 'dashboard', sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage })
+      return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
+    }
+    if (match[2] !== 'turns' && match[2] !== 'retry') throw new AppError(404, 'NOT_FOUND', 'This dashboard endpoint does not exist.')
+    const retry = match[2] === 'retry'
+    keys(body, retry ? ['messageId', 'clientTurnId', 'language'] : ['message', 'clientTurnId', 'language', 'intent', 'mode'])
+    const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
+    if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
+    const selectedLanguage = language(body.language)
+    let message; let messageId; let summary = false
+    if (retry) {
+      messageId = string(body.messageId, 128, 'Message identifier')
+      const replay = store.getDashboardReplyRetry(session.userId, value.id, clientTurnId)
+      if (replay) {
+        if (replay.messageId !== messageId) throw new AppError(400, 'INVALID_INPUT', 'Retry identifier already used for another reply.')
+        return json(res, 200, dashboardView(session, value))
+      }
+      const target = store.getDashboardRetryTarget(session.userId, value.id)
+      if (!target || target.messageId !== messageId) throw new AppError(409, 'RETRY_UNAVAILABLE', 'Only the latest completed text reply can be tried again.')
+      message = target.message
+    } else {
+      message = string(body.message, 2000, 'Message')
+      if (body.mode !== undefined && body.mode !== 'explain') throw new AppError(400, 'INVALID_INPUT', 'Dashboard requests have no question answer-access mode.')
+      if (body.intent !== undefined && !['ask', 'summary'].includes(body.intent)) throw new AppError(400, 'INVALID_INPUT', 'Invalid request intent.')
+      if (store.getDashboardTurnResult(session.userId, value.id, clientTurnId)) return json(res, 200, dashboardView(session, value))
+      summary = body.intent === 'summary' || isSummaryRequest(message)
+    }
+    available(session.userId); rate(`turn:${session.userId}`, 30)
+    const controller = new AbortController()
+    const operation = { sessionToken: session.token, cancel: () => controller.abort() }
+    active.set(session.userId, operation)
+    const onClose = () => { if (!res.writableEnded) controller.abort() }
+    res.on('close', onClose)
+    try {
+      const overview = dashboardOverview(session)
+      const history = store.listDashboardMessages(session.userId, value.id)
+      const answer = summary ? overview.summary : await textProvider(config, { dashboard: overview, message, history: retry ? history.slice(0, -2) : history, language: selectedLanguage, signal: controller.signal })
+      if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
+      if (retry) store.commitDashboardReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
+      else store.commitDashboardTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT' })
+      return json(res, 200, dashboardView(session, value))
+    } finally {
+      res.off('close', onClose)
+      if (active.get(session.userId) === operation) active.delete(session.userId)
+    }
+  }
 
   async function handleApi(req, res, url) {
     const path = url.pathname.slice(PREFIX.length)
@@ -151,7 +249,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       store.upsertUser({ id: payload.sub, displayName: payload.name })
       for (const question of payload.questions) store.saveQuestion(payload.sub, question)
       // Site sessions expire quickly and are renewed through the host's verified login.
-      const token = store.createSession(payload.sub, { ttlSeconds: 900, questionIds: payload.questions.map(q => q.id) })
+      const token = store.createSession(payload.sub, { ttlSeconds: 900, questionIds: payload.questions.map(q => q.id), ...(payload.context === 'dashboard' ? { dashboardContext: payload.dashboard } : {}) })
       res.setHeader('set-cookie', sessionCookie(token, { secure: true, maxAge: 900 }))
       return json(res, 200, sessionObject(store.getSession(token)))
     }
@@ -161,6 +259,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       res.setHeader('set-cookie', sessionCookie('', { secure: config.secureCookie, maxAge: 0 }))
       return json(res, 200, { ok: true })
     }
+    if (path === '/dashboard' || path.startsWith('/dashboard/')) return handleDashboardApi(req, res, url, session)
     if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion), banks: curriculum.banks })
     if (method === 'GET' && (path === '/conversations' || path === '/usage')) {
       if (url.searchParams.getAll('questionId').length !== 1 || [...url.searchParams.keys()].some(key => key !== 'questionId')) throw new AppError(400, 'INVALID_INPUT', 'Choose the current question.')
@@ -189,14 +288,16 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       return json(res, 200, { progress: store.getProgress(session.userId) })
     }
     if (method === 'POST' && path === '/conversations') {
-      const body = await readJson(req); keys(body, ['questionId', 'newChat'])
+      const body = await readJson(req); keys(body, ['questionId', 'newChat', 'resumeLastDoubt'])
       string(body.questionId, 256, 'Question')
       questionAccess(session, body.questionId)
       if (body.newChat !== undefined && typeof body.newChat !== 'boolean') throw new AppError(400, 'INVALID_INPUT', 'newChat must be a boolean.')
+      if (body.resumeLastDoubt !== undefined && typeof body.resumeLastDoubt !== 'boolean') throw new AppError(400, 'INVALID_INPUT', 'resumeLastDoubt must be a boolean.')
+      if (body.newChat && body.resumeLastDoubt) throw new AppError(400, 'INVALID_INPUT', 'Choose either a new chat or the last doubt.')
       if (!store.getQuestion(session.userId, body.questionId)) throw new AppError(404, 'NOT_FOUND', 'That question is not available for this profile.')
-      if (body.newChat) available(session.userId)
+      if (body.newChat || body.resumeLastDoubt) available(session.userId)
       rate(`open:${session.userId}`, 90)
-      const value = store.openConversation(session.userId, body.questionId, { newChat: body.newChat || false })
+      const value = store.openConversation(session.userId, body.questionId, { newChat: body.newChat || false, resumeLastDoubt: body.resumeLastDoubt || false })
       return json(res, 200, view(session.userId, value))
     }
     const match = /^\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(turns|voice-ticket|feedback|retry))?$/.exec(path)
@@ -347,8 +448,32 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       if (!item || item.expiresAt < Date.now() || item.sessionToken !== session.token || item.userId !== session.userId) throw new AppError(401, 'INVALID_TICKET', 'Voice ticket expired. Start voice again.')
       tickets.delete(ticket)
       available(session.userId)
-      const { question } = conversation(session.userId, item.conversationId)
-      questionAccess(session, question.id)
+      let liveContext
+      if (item.scope === 'dashboard') {
+        dashboardAccess(session)
+        if (config.mode === 'site' && session.dashboard.voiceAvailable !== true) throw new AppError(403, 'VOICE_UNAVAILABLE', 'Voice is not available for this dashboard account.')
+        if (!store.getDashboardConversation(session.userId, item.conversationId)) throw new AppError(404, 'NOT_FOUND', 'That dashboard conversation is unavailable.')
+        liveContext = {
+          systemInstruction: buildDashboardInstruction(dashboardOverview(session), { language: item.language, voice: true }),
+          history: boundedHistory(store.listDashboardMessages(session.userId, item.conversationId)),
+          getProgress: () => dashboardProgressForTool(dashboardOverview(session)),
+          onTranscript: record => store.appendDashboardMessage(session.userId, item.conversationId, {
+            role: record.role, contentMarkdown: record.text, mode: record.role === 'USER' && isSummaryRequest(record.text) ? 'SUMMARY' : 'VOICE', interrupted: record.interrupted, math: record.math,
+          }),
+        }
+      } else {
+        const { question } = conversation(session.userId, item.conversationId)
+        questionAccess(session, question.id)
+        liveContext = {
+          systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: item.language, voice: true }),
+          history: boundedHistory(store.listMessages(session.userId, item.conversationId), { hint: effectiveMode(question, item.mode) === 'hint' }),
+          getProgress: () => store.getProgress(session.userId),
+          onTranscript: record => store.appendMessage(session.userId, item.conversationId, {
+            role: record.role, contentMarkdown: record.text, mode: record.role === 'USER' && isSummaryRequest(record.text) ? 'SUMMARY' : 'VOICE', interrupted: record.interrupted,
+            countDoubt: record.role === 'USER' && !isSummaryRequest(record.text), hintOnly: effectiveMode(question, item.mode) === 'hint', math: record.math,
+          }),
+        }
+      }
       const operation = { sessionToken: session.token, cancel: () => socket.destroy() }
       active.set(session.userId, operation)
       const release = () => { if (active.get(session.userId) === operation) active.delete(session.userId) }
@@ -359,15 +484,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
           started = true
           const handle = liveFactory(client, {
             apiKey: config.apiKey, model: config.liveModel, voice: item.voice,
-            systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: item.language, voice: true }),
-            history: boundedHistory(store.listMessages(session.userId, item.conversationId), { hint: effectiveMode(question, item.mode) === 'hint' }),
-            getProgress: () => store.getProgress(session.userId),
-            onTranscript: record => store.appendMessage(session.userId, item.conversationId, {
-              role: record.role, contentMarkdown: record.text, mode: record.role === 'USER' && isSummaryRequest(record.text) ? 'SUMMARY' : 'VOICE', interrupted: record.interrupted,
-              countDoubt: record.role === 'USER' && !isSummaryRequest(record.text),
-              hintOnly: effectiveMode(question, item.mode) === 'hint',
-              math: record.math,
-            }),
+            ...liveContext,
             onDone: release,
             maxSessionMs: Math.max(1, Math.min(config.voiceMaxMs, session.expiresAt - Date.now())),
           })

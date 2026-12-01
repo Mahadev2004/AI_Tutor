@@ -1,4 +1,5 @@
 import { buildTutorInstruction, boundedHistory, effectiveMode } from './policy.mjs'
+import { buildDashboardInstruction, mockDashboardReply } from './dashboard.mjs'
 
 export class ProviderError extends Error {
   constructor(code, message, status = 502) { super(message); this.name = 'ProviderError'; this.code = code; this.status = status }
@@ -63,8 +64,20 @@ export function buildTextRequest(question, message, history, options = {}) {
   }
 }
 
-export async function generateText(config, { question, message, history = [], mode = 'explain', language = 'auto', signal }, { fetchImpl = globalThis.fetch } = {}) {
-  if (config.provider === 'mock') return mockReply(question, message, mode)
+export function buildDashboardTextRequest(dashboard, message, history, { language = 'auto' } = {}) {
+  const previous = boundedHistory(history)
+  return {
+    systemInstruction: { parts: [{ text: buildDashboardInstruction(dashboard, { language }) }] },
+    contents: [...previous.map(turn => ({ role: turn.role, parts: [{ text: turn.text }] })), { role: 'user', parts: [{ text: message }] }],
+    generationConfig: {
+      maxOutputTokens: 4096, responseMimeType: 'application/json',
+      responseJsonSchema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false },
+    },
+  }
+}
+
+export async function generateText(config, { question, dashboard, message, history = [], mode = 'explain', language = 'auto', signal }, { fetchImpl = globalThis.fetch } = {}) {
+  if (config.provider === 'mock') return dashboard ? mockDashboardReply(dashboard) : mockReply(question, message, mode)
   if (!config.apiKey) throw new ProviderError('GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY in the server .env file, then restart Cly. Use the clearly labelled mock mode only for interface testing.', 503)
   const timeout = AbortSignal.timeout(config.textTimeoutMs)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
@@ -72,7 +85,7 @@ export async function generateText(config, { question, message, history = [], mo
     const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.textModel)}:generateContent`, {
       method: 'POST', redirect: 'error', signal: combined,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': config.apiKey },
-      body: JSON.stringify(buildTextRequest(question, message, history, { mode, language })),
+      body: JSON.stringify(dashboard ? buildDashboardTextRequest(dashboard, message, history, { language }) : buildTextRequest(question, message, history, { mode, language })),
     })
     if (!response.ok) { await response.body?.cancel(); throw safeProviderError(response.status) }
     return parseTextResponse(await boundedBody(response))

@@ -1,6 +1,6 @@
-# Start here · Cly voice tutor 1.3.0
+# Start here · Cly voice tutor 1.4.0
 
-Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.3.0 keeps the original panel geometry, uses Montserrat and `#5036ff` violet, and adds working saved-chat, feedback, retry and activity controls. The website integration files load authorized Clymber questions and teaching material after they are installed in the complete host app.
+Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.4.0 adds a progress overview and last-doubt continuation behind the same **Need help?** orb. The website integration files load authorized Clymber data after they are installed in the complete host app.
 
 ## Windows: first run
 
@@ -25,7 +25,9 @@ No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini c
 
 Open **http://localhost:8787/test-cly.html** with the service running.
 
-Expand **Preview the website-style Cly panel at desktop and mobile sizes**. The **Preview size** selector offers Desktop **1440 × 800**, Laptop **1366 × 900**, Phone **390 × 844** and Small phone **320 × 740**. Choose a profile inside the frame and click the orb. This is the same working tutor and saved demo data at different viewport sizes; the surrounding question page is the local test host. Start in mock mode to check layout and controls without an API key.
+Expand **Preview the website-style Cly panel at desktop and mobile sizes**. Select **After login · Dashboard** or **Question · Practice**. The **Preview size** selector offers Desktop **1440 × 800**, Laptop **1366 × 900**, Phone **390 × 844** and Small phone **320 × 740**. Choose a profile inside the frame and click the orb. This is the same working tutor and saved demo data at different viewport sizes; the surrounding page is the local test host. Start in mock mode to check layout and controls without an API key.
+
+The default `/` page is now Dashboard. First open **Practice**, discuss one question, then return to **Dashboard** and open **Need help?**. Check the saved activity and last doubt, choose **Continue last doubt**, and confirm that Cly restores the right question conversation. Use **Back to progress** to return. A fresh profile should have an honest empty state. No microphone or spoken reply should start merely because you opened the panel. The demo has no whole-site learning feed, so its overview is labelled as activity saved in Cly.
 
 The panel is clean by default. To expose progress marking, language/voice selectors and a separate Send button, select **Show testing controls** outside Cly. You can also open **http://localhost:8787/?controls=test**. The older `/?preview=site` link keeps the clean panel. Typed messages still send with Enter when the Send button is hidden.
 
@@ -67,8 +69,10 @@ For implementation checks, use `npm test`, `npm run build`, and `npm run typeche
 
 Follow **[integration/README.md](integration/README.md)**. The wrapper can keep the original `useClyCompanion` handle, question context, selected-text handoff and dashboard panel state.
 
+For the page after student login, install **`ClyDashboardMount`** and its authenticated dashboard bridge. Bind **`site-dashboard-source.ts`** to the website's actual progress loader to include overall learning progress. It is deliberately unconfigured in this partial export; the fallback is explicitly tutor-only. See **[DASHBOARD_INTEGRATION.md](docs/DASHBOARD_INTEGRATION.md)** for installation, scope, resumption and account lifecycle.
+
 The supplied adapter directly reads authored QA hints/solutions and available CAT QA option explanations from the website's existing server interfaces. A separate notes/CMS implementation was absent from the export. Bind **`integration/nextjs/site-note-source.ts`** to the real authenticated notes loader; set **`CLY_REQUIRE_SITE_NOTES=true` on the Next.js host** to require that connection.
 
 This repository has not been deployed to Clymber by these changes. The complete host still needs its own build, access tests and signed-in voice test. The default Past chats/Usage controls use the tutor service's saved records for the current learner and question. Host slots can replace them with existing Clymber controls; old history and billing records are not automatically migrated.
 
-Chats, transcripts, equations, reply feedback and progress are stored in **`runtime/cly.sqlite`**. Keep this data and `.env` private. Version 1.3.0 automatically adds feedback storage and retry records to existing databases, preserving old data; older installs also receive the equation-storage column when needed. Stop the service and back up persistent data before upgrading. See **[UPGRADE_NOTES.md](UPGRADE_NOTES.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** for the change details and verification limits.
+Chats, transcripts, equations, reply feedback and progress are stored in **`runtime/cly.sqlite`**. Keep this data and `.env` private. Version 1.4.0 adds separate dashboard records automatically, preserving older question data; older installs also receive the previous equation/feedback/retry additions when needed. Stop the service and back up persistent data before upgrading. See **[UPGRADE_NOTES.md](UPGRADE_NOTES.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** for the change details and verification limits.

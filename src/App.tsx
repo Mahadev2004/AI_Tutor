@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, LogOut } from 'lucide-react'
-import { api, errorMessage, type Health, type Progress, type Question, type Session, type TestBank, type PaperSection } from '@/lib/cly-api'
+import { api, ClyApiError, errorMessage, type DashboardResumeTarget, type Health, type Progress, type Question, type Session, type TestBank, type PaperSection } from '@/lib/cly-api'
 import { ClyCompanion, useClyCompanion } from '@/components/ai-companion/ClyCompanion'
 import { ClyMarkdown } from '@/components/ai-companion/ClyMarkdown'
 import { ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-panel'
 
 /** A test host around the production Cly component, not a replacement website UI. */
 function TestHost() {
+  const [view, setView] = useState<'dashboard' | 'practice'>(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('view') === 'dashboard' || params.get('view') === 'practice') return params.get('view') as 'dashboard' | 'practice'
+    return params.get('preview') === 'site' || params.get('controls') === 'test' || params.has('bank') || params.has('section') ? 'practice' : 'dashboard'
+  })
   const [showTestingControls, setShowTestingControls] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     return params.get('controls') === 'test' && params.get('preview') !== 'site'
@@ -21,10 +26,13 @@ function TestHost() {
     return value === 'QA' || value === 'VARC' || value === 'DILR' ? value : 'ALL'
   })
   const [questionId, setQuestionId] = useState('')
+  const [resumeQuestionId, setResumeQuestionId] = useState<string | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(true)
   const revision = useRef(0)
+  const resumeRevision = useRef(0)
+  const pendingOpen = useRef<'dashboard' | { questionId: string } | null>(null)
   const panel = useClyPanel()
   const companion = useClyCompanion()
   const init = useCallback(async () => {
@@ -45,6 +53,8 @@ function TestHost() {
   }, [])
   useEffect(() => { void init(); return () => { ++revision.current } }, [init])
   async function login(profileId: 'learner-a' | 'learner-b') {
+    ++revision.current; ++resumeRevision.current; pendingOpen.current = null; companion.setOpen(false)
+    setResumeQuestionId(null)
     setBusy(true); setError(null)
     // Unmount the current companion first; its audio and pending requests stop.
     setSession(null); setQuestions([]); setProgress(null)
@@ -52,6 +62,8 @@ function TestHost() {
     catch (error) { setError(errorMessage(error)); setBusy(false) }
   }
   async function logout() {
+    ++revision.current; ++resumeRevision.current; pendingOpen.current = null; companion.setOpen(false)
+    setResumeQuestionId(null)
     setSession(null); setQuestions([]); setProgress(null); setBusy(true)
     try { await api('/logout', { method: 'POST' }); await init() }
     catch (error) { setError(errorMessage(error)); setBusy(false) }
@@ -63,10 +75,45 @@ function TestHost() {
   }, [visibleQuestions])
   const selected = visibleQuestions.find(question => question.id === questionId)
   const selectedBank = banks.find(bank => bank.id === bankId)
-  useEffect(() => { companion.setOpen(false); companion.setSelection(null) }, [selected?.id, session?.profile?.id, companion.setOpen, companion.setSelection])
+  const companionQuestionId = view === 'practice' ? selected?.id : null
+  useEffect(() => { companion.setOpen(false); companion.setSelection(null) }, [companionQuestionId, session?.profile?.id, view, companion.setOpen, companion.setSelection])
+  useEffect(() => { setResumeQuestionId(current => current === companionQuestionId ? current : null) }, [companionQuestionId])
+  // Resume and Back are explicit learner actions. Ordinary page/profile changes
+  // retain the closed launcher and never start the microphone.
+  useEffect(() => {
+    const target = pendingOpen.current
+    if (!session?.authenticated || !target) return
+    if (target === 'dashboard' ? view !== 'dashboard' : view !== 'practice' || selected?.id !== target.questionId) return
+    pendingOpen.current = null; companion.setOpen(true)
+  }, [view, selected?.id, session?.authenticated, companion.setOpen])
   const index = visibleQuestions.findIndex(question => question.id === questionId)
   const bankQuestionIds = new Set(bankQuestions.map(question => question.id))
   const bankUnderstood = progress?.items.filter(item => bankQuestionIds.has(item.questionId) && item.status === 'understood').length ?? 0
+  function chooseView(next: 'dashboard' | 'practice', open = false) {
+    ++resumeRevision.current
+    setResumeQuestionId(null)
+    pendingOpen.current = open && next === 'dashboard' ? 'dashboard' : null
+    companion.setOpen(false); companion.setSelection(null); setView(next)
+    const url = new URL(window.location.href); url.searchParams.set('view', next)
+    window.history.replaceState(null, '', url)
+  }
+  async function resumeLastDoubt(target: DashboardResumeTarget, signal: AbortSignal) {
+    if (target.kind !== 'demo' || session?.mode !== 'demo') throw new ClyApiError('Open this question from your signed-in Clymber website to continue.')
+    const token = revision.current
+    const navigation = resumeRevision.current
+    const current = await api<{ questions: Question[]; banks?: TestBank[] }>('/questions', { signal })
+    if (revision.current !== token || resumeRevision.current !== navigation || signal.aborted) return
+    const question = current.questions.find(item => item.id === target.questionId)
+    if (!question) throw new ClyApiError('This question is not available in your current session. Choose a question from Practice.')
+    setQuestions(current.questions); if (current.banks) setBanks(current.banks)
+    const nextBank = question.bankId ?? bankId
+    setBankId(nextBank); setSection('ALL'); setQuestionId(question.id); setView('practice')
+    setResumeQuestionId(question.id)
+    pendingOpen.current = { questionId: question.id }
+    companion.setSelection(null)
+    const url = new URL(window.location.href); url.searchParams.set('view', 'practice'); url.searchParams.set('bank', nextBank); url.searchParams.delete('section')
+    window.history.replaceState(null, '', url)
+  }
   function chooseBank(next: string) {
     setBankId(next); setSection('ALL')
     const url = new URL(window.location.href); url.searchParams.set('bank', next); url.searchParams.delete('section')
@@ -86,12 +133,13 @@ function TestHost() {
     window.history.replaceState(null, '', url)
   }
   const status = progress?.items.find(item => item.questionId === questionId)?.status
-  return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${selected && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
+  return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || selected) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
     <div className="mx-auto max-w-4xl">
-      <header className="mb-7"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo">Clymber · Cly</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Try your tutor.</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-2">A test page for the same Cly panel you’ll use beside a question on your site.</p></header>
+      <header className="mb-7"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo">Clymber · Cly</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Try your tutor.</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-2">A test page for the same Cly panel you’ll use on your home page and beside a question.</p></header>
       {health ? <section className="mb-5 rounded-2xl border border-line bg-paper px-4 py-3" aria-label="Test environment"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">{health.provider === 'mock' ? 'Mock demo · no Gemini calls' : 'Gemini mode · live API calls'}</p><span className="text-xs text-ink-muted">{health.mode === 'demo' ? 'Local test profiles' : 'Website session'}</span></div><p className="mt-1 text-xs leading-5 text-ink-2">{health.provider === 'mock' ? 'Text replies are fixed examples for testing the interface and saved progress. Voice is unavailable in this mode.' : health.keyConfigured ? 'Text and microphone audio are sent to Gemini. A successful voice connection still depends on your key’s model access.' : 'No Gemini key is configured. Add GEMINI_API_KEY to the server’s .env file and restart; text and voice require it.'}</p></section> : null}
       {health?.mode === 'demo' ? <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-line-2 px-4 py-3"><span className="mr-1 text-xs text-ink-muted">Demo profile:</span>{(['learner-a', 'learner-b'] as const).map((id, i) => <button key={id} type="button" className="cly-chip" disabled={busy || session?.profile?.id === id} aria-pressed={session?.profile?.id === id} onClick={() => void login(id)}>{i === 0 ? 'Aditi' : 'Rohan'}</button>)}<span className="min-w-0 text-xs text-ink-muted">Separate test progress. These are not site accounts.</span></div> : null}
-      {session?.authenticated && banks.length ? <section aria-label="Test paper" className="mb-5 rounded-2xl border border-line bg-paper p-4">
+      {session?.authenticated ? <nav aria-label="Test view" className="mb-5 flex flex-wrap gap-2"><button type="button" className="cly-chip" aria-pressed={view === 'dashboard'} disabled={busy} onClick={() => chooseView('dashboard')}>Dashboard</button><button type="button" className="cly-chip" aria-pressed={view === 'practice'} disabled={busy} onClick={() => chooseView('practice')}>Practice</button></nav> : null}
+      {session?.authenticated && view === 'practice' && banks.length ? <section aria-label="Test paper" className="mb-5 rounded-2xl border border-line bg-paper p-4">
         <div className="flex flex-wrap gap-3">
           <label className="min-w-0 flex-[2] text-xs text-ink-muted">Test paper<select aria-label="Test paper" className="mt-1 block w-full rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink" value={bankId} onChange={event => chooseBank(event.target.value)}>{banks.map(bank => <option key={bank.id} value={bank.id}>{bank.title} ({bank.questionCount})</option>)}</select></label>
           <label className="min-w-[110px] flex-1 text-xs text-ink-muted">Section<select aria-label="Paper section" className="mt-1 block w-full rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink" value={section} onChange={event => chooseSection(event.target.value as PaperSection | 'ALL')}><option value="ALL">All sections</option>{selectedBank?.sections.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
@@ -103,7 +151,12 @@ function TestHost() {
       {error ? <div role="alert" className="mb-5 rounded-xl border border-rose bg-rose/40 p-4"><p className="text-sm text-rose-ink">{error}</p><button type="button" className="cly-chip mt-2" disabled={busy} onClick={() => void init()}>Retry connection</button></div> : null}
       {busy ? <p role="status" className="py-6 text-sm text-ink-muted">Loading your test session…</p> : null}
       {!busy && !session?.authenticated ? <section className="rounded-2xl border border-line bg-paper p-6"><h2 className="font-semibold">{health?.mode === 'site' ? 'Open Cly from your signed-in website.' : 'Choose a demo profile to start.'}</h2><p className="mt-2 text-sm leading-6 text-ink-2">{health?.mode === 'site' ? 'The host website must create a verified session before Cly can access the current question and your progress.' : 'Ask a question, mark your understanding, and switch profiles to check that progress stays separate.'}</p></section> : null}
-      {session?.authenticated && selected ? <>
+      {session?.authenticated && view === 'dashboard' ? <>
+        <div className="mb-3 flex items-center justify-between gap-3"><p className="text-sm text-ink-2">{session.profile?.displayName}</p><button type="button" className="cly-icon-button" onClick={() => void logout()} aria-label="Sign out of test profile" title="Sign out"><LogOut size={16} /></button></div>
+        <section aria-label="Home preview" className="rounded-[20px] border border-line bg-paper p-5 shadow-sm sm:p-7"><p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">Home preview</p><h2 className="mt-2 text-xl font-semibold">Cly is ready when you are.</h2><p className="mt-3 text-sm leading-6 text-ink-2">Click the purple “Need help?” orb to see your saved progress and last doubt. You choose whether to continue a question, ask for a summary, or start a new conversation.</p><button type="button" className="cly-chip mt-5" disabled={busy} onClick={() => chooseView('practice')}>Open practice</button></section>
+        <ClyCompanion key={`${session.profile?.id}:dashboard`} mode="dashboard" handle={companion} questionId={null} questionLabel="Your progress" provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} onProgress={setProgress} onResumeLastDoubt={session.mode === 'demo' ? resumeLastDoubt : undefined} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
+      </> : null}
+      {session?.authenticated && view === 'practice' && selected ? <>
         <div className="mb-3 flex items-center justify-between gap-3"><p className="text-sm text-ink-2">{session.profile?.displayName} <span className="text-ink-muted">· {bankUnderstood} / {bankQuestions.length} marked understood in this set</span></p><button type="button" className="cly-icon-button" onClick={() => void logout()} aria-label="Sign out of test profile" title="Sign out"><LogOut size={16} /></button></div>
         <section className="rounded-[20px] border border-line bg-paper p-5 shadow-sm sm:p-7" aria-label="Current question">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><label className="min-w-0 flex-1 text-xs text-ink-muted">Current question<select aria-label="Current question" value={questionId} onChange={event => setQuestionId(event.target.value)} className="mt-1 block w-full rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink">{visibleQuestions.map((question, i) => <option key={question.id} value={question.id}>{question.displayNumber ?? i + 1}. {question.topic}{question.referenceStatus === 'needs_review' ? ' · source review' : ''}</option>)}</select></label><span className="rounded-full bg-indigo-tint px-3 py-1.5 text-xs font-medium text-indigo">{status === 'understood' ? 'Marked understood' : status === 'needs_review' ? 'Needs review' : status === 'in_progress' ? 'In progress' : 'Not discussed yet'}</span></div>
@@ -116,10 +169,10 @@ function TestHost() {
           <div className="mt-7 flex justify-between border-t border-line pt-4"><button type="button" className="cly-chip" disabled={index === 0} onClick={() => setQuestionId(visibleQuestions[index - 1]!.id)}><ChevronLeft size={15} />Previous</button><button type="button" className="cly-chip" disabled={index === visibleQuestions.length - 1} onClick={() => setQuestionId(visibleQuestions[index + 1]!.id)}>Next question<ChevronRight size={15} /></button></div>
         </section>
         <p className="mt-4 text-xs leading-5 text-ink-muted">Ask Cly “How am I doing?” for recorded activity across your test sets. Enable testing controls to mark your understanding or use “My progress”. Understanding is your assessment.</p>
-        <ClyCompanion key={`${session.profile?.id}:${selected.id}`} handle={companion} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1}`} turnMode={selected.mode} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} onProgress={setProgress} showProgressControls={health?.mode === 'demo' && showTestingControls} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
+        <ClyCompanion key={`${session.profile?.id}:${selected.id}`} handle={companion} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1}`} turnMode={selected.mode} resumeLastDoubtOnOpen={resumeQuestionId === selected.id} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} onProgress={setProgress} onBackToDashboard={() => chooseView('dashboard', true)} showProgressControls={health?.mode === 'demo' && showTestingControls} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
       </> : null}
-      {session?.authenticated && !busy && !questions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">This session has no authorized questions. Open a question from the host website first.</p> : null}
-      {session?.authenticated && !busy && questions.length > 0 && !visibleQuestions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">No questions in this section. Choose another section or paper.</p> : null}
+      {session?.authenticated && view === 'practice' && !busy && !questions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">This session has no authorized questions. Open a question from the host website first.</p> : null}
+      {session?.authenticated && view === 'practice' && !busy && questions.length > 0 && !visibleQuestions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">No questions in this section. Choose another section or paper.</p> : null}
     </div>
   </main>
 }

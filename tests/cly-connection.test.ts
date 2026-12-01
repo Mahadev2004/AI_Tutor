@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { connectClyForQuestion, disconnectCly } from '../integration/nextjs/connect-cly.ts'
+import { connectClyForDashboard, connectClyForQuestion, disconnectCly } from '../integration/nextjs/connect-cly.ts'
 import { selectedQuestionMessage } from '../src/components/ai-companion/cly-companion-contract.ts'
 
 const question = (index: number) => ({ domain: 'QA' as const, track: 'foundation', topicSlug: 'rates', questionIndex: index })
@@ -87,4 +87,80 @@ test('selected math is preserved as learner input within request limits', () => 
   assert.throws(() => selectedQuestionMessage('x'.repeat(2000), selection), /Shorten/)
   assert.throws(() => selectedQuestionMessage('Explain.', { ...selection, quote: 'x'.repeat(601) }), /shorter/)
   assert.throws(() => selectedQuestionMessage('  ', null), /Write a question/)
+})
+
+test('dashboard and question exchanges share one queue in both directions', async () => {
+  const original = globalThis.fetch
+  try {
+    for (const firstKind of ['dashboard', 'question'] as const) {
+      const calls: string[] = []
+      let finish: (response: Response) => void = () => {}
+      let sessions = 0
+      globalThis.fetch = (async (path, init) => {
+        if (path === '/api/cly-dashboard-bridge') {
+          assert.deepEqual(JSON.parse(String(init?.body)), {})
+          calls.push('dashboard-bridge')
+          return json({ token: 'dashboard-signed', context: 'dashboard', voiceAvailable: true })
+        }
+        if (path === '/api/cly-bridge') {
+          calls.push('question-bridge')
+          return json({ token: 'question-signed', questionId: 'current-question', mode: 'hint' })
+        }
+        calls.push(`session-${++sessions}`)
+        if (sessions === 1) return new Promise<Response>(resolve => { finish = resolve })
+        return json({ authenticated: true })
+      }) as typeof fetch
+      const first = (firstKind === 'dashboard' ? connectClyForDashboard() : connectClyForQuestion(question(1))).catch(error => error)
+      await tick()
+      const next = firstKind === 'dashboard' ? connectClyForQuestion(question(2)) : connectClyForDashboard()
+      await tick()
+      assert.deepEqual(calls, [`${firstKind}-bridge`, 'session-1'])
+      finish(json({ authenticated: true }))
+      assert.equal((await first).name, 'AbortError')
+      const connected = await next
+      if (firstKind === 'dashboard') assert.equal('questionId' in connected && connected.questionId, 'current-question')
+      else assert.equal('context' in connected && connected.context, 'dashboard')
+      assert.deepEqual(calls, [`${firstKind}-bridge`, 'session-1', `${firstKind === 'dashboard' ? 'question' : 'dashboard'}-bridge`, 'session-2'])
+    }
+  } finally { globalThis.fetch = original }
+})
+
+test('logout waits for dashboard cookie exchange and cancels queued cross-context opens', async () => {
+  const original = globalThis.fetch
+  const calls: string[] = []
+  let finish: (response: Response) => void = () => {}
+  globalThis.fetch = (async path => {
+    calls.push(String(path))
+    if (path === '/api/cly-dashboard-bridge') return json({ token: 'dashboard-signed', context: 'dashboard' })
+    if (path === '/api/cly/site/session') return new Promise<Response>(resolve => { finish = resolve })
+    return json({ ok: true })
+  }) as typeof fetch
+  try {
+    const opening = connectClyForDashboard().catch(error => error)
+    await tick()
+    const queuedQuestion = connectClyForQuestion(question(1)).catch(error => error)
+    const queuedDashboard = connectClyForDashboard().catch(error => error)
+    const logout = disconnectCly()
+    await tick()
+    assert.deepEqual(calls, ['/api/cly-dashboard-bridge', '/api/cly/site/session'])
+    finish(json({ authenticated: true }))
+    assert.equal((await opening).name, 'AbortError')
+    assert.equal((await queuedQuestion).name, 'AbortError')
+    assert.equal((await queuedDashboard).name, 'AbortError')
+    await logout
+    assert.deepEqual(calls, ['/api/cly-dashboard-bridge', '/api/cly/site/session', '/api/cly/logout'])
+  } finally { globalThis.fetch = original }
+})
+
+test('dashboard source failure never exchanges an old or question token', async () => {
+  const original = globalThis.fetch
+  const calls: string[] = []
+  globalThis.fetch = (async path => {
+    calls.push(String(path))
+    return new Response(JSON.stringify({ error: 'The website progress source could not be loaded. Please try again.', code: 'SITE_PROGRESS_UNAVAILABLE' }), { status: 503 })
+  }) as typeof fetch
+  try {
+    await assert.rejects(connectClyForDashboard(), /website progress source could not be loaded/)
+    assert.deepEqual(calls, ['/api/cly-dashboard-bridge'])
+  } finally { globalThis.fetch = original }
 })

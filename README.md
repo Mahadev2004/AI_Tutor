@@ -1,8 +1,21 @@
-# Cly tutor · voice pilot 1.3.0
+# Cly tutor · voice pilot 1.4.0
 
 Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
+
+## Homepage Cly in 1.4.0
+
+After student login, Cly uses the same closed curved right-edge rail and purple **Need help?** orb as the supplied website screenshot. Opening it shows a progress overview and the last doubt the learner actually discussed. **Continue last doubt** returns to that question after checking current access; **Back to progress** returns to the homepage conversation. The learner can also ask for a summary, choose what to work on next, or start another request. Opening Cly does not start speech, microphone capture or a model request.
+
+- **Actual records:** the local demo reports activity saved in Cly and clearly labels that scope. The website can supply an authenticated overall-progress snapshot through `site-dashboard-source.ts`. Missing site metrics stay unknown; they are not presented as zeros or as complete website progress.
+- **Separate homepage chats:** dashboard conversations, feedback, retries, history and usage have their own storage and API scope. They do not count as question doubts or self-reported understanding.
+- **Useful continuity:** the last-doubt card contains the topic, label, time, self-reported status and interrupted-reply state. It does not display an old solution on the homepage. Resuming a website question reauthorizes its saved locator; old records without a safe locator remain summary-only.
+- **Same interface:** the orb, curved rail, Cly panel, text/voice controls and symbolic mathematics are shared with question Cly. Homepage access shows **Need help?** immediately; question pages keep their existing behavior.
+
+The local `/` page now opens **Dashboard** after selecting a demo profile. Use **Practice** for the question banks. The existing `/?preview=site`, `/?controls=test` and `/?bank=cat2025-slot1-full` links still open Practice; `/?view=dashboard` explicitly selects Dashboard. `/test-cly.html` includes a Dashboard/Question preview selector at the existing desktop and mobile sizes.
+
+Install `ClyDashboardMount` into the signed-in homepage and bind the real website progress loader using [the dashboard integration guide](docs/DASHBOARD_INTEGRATION.md). The partial website export has no overall-progress implementation, so that binding remains a host integration step. These source changes do not deploy the live Clymber website.
 
 ## Screenshot-aligned Cly in 1.3.0
 
@@ -47,7 +60,7 @@ npm run build
 npm run start:mock
 ```
 
-Open **http://localhost:8787**, choose Aditi or Rohan, then click the **Cly orb** at the page's right edge. The panel starts closed. Mock replies are saved reference examples and do not use Gemini or provide real voice.
+Open **http://localhost:8787**, choose Aditi or Rohan, then click the **Need help?** orb at the page's right edge. The dashboard panel starts closed. Choose **Practice** to test question explanations. Mock replies are saved examples and do not use Gemini or provide real voice.
 
 For Gemini, stop the mock process, configure the key and start the normal service:
 
@@ -140,9 +153,9 @@ The integration typecheck uses declared contracts from the partial host export. 
 
 ## Profiles, persistence and voice sessions
 
-Aditi and Rohan are local test profiles. Site mode uses the verified Clymber learner ID. Progress describes tutor discussions and explicit “understood / needs review” choices; it is not a CAT score, automatic mastery estimate or an import of all website activity. New chat keeps progress.
+Aditi and Rohan are local test profiles. Site mode uses the verified Clymber learner ID. Tutor progress describes discussions and explicit “understood / needs review” choices; it is not a CAT score or automatic mastery estimate. Homepage Cly may also use a separately labelled, authorized website snapshot after its host loader is installed. New chat keeps progress.
 
-SQLite stores text/transcripts, displayed equations, reply feedback and progress, not raw microphone audio or the Gemini key. Version 1.3.0 adds the feedback column and retry records automatically when opening an existing database; it does not reset old conversations or progress. Back up `runtime/cly.sqlite` with the service stopped before upgrading. Keep `runtime/` on persistent storage and outside the public source checkout. Site sessions last 15 minutes; reopen Cly from the signed-in question page to renew them. Voice sessions end after 180 seconds by default and can be restarted with bounded saved context.
+SQLite stores text/transcripts, displayed equations, reply feedback and progress, not raw microphone audio or the Gemini key. Version 1.4.0 adds separate dashboard tables automatically and preserves existing question conversations and progress. Back up `runtime/cly.sqlite` with the service stopped before upgrading. Keep `runtime/` on persistent storage and outside the public source checkout. Site sessions last 15 minutes; reopen Cly from the signed-in homepage or question page to renew the appropriate scope. Voice sessions end after 180 seconds by default and can be restarted with bounded saved context.
 
 ## Common setup problems
 

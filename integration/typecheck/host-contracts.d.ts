@@ -39,6 +39,11 @@ declare module '@/lib/qa-content-catalog' {
   } | null>
 }
 declare module '@/lib/ai-companion/server' {
+  export function getAiCompanionUsage(input: {
+    user: ClyHostUser
+    domain?: 'QA' | 'VARC' | 'DILR' | 'CAT'
+    section?: 'QA' | 'VARC' | 'DILR' | null
+  }): Promise<{ available: boolean; voiceAvailable: boolean; usage: unknown }>
   export function openAiCompanionConversation(input: {
     user: ClyHostUser
     request: import('../nextjs/question-bridge').ClyQuestionRequest

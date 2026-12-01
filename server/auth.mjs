@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { normalizeDashboardContext, normalizeResumeRequest } from './dashboard.mjs';
 
 export const SITE_TOKEN_LIMITS = Object.freeze({
   lifetimeSeconds: 120,
@@ -84,6 +85,7 @@ export function normalizeQuestion(input) {
     stem: boundedString(input.stem, 12_000),
     mode,
   };
+  if (input.resumeRequest !== undefined) result.resumeRequest = normalizeResumeRequest(input.resumeRequest);
   const displayNumber = input.displayNumber ?? input.display_number;
   if (displayNumber !== undefined) {
     if (!Number.isInteger(displayNumber) || displayNumber < 1 || displayNumber > 10_000) throw new TypeError('Invalid question number.');
@@ -185,10 +187,17 @@ export function validateSitePayload(payload, { now = Math.floor(Date.now() / 100
     throw new TypeError('Site session has expired or is not valid yet.');
   }
   if (typeof payload.nonce !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(payload.nonce)) throw new TypeError('Invalid site session nonce.');
-  if (!Array.isArray(payload.questions) || payload.questions.length < 1 || payload.questions.length > SITE_TOKEN_LIMITS.questions) throw new TypeError('Invalid site question context.');
-  const questions = payload.questions.map(normalizeQuestion);
-  if (new Set(questions.map((question) => question.id)).size !== questions.length) throw new TypeError('Duplicate question context.');
-  const result = { sub: payload.sub, name, iat: payload.iat, exp: payload.exp, nonce: payload.nonce, questions };
+  if (payload.context !== undefined && payload.context !== 'question' && payload.context !== 'dashboard') throw new TypeError('Invalid site context.');
+  let result;
+  if (payload.context === 'dashboard') {
+    if (!Array.isArray(payload.questions) || payload.questions.length !== 0) throw new TypeError('Dashboard context cannot grant question access.');
+    result = { sub: payload.sub, name, iat: payload.iat, exp: payload.exp, nonce: payload.nonce, context: 'dashboard', questions: [], dashboard: normalizeDashboardContext(payload.dashboard, { now: payload.iat }) };
+  } else {
+    if (payload.dashboard !== undefined || !Array.isArray(payload.questions) || payload.questions.length < 1 || payload.questions.length > SITE_TOKEN_LIMITS.questions) throw new TypeError('Invalid site question context.');
+    const questions = payload.questions.map(normalizeQuestion);
+    if (new Set(questions.map((question) => question.id)).size !== questions.length) throw new TypeError('Duplicate question context.');
+    result = { sub: payload.sub, name, iat: payload.iat, exp: payload.exp, nonce: payload.nonce, questions };
+  }
   if (Buffer.byteLength(JSON.stringify(result), 'utf8') > SITE_TOKEN_LIMITS.payloadBytes) throw new TypeError('Site context is too large.');
   return result;
 }

@@ -14,9 +14,17 @@ export type Question = {
 export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean; math?: MathSnippet[]; feedback?: 'up' | 'down' | null }
 export type ProgressStatus = 'not_started' | 'in_progress' | 'understood' | 'needs_review'
 export type Progress = { totalQuestions: number; discussed: number; understood: number; needsReview: number; doubtsAsked: number; items: Array<{ questionId: string; topic: string; status: ProgressStatus; doubtsAsked: number; lastActivityAt: string | null }>; summary: string }
-export type ConversationResult = { conversation: { id: string; questionId: string }; messages: Message[]; progress: Progress; retryableMessageId?: string | null }
-export type PastConversation = { id: string; questionId: string; createdAt: string; updatedAt: string; preview: string; messageCount: number }
+export type DashboardResumeTarget = { kind: 'demo'; questionId: string } | { kind: 'site'; request: { domain: 'QA'; track: string; topicSlug: string; questionIndex: number } | { domain: 'CAT'; mockId: string; questionNumber: number } }
+export type DashboardOverview = {
+  kind: 'dashboard'; greeting: string; summary: string; source: 'site_and_tutor' | 'tutor_only'
+  siteProgress: { status: 'not_configured' } | { status: 'included'; asOf: string; coverage: 'whole_site' | 'partial'; scopeLabel: string; questionsAttempted?: number; questionsCorrect?: number; mocksCompleted?: number; studyMinutes?: number; latestMock?: { label: string; score: number; maxScore: number }; focusTopics?: string[] }
+  tutorProgress: Progress
+  lastDoubt: null | { topic: string; label: string; lastActivityAt: string; status: ProgressStatus; interrupted: boolean; resume: DashboardResumeTarget | null }
+}
+export type ConversationResult = { conversation: { id: string; questionId: string | null; kind?: 'question' | 'dashboard' }; messages: Message[]; progress: Progress; overview?: DashboardOverview; retryableMessageId?: string | null }
+export type PastConversation = { id: string; questionId: string | null; kind?: 'question' | 'dashboard'; createdAt: string; updatedAt: string; preview: string; messageCount: number }
 export type QuestionUsage = { scope: 'question'; questionId: string; conversations: number; learnerMessages: number; tutorMessages: number; textReplies: number; voiceReplies: number }
+export type DashboardUsage = Omit<QuestionUsage, 'scope' | 'questionId'> & { scope: 'dashboard' }
 export class ClyApiError extends Error {
   code: string
   status: number

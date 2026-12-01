@@ -1,6 +1,20 @@
-# Upgrade to Cly tutor 1.3.0
+# Upgrade to Cly tutor 1.4.0
 
-## New in 1.3.0: match the supplied website screenshots
+## New in 1.4.0: Cly on the signed-in homepage
+
+Cly starts closed behind the screenshot's curved right-edge rail and purple **Need help?** orb. On the homepage, opening it displays actual saved progress and the last doubt the learner discussed. The learner chooses whether to continue that doubt, ask for a summary or make another request. Opening does not start microphone capture, speech or model generation.
+
+The standalone `/` page now opens Dashboard. Practice retains the original 15 questions and uploaded 68-question paper. Existing `?preview=site`, `?controls=test` and `?bank=...` URLs still open Practice; `?view=dashboard` explicitly selects Dashboard. `/test-cly.html` has a Dashboard/Question selector alongside its four responsive preview sizes.
+
+Dashboard conversations use separate tables and scoped endpoints, with the same text/voice, history, feedback and retry controls. They do not create a fake question or increase question-doubt/understanding counts. Existing question records survive the additive SQLite upgrade. Stop the service and back up its database before upgrading, then run `npm ci`, `npm run build` and restart.
+
+The new **`ClyDashboardMount`** uses the website's existing authenticated global Cly availability gate, a server-only progress loader and a dedicated `/api/cly-dashboard-bridge` route. The website export did not contain the overall-progress loader. Bind `site-dashboard-source.ts` to the real host implementation to include that data; until then the overview explicitly describes only activity saved in Cly. An installed loader failure is reported, not silently replaced with fake or stale statistics.
+
+Last-doubt cards show safe metadata, not prior solutions. Newly signed question records carry a normalized resume locator. Continue rechecks current question permissions and uses the freshly authorized question ID; old records without a locator stay summary-only. Dashboard/question opens and logout share the same session-exchange queue.
+
+See [DASHBOARD_INTEGRATION.md](docs/DASHBOARD_INTEGRATION.md) for the added files, mount and loader contract. Update the Node service, frontend and both bridges together. The complete website still needs its own build and signed-in integration test; publishing this repository does not deploy Clymber.
+
+## Previous upgrade: 1.3.0 screenshot alignment
 
 The three supplied website screenshots are now the visual reference for Cly's closed orb, empty panel and conversation view. The update aligns the standalone component's Montserrat typography, bright `#5036ff` violet, learner-message bubbles, starter prompts and header/footer controls. The original curved rail, orb asset, panel widths, breakpoints and desktop/mobile placement remain in use; this does not replace the surrounding Clymber dashboard.
 

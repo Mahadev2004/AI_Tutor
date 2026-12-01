@@ -1,0 +1,1017 @@
+{
+  "schema_version": "1.0",
+  "scope": "Exactly the fifteen CAT 2025 QA questions selected in this conversation. This is instructional reference data, not evidence of live voice or model performance.",
+  "language_note": "spoken_hinglish is natural Roman-script Hinglish for the tutor to adapt; do not read screen notation or all steps verbatim in one turn.",
+  "tutoring_rules": [
+    "The selected question ID is authoritative. Clarify if the learner's spoken question number conflicts with it.",
+    "Teach one useful step at a time unless the learner requests a complete solution.",
+    "Treat the solution as a reference, not a script to recite. Address the learner's latest doubt directly.",
+    "Use at most one targeted checkpoint per turn. Do not repeatedly ask generic questions such as 'Do you understand?'.",
+    "If the learner offers a method or answer, inspect its reasoning before confirming; politely correct a specific misconception.",
+    "When a learner requests a hint, stop before disclosing the remaining steps or final answer.",
+    "Offer a simpler explanation or an alternate method when asked; avoid adding a second method before the first is understood.",
+    "Read fractions, signs, percentages and exponents clearly. Pair spoken explanation with concise visible expressions.",
+    "Preserve units, ratio order, integer restrictions, and exact-versus-rounded distinctions.",
+    "For a new unrelated question, explain that this pilot covers these fifteen and invite a selection; do not pretend it belongs to the bank.",
+    "Do not claim the student understands just because they said yes; use a short relevant checkpoint when appropriate.",
+    "Never claim the live model or voice experience has passed testing based on this static curriculum."
+  ],
+  "sources": [
+    {
+      "slot": 1,
+      "url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-1-Quant/",
+      "kind": "Reproduced question paper, not an official IIM-hosted response sheet"
+    },
+    {
+      "slot": 2,
+      "url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-2-Quant/",
+      "kind": "Reproduced question paper, not an official IIM-hosted response sheet"
+    },
+    {
+      "slot": 3,
+      "url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-3-Quant/",
+      "kind": "Reproduced question paper, not an official IIM-hosted response sheet"
+    }
+  ],
+  "questions": [
+    {
+      "id": "q01",
+      "display_number": 1,
+      "slot": 1,
+      "source_question_number": 1,
+      "topic": "Linear equations",
+      "stem": "Real numbers a, b and c satisfy a − 6b + 6c = 4 and 6a + 3b − 3c = 50. Evaluate 2a + 3b − 3c.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-1-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "18",
+      "answer_value": 18,
+      "unit": "",
+      "solution_steps": [
+        {
+          "title": "Combine the repeated difference",
+          "explanation": "Both equations contain b and c only through b − c. Set d = b − c; finding b and c separately is unnecessary.",
+          "spoken_en": "Notice that b and c always appear together as b minus c. Let's call that difference d. We now have just two quantities to find.",
+          "spoken_hinglish": "Yahan b aur c alag se nikalne ki zaroorat nahi hai. Dono jagah b minus c aa raha hai; is difference ko d bol dete hain.",
+          "expression": "d = b − c; a − 6d = 4; 6a + 3d = 50",
+          "check_question": "What does 3b minus 3c become when d equals b minus c?",
+          "check_answer": "3d"
+        },
+        {
+          "title": "Eliminate d",
+          "explanation": "Double the second equation, then add the first. The d terms cancel, leaving 13a = 104.",
+          "spoken_en": "Double the second equation. Its six d cancels the minus six d in the first, so thirteen a equals one hundred and four. That gives a equals eight.",
+          "spoken_hinglish": "Second equation ko double karo. Plus six d aur minus six d cancel ho jayenge. Thirteen a equals one hundred four, so a equals eight.",
+          "expression": "2(6a + 3d) + (a − 6d) = 100 + 4; 13a = 104; a = 8",
+          "check_question": "Why do we double the second equation before adding?",
+          "check_answer": "To make the d coefficients +6 and −6 so they cancel."
+        },
+        {
+          "title": "Find the difference",
+          "explanation": "Substitute a = 8 in a − 6d = 4: 8 − 6d = 4, hence d = 2/3.",
+          "spoken_en": "Put eight back into the first equation. Eight minus six d is four, so six d is four and d is two thirds.",
+          "spoken_hinglish": "Ab first equation mein a ki jagah eight rakho. Eight minus six d equals four, so d two thirds aayega.",
+          "expression": "8 − 6d = 4; d = 2/3",
+          "check_question": "If d is two thirds, what is three d?",
+          "check_answer": "2"
+        },
+        {
+          "title": "Evaluate the requested expression",
+          "explanation": "The target is 2a + 3d, which is 16 + 2 = 18.",
+          "spoken_en": "The question asks for two a plus three d. That's sixteen plus two, giving eighteen.",
+          "spoken_hinglish": "Humein two a plus three d chahiye. Sixteen plus two, yani eighteen.",
+          "expression": "2a + 3b − 3c = 2a + 3d = 16 + 2 = 18",
+          "check_question": "Did we need the individual values of b and c? Why?",
+          "check_answer": "No. The target also uses only their difference, b − c."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "Three variables mean the problem cannot be solved from two equations.",
+          "correction": "The requested expression depends only on a and the combined quantity b − c, which are determined."
+        },
+        {
+          "mistake": "a − 6b + 6c equals a − 6(b + c).",
+          "correction": "Factoring −6 gives a − 6(b − c)."
+        }
+      ],
+      "alternate_method": "Once a = 8 is found, use 6a + 3(b − c) = 50 directly: 2a + 3(b − c) = 50 − 4a = 18.",
+      "followup_examples": [
+        "Why can we combine b and c?",
+        "Show the elimination more slowly.",
+        "Can we solve this without finding b minus c?"
+      ]
+    },
+    {
+      "id": "q02",
+      "display_number": 2,
+      "slot": 1,
+      "source_question_number": 2,
+      "topic": "Permutations and combinations",
+      "stem": "A sandwich order has one of 5 types, one of 4 breads and one of 2 sizes. You can also choose zero, one or two distinct sauces from 6 available. How many different orders are possible?",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-1-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "880",
+      "answer_value": 880,
+      "unit": "orders",
+      "solution_steps": [
+        {
+          "title": "Count the sandwich before sauces",
+          "explanation": "The type, bread and size can be chosen independently, producing 5 × 4 × 2 = 40 combinations.",
+          "spoken_en": "First ignore sauces. Each of the five types works with four breads and two sizes, so there are forty base sandwiches.",
+          "spoken_hinglish": "Pehle sauces ko side mein rakho. Five types, har type ke four breads, aur two sizes. Total forty base sandwiches.",
+          "expression": "5 × 4 × 2 = 40",
+          "check_question": "Why do we multiply these choices instead of adding them?",
+          "check_answer": "Each order includes one choice from every category; every combination is possible."
+        },
+        {
+          "title": "Count allowable sauce selections",
+          "explanation": "There is one empty selection, six one-sauce selections and C(6,2) = 15 unordered two-sauce selections.",
+          "spoken_en": "No sauce is one valid choice. One sauce gives six choices. Two distinct sauces give six times five divided by two, or fifteen. Together that's twenty-two sauce choices.",
+          "spoken_hinglish": "No sauce bhi ek valid choice hai. One sauce ke six options. Two sauces ke six into five, divided by two: fifteen. Total twenty-two.",
+          "expression": "C(6,0) + C(6,1) + C(6,2) = 1 + 6 + 15 = 22",
+          "check_question": "Would ketchup then mustard be different from mustard then ketchup?",
+          "check_answer": "No. The same pair of sauces is one selection, so order is not counted."
+        },
+        {
+          "title": "Combine the independent choices",
+          "explanation": "Each of the 40 base sandwiches has all 22 sauce selections available.",
+          "spoken_en": "Now combine them: forty base sandwiches, each with twenty-two sauce choices. Forty times twenty-two is eight hundred and eighty.",
+          "spoken_hinglish": "Har base sandwich ke saath twenty-two sauce choices ho sakti hain. Forty into twenty-two gives eight hundred eighty.",
+          "expression": "40 × 22 = 880",
+          "check_question": "What part would be missing if we counted only one or two sauces?",
+          "check_answer": "The no-sauce option for each of the 40 base sandwiches."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "Up to two sauces means exactly two sauces.",
+          "correction": "It includes zero, one and two sauces."
+        },
+        {
+          "mistake": "Two sauces can be chosen in 6 × 5 ways.",
+          "correction": "That counts each unordered pair twice; divide by 2."
+        },
+        {
+          "mistake": "The same sauce can be selected twice.",
+          "correction": "The question allows selecting up to two out of six available sauces, so each chosen sauce is distinct."
+        }
+      ],
+      "alternate_method": "Count by sauce count: no sauce gives 40 orders, one sauce gives 240 and two sauces give 600; their sum is 880.",
+      "followup_examples": [
+        "Why divide by two?",
+        "Why is no sauce one choice?",
+        "Why not six squared?"
+      ]
+    },
+    {
+      "id": "q03",
+      "display_number": 3,
+      "slot": 1,
+      "source_question_number": 4,
+      "topic": "Progressions",
+      "stem": "Choose k from the odd numbers 1, 3, 5, …, 57 so that the terms smaller than k and the terms greater than k have equal sums. Find k.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-1-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "41",
+      "answer_value": 41,
+      "unit": "",
+      "solution_steps": [
+        {
+          "title": "Count and total the odd numbers",
+          "explanation": "The nth positive odd number is 2n − 1. Thus 57 is the 29th term, and the total is the sum of the first 29 odd numbers: 29² = 841.",
+          "spoken_en": "Fifty-seven is the twenty-ninth odd number. The first twenty-nine odd numbers add to twenty-nine squared, or eight hundred and forty-one.",
+          "spoken_hinglish": "Fifty-seven twenty-ninth odd number hai. First twenty-nine odd numbers ka sum twenty-nine squared, yani eight hundred forty-one hai.",
+          "expression": "57 = 2(29) − 1; 1 + 3 + … + 57 = 29² = 841",
+          "check_question": "How many odd numbers are there from one through fifty-seven?",
+          "check_answer": "29"
+        },
+        {
+          "title": "Represent the position of k",
+          "explanation": "If k is the rth odd number, k = 2r − 1. The r − 1 terms before it sum to (r − 1)².",
+          "spoken_en": "Suppose k is at position r. Its value is two r minus one. The numbers before it are the first r minus one odd numbers, so their sum is r minus one, squared.",
+          "spoken_hinglish": "Maan lo k position r par hai. Then k equals two r minus one. Usse pehle r minus one odd numbers hain, jinka sum r minus one ka square hoga.",
+          "expression": "k = 2r − 1; sum before k = (r − 1)²",
+          "check_question": "If k were the twenty-first odd number, how many terms would come before it?",
+          "check_answer": "20"
+        },
+        {
+          "title": "Use equal sums on both sides",
+          "explanation": "The full total consists of two equal side sums plus k. Therefore 2(r − 1)² + 2r − 1 = 841, giving (r − 21)(r + 20) = 0. Only r = 21 is a valid position.",
+          "spoken_en": "The total is the left sum, then k, then the equal right sum. That gives two times r minus one squared, plus two r minus one, equals eight hundred and forty-one. Solving gives position twenty-one.",
+          "spoken_hinglish": "Total mein left sum, beech ka k, aur utna hi right sum hai. Is balance equation ko solve karne par r twenty-one milta hai; negative position valid nahi hai.",
+          "expression": "2(r − 1)² + (2r − 1) = 841; r² − r − 420 = 0; r = 21",
+          "check_question": "Why do we add k separately instead of including it in both side sums?",
+          "check_answer": "The question excludes k from both sums."
+        },
+        {
+          "title": "Find and check k",
+          "explanation": "k = 2(21) − 1 = 41. Terms below it sum to 20² = 400; the remaining terms above sum to 841 − 400 − 41 = 400.",
+          "spoken_en": "Position twenty-one means k equals forty-one. The twenty numbers before it sum to four hundred, and the numbers after it also sum to four hundred.",
+          "spoken_hinglish": "Twenty-first odd number forty-one hai. Left sum four hundred hai; total se four hundred aur forty-one hatao, right side bhi four hundred bachega.",
+          "expression": "k = 41; 20² = 400; 841 − 400 − 41 = 400",
+          "check_question": "Does the middle term of the list necessarily balance its sums?",
+          "check_answer": "No. Equal numbers of terms do not mean equal sums because the later terms are larger."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "k is the middle term, 29.",
+          "correction": "The question balances sums, not term counts; larger terms on the right require fewer terms."
+        },
+        {
+          "mistake": "Each side sums to 841/2.",
+          "correction": "k belongs to neither side, so each side sums to (841 − k)/2."
+        }
+      ],
+      "alternate_method": "Set the lower-side sum to ((k − 1)/2)² and solve 2((k − 1)/2)² + k = 841, which reduces to k² = 1681 and k = 41.",
+      "followup_examples": [
+        "Why is the sum of odd numbers a square?",
+        "Why isn't the middle number the answer?",
+        "Can we form an equation directly in k?"
+      ]
+    },
+    {
+      "id": "q04",
+      "display_number": 4,
+      "slot": 1,
+      "source_question_number": 9,
+      "topic": "Mixtures and replacements",
+      "stem": "A 200-litre mixture contains 30% acid. Replace 20% of the mixture with water, then 10% of the resulting mixture with pure acid, and finally 15% of the resulting mixture with water. Find the final acid percentage, rounded to the nearest integer.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-1-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "27% (exactly 26.86%)",
+      "answer_value": 27,
+      "unit": "%",
+      "solution_steps": [
+        {
+          "title": "Track acid rather than both components",
+          "explanation": "Each replacement restores the total volume to 200 litres. Initially, acid volume is 30% of 200 = 60 litres.",
+          "spoken_en": "We only need to track the acid. The total stays at two hundred litres after each replacement. Initially, thirty percent of that is sixty litres of acid.",
+          "spoken_hinglish": "Sirf acid ko track karte hain. Har replacement ke baad total two hundred litres hi rahega. Initially acid sixty litres hai.",
+          "expression": "Initial acid = 0.30 × 200 = 60 L",
+          "check_question": "After removing and replacing forty litres, what is the total volume?",
+          "check_answer": "200 litres"
+        },
+        {
+          "title": "First replacement with water",
+          "explanation": "Removing 20% of a well-mixed solution removes 20% of its acid as well. Water adds no acid, so 80% of 60 remains.",
+          "spoken_en": "Removing twenty percent of the mixture also removes twenty percent of its acid. Replacing it with water adds no acid, so forty-eight litres of acid remain.",
+          "spoken_hinglish": "Mixture ka twenty percent nikalne par acid ka bhi twenty percent niklega. Water acid add nahi karta. Acid sixty ka eighty percent, yani forty-eight litres bachega.",
+          "expression": "Acid after replacement 1 = 60 × 0.80 = 48 L",
+          "check_question": "Does the forty litres removed consist entirely of acid?",
+          "check_answer": "No. It is mixed solution containing 12 litres of acid and 28 litres of water."
+        },
+        {
+          "title": "Second replacement with acid",
+          "explanation": "Removing 10% leaves 90% of the 48 litres of acid. Replacing the 20 litres removed with pure acid adds 20 litres of acid.",
+          "spoken_en": "The next removal leaves ninety percent of forty-eight, which is forty-three point two litres of acid. Then we add twenty litres of pure acid, giving sixty-three point two.",
+          "spoken_hinglish": "Ab forty-eight ka ninety percent bachega: forty-three point two litres. Twenty litres pure acid add karne par sixty-three point two ho jayega.",
+          "expression": "Acid after replacement 2 = 48 × 0.90 + 20 = 63.2 L",
+          "check_question": "Why do we add twenty litres here?",
+          "check_answer": "Ten percent of the 200-litre total was removed and replaced with pure acid."
+        },
+        {
+          "title": "Final dilution and percentage",
+          "explanation": "The water replacement retains 85% of 63.2 = 53.72 litres of acid. Divide by the final 200 litres and multiply by 100: 26.86%, rounding to 27%.",
+          "spoken_en": "The last water replacement leaves eighty-five percent of sixty-three point two. That's fifty-three point seven two litres of acid. Out of two hundred litres, that is twenty-six point eight six percent, or twenty-seven percent when rounded.",
+          "spoken_hinglish": "Last replacement ke baad acid fifty-three point seven two litres hai. Two hundred se divide karke hundred se multiply karo: twenty-six point eight six percent. Rounded answer twenty-seven percent hai.",
+          "expression": "63.2 × 0.85 = 53.72 L; (53.72/200) × 100 = 26.86% ≈ 27%",
+          "check_question": "Is 53.72 the final acid percentage or the acid volume?",
+          "check_answer": "The volume in litres. The percentage is 26.86%."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "Subtract twenty percentage points from the initial acid percentage.",
+          "correction": "Removing 20% of the mixed solution leaves 80% of the acid amount; 30% becomes 24%, not 10%."
+        },
+        {
+          "mistake": "All three replacement percentages can be multiplied as dilution factors.",
+          "correction": "The middle replacement adds pure acid, so its added acid must also be included."
+        },
+        {
+          "mistake": "The exact answer is 27%.",
+          "correction": "The exact percentage is 26.86%; 27% is the required rounded answer."
+        }
+      ],
+      "alternate_method": "Track acid concentration directly: 0.30 → 0.30×0.80 = 0.24 → 0.24×0.90+0.10 = 0.316 → 0.316×0.85 = 0.2686.",
+      "followup_examples": [
+        "Why multiply by eighty percent?",
+        "Why add twenty rather than ten?",
+        "Can we solve using percentages only?"
+      ]
+    },
+    {
+      "id": "q05",
+      "display_number": 5,
+      "slot": 1,
+      "source_question_number": 13,
+      "topic": "Coordinate geometry",
+      "stem": "Consecutive vertices of parallelogram PQRS are P(−3,−2), Q(1,−5) and R(9,1). Its diagonal QS crosses the x-axis at (a,0). Find a.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-1-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "29/9",
+      "answer_value": "29/9",
+      "unit": "",
+      "solution_steps": [
+        {
+          "title": "Find the fourth vertex",
+          "explanation": "A parallelogram's diagonals have the same midpoint, so P + R = Q + S in coordinate form. Therefore S = P + R − Q = (5,4).",
+          "spoken_en": "The diagonals of a parallelogram bisect each other. That means P plus R equals Q plus S, coordinate by coordinate. Substituting gives S at five, four.",
+          "spoken_hinglish": "Parallelogram ki diagonals ek doosre ko bisect karti hain. Isliye coordinates mein P plus R equals Q plus S. Yahan S five comma four aata hai.",
+          "expression": "S = P + R − Q = (−3 + 9 − 1, −2 + 1 − (−5)) = (5,4)",
+          "check_question": "Which vertices are opposite Q in the named parallelogram?",
+          "check_answer": "S is opposite Q; P and R are the other opposite pair."
+        },
+        {
+          "title": "Write the diagonal's line",
+          "explanation": "From Q(1,−5) to S(5,4), y increases by 9 while x increases by 4. Thus the line has slope 9/4.",
+          "spoken_en": "From Q to S, the vertical change is nine and the horizontal change is four. The slope is nine over four, so y plus five equals nine over four times x minus one.",
+          "spoken_hinglish": "Q se S tak y nine badhta hai aur x four. Slope nine by four hai. Line equation: y plus five equals nine by four into x minus one.",
+          "expression": "y + 5 = (9/4)(x − 1)",
+          "check_question": "What coordinate is zero at an x-axis crossing?",
+          "check_answer": "The y-coordinate."
+        },
+        {
+          "title": "Set y to zero",
+          "explanation": "Substituting y = 0 gives 5 = (9/4)(a − 1). Hence a = 1 + 20/9 = 29/9.",
+          "spoken_en": "On the x-axis, y is zero. So five equals nine over four times a minus one. This gives a equals one plus twenty ninths, or twenty-nine ninths.",
+          "spoken_hinglish": "X-axis par y zero hota hai. Equation solve karo: a minus one twenty by nine hai. So a twenty-nine by nine hoga.",
+          "expression": "5 = (9/4)(a − 1); a = 1 + 20/9 = 29/9",
+          "check_question": "Why is it sensible that the crossing's x-coordinate lies between one and five?",
+          "check_answer": "Q has y = −5 and S has y = 4, so their segment crosses y = 0 between its endpoints."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "S = P + Q − R.",
+          "correction": "That treats a different pair as opposite. In PQRS, the diagonals are PR and QS, so S = P + R − Q."
+        },
+        {
+          "mistake": "Set x = 0 to find the x-intercept.",
+          "correction": "At the x-intercept, y = 0; x = 0 describes the y-axis."
+        }
+      ],
+      "alternate_method": "The midpoint of PR is (3,−1/2), which lies on QS. Form the line through this midpoint and Q(1,−5), then put y = 0.",
+      "followup_examples": [
+        "Why do the coordinate sums match?",
+        "How do I find S without a diagram?",
+        "Which coordinate becomes zero on the x-axis?"
+      ]
+    },
+    {
+      "id": "q06",
+      "display_number": 6,
+      "slot": 2,
+      "source_question_number": 1,
+      "topic": "Integer equations",
+      "stem": "Integers m and n satisfy (m + 2n)(2m + n) = 27. Determine the maximum possible value of 2m − 3n.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-2-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "17, attained at m = 1 and n = −5",
+      "answer_value": 17,
+      "unit": "",
+      "solution_steps": [
+        {
+          "title": "Turn the product into factor pairs",
+          "explanation": "Set u = m + 2n and v = 2m + n. Both are integers and uv = 27. Since the product is positive, u and v can both be positive or both negative.",
+          "spoken_en": "Let's call the two brackets u and v. Their product is twenty-seven. We need both positive and negative factor pairs because m and n are integers, not necessarily positive integers.",
+          "spoken_hinglish": "Dono brackets ko u aur v bol dete hain. Product twenty-seven hai. Positive pairs ke saath negative pairs bhi lenge, kyunki m aur n positive hona zaroori nahi hai.",
+          "expression": "u = m + 2n; v = 2m + n; uv = 27",
+          "check_question": "Can both brackets be negative even though their product is positive?",
+          "check_answer": "Yes. A negative times a negative is positive."
+        },
+        {
+          "title": "List every ordered factor pair",
+          "explanation": "The complete ordered list is (1,27), (3,9), (9,3), (27,1), (−1,−27), (−3,−9), (−9,−3), (−27,−1). Order matters because u and v are different expressions.",
+          "spoken_en": "The positive ordered pairs are one and twenty-seven, three and nine, nine and three, and twenty-seven and one. Include the four corresponding pairs with both signs negative.",
+          "spoken_hinglish": "Positive ordered pairs: one-twenty-seven, three-nine, nine-three, twenty-seven-one. Inke four negative versions bhi hain. Order change karne se m aur n change ho sakte hain.",
+          "expression": "(u,v) ∈ {(1,27),(3,9),(9,3),(27,1),(−1,−27),(−3,−9),(−9,−3),(−27,−1)}",
+          "check_question": "Why do we keep both (3,9) and (9,3)?",
+          "check_answer": "Swapping u and v changes the resulting m and n and may change the target value."
+        },
+        {
+          "title": "Keep pairs producing integers",
+          "explanation": "Solve the two linear equations: m = (2v − u)/3 and n = (2u − v)/3. Pairs involving 1 and 27, or their negatives, fail divisibility by 3. Four pairs remain.",
+          "spoken_en": "Solving for the original variables gives m equals two v minus u, over three, and n equals two u minus v, over three. The one-and-twenty-seven pairs make fractions, so discard them.",
+          "spoken_hinglish": "Original variables ke liye m equals two v minus u, divided by three; n equals two u minus v, divided by three. One aur twenty-seven wale pairs fractions dete hain, so allowed nahi hain.",
+          "expression": "m = (2v − u)/3; n = (2u − v)/3; valid (u,v): (3,9),(9,3),(−3,−9),(−9,−3)",
+          "check_question": "What additional condition must a factor pair satisfy besides multiplying to 27?",
+          "check_answer": "It must produce integer values of both m and n."
+        },
+        {
+          "title": "Evaluate all remaining cases",
+          "explanation": "The valid (m,n) pairs are (5,−1), (−1,5), (−5,1), (1,−5), giving target values 13, −17, −13, 17 respectively. The maximum is 17; at (1,−5), the two brackets are −9 and −3.",
+          "spoken_en": "The four target values are thirteen, minus seventeen, minus thirteen, and seventeen. The largest is seventeen, from m equals one and n equals minus five. The original brackets are minus nine and minus three, whose product is twenty-seven.",
+          "spoken_hinglish": "Four cases mein target values thirteen, minus seventeen, minus thirteen aur seventeen aate hain. Maximum seventeen hai, jab m one aur n minus five ho. Original product bhi minus nine into minus three, yani twenty-seven hai.",
+          "expression": "(m,n; 2m−3n): (5,−1;13), (−1,5;−17), (−5,1;−13), (1,−5;17)",
+          "check_question": "Which admissible case gives the maximum, and what is its original product?",
+          "check_answer": "m = 1, n = −5; (−9)(−3) = 27 and 2m − 3n = 17."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "Only positive factor pairs need to be tested.",
+          "correction": "Negative pairs are allowed and contain the maximising case."
+        },
+        {
+          "mistake": "Every integer factor pair gives integer m and n.",
+          "correction": "The inverse formulas divide by 3, so divisibility must be checked."
+        },
+        {
+          "mistake": "The largest factor directly maximises the target.",
+          "correction": "The target depends on both m and n; compare the values from every valid ordered pair."
+        }
+      ],
+      "alternate_method": "Expand to 2m² + 5mn + 2n² = 27, but the factor-pair method is shorter and makes the exhaustive integer check explicit. Equivalently evaluate (7v − 8u)/3 for the four valid pairs.",
+      "followup_examples": [
+        "Why are negative values allowed?",
+        "How did you isolate m and n?",
+        "How do we know no other pair can give a larger answer?"
+      ]
+    },
+    {
+      "id": "q07",
+      "display_number": 7,
+      "slot": 2,
+      "source_question_number": 8,
+      "topic": "Geometric progression",
+      "stem": "A decreasing infinite geometric progression has terms a₁, a₂, … . Given a₁ + a₂ + a₃ = 52 and a₁a₂ + a₂a₃ + a₃a₁ = 624, find its sum to infinity.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-2-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "54",
+      "answer_value": 54,
+      "unit": "",
+      "solution_steps": [
+        {
+          "title": "Use the middle-term identity",
+          "explanation": "For three consecutive GP terms, a₁a₃ = a₂². Thus the sum of pairwise products is a₂(a₁ + a₂ + a₃) = 52a₂.",
+          "spoken_en": "In a geometric progression, the first term times the third equals the middle term squared. That lets us rewrite the second condition as the middle term times the sum of all three.",
+          "spoken_hinglish": "GP mein first term into third term, middle term ke square ke barabar hota hai. Isliye second condition ko a two into teeno terms ka sum likh sakte hain.",
+          "expression": "a₁a₃ = a₂²; a₁a₂ + a₂a₃ + a₃a₁ = a₂(a₁ + a₂ + a₃)",
+          "check_question": "What is the product of the first and third consecutive GP terms equal to?",
+          "check_answer": "The square of the middle term."
+        },
+        {
+          "title": "Recover the first three terms",
+          "explanation": "52a₂ = 624 gives a₂ = 12. The other two terms have sum 40 and product 144, so they are 36 and 4. Decreasing order gives 36,12,4.",
+          "spoken_en": "Divide six hundred and twenty-four by fifty-two: the middle term is twelve. The other two add to forty and multiply to one hundred and forty-four, so they are thirty-six and four. Decreasing order puts thirty-six first.",
+          "spoken_hinglish": "Six hundred twenty-four ko fifty-two se divide karo: middle term twelve hai. Baaki dono ka sum forty aur product one hundred forty-four hai, so thirty-six aur four. Decreasing GP hai, isliye thirty-six first aayega.",
+          "expression": "a₂ = 624/52 = 12; a₁ + a₃ = 40; a₁a₃ = 144; (a₁,a₂,a₃) = (36,12,4)",
+          "check_question": "Why don't we choose 4,12,36 as the order?",
+          "check_answer": "That would be an increasing progression, contrary to the question."
+        },
+        {
+          "title": "Find the common ratio and infinite sum",
+          "explanation": "The ratio is 12/36 = 1/3, whose absolute value is below 1, so the convergent infinite-sum formula applies.",
+          "spoken_en": "The common ratio is one third. Since its magnitude is below one, the infinite sum is first term over one minus the ratio: thirty-six divided by two thirds, which is fifty-four.",
+          "spoken_hinglish": "Common ratio one third hai. Uska magnitude one se chhota hai, so infinite sum formula use kar sakte hain: thirty-six divided by one minus one third. Answer fifty-four.",
+          "expression": "r = 1/3; S∞ = 36/(1 − 1/3) = 54",
+          "check_question": "The first three terms sum to 52. Does an infinite sum of 54 make sense?",
+          "check_answer": "Yes. The remaining positive terms contribute 2."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "624 is the product of the three terms.",
+          "correction": "624 is the sum of their three pairwise products."
+        },
+        {
+          "mistake": "The ratio is 3 because 36 divided by 12 is 3.",
+          "correction": "The common ratio is the next term divided by the previous term: 12/36 = 1/3."
+        },
+        {
+          "mistake": "The formula a/(1 − r) works for any GP.",
+          "correction": "An infinite GP has this finite sum only when |r| < 1."
+        }
+      ],
+      "alternate_method": "Write the first three terms as 12/r, 12, 12r after identifying the middle term. Then 12/r + 12 + 12r = 52 gives r = 1/3 or 3; decreasing order selects 1/3.",
+      "followup_examples": [
+        "Why is the middle term squared equal to the product?",
+        "How did we get thirty-six and four?",
+        "Why is the remaining infinite tail only two?"
+      ]
+    },
+    {
+      "id": "q08",
+      "display_number": 8,
+      "slot": 2,
+      "source_question_number": 6,
+      "topic": "Geometry",
+      "stem": "In a regular hexagon ABCDEF, P is the midpoint of AB and Q the midpoint of CD. Find Area(PBCQ) : Area(ABCDEF).",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-2-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "5 : 24",
+      "answer_value": "5:24",
+      "unit": "ratio",
+      "solution_steps": [
+        {
+          "title": "Recognise a useful half of the hexagon",
+          "explanation": "Let every hexagon side have length s. Opposite vertices A and D are joined by a diagonal of length 2s, parallel to BC. Trapezium ABCD is half the hexagon.",
+          "spoken_en": "Draw the long diagonal from A to D. It splits the regular hexagon into equal halves. In trapezium A B C D, the parallel sides are B C, of length s, and A D, of length two s.",
+          "spoken_hinglish": "A se D tak long diagonal draw karo. Regular hexagon do equal halves mein split hoga. Trapezium A B C D mein B C ki length s aur parallel A D ki length two s hai.",
+          "expression": "BC = s; AD = 2s; Area(ABCD) = ½ Area(ABCDEF)",
+          "check_question": "Which two sides of trapezium ABCD are parallel?",
+          "check_answer": "BC and AD."
+        },
+        {
+          "title": "Use the midpoint segment",
+          "explanation": "P and Q bisect the nonparallel sides AB and CD. Their joining segment is parallel to the bases and has length (s + 2s)/2 = 3s/2. Its distance from BC is half the trapezium's height h.",
+          "spoken_en": "P and Q are halfway along the two sloping sides. Their connecting segment is parallel to the bases and has their average length: one and a half s. It is also halfway up the height.",
+          "spoken_hinglish": "P aur Q dono sloping sides ke midpoints hain. PQ bases ke parallel hoga aur uski length unka average: one point five s. Height bhi halfway par hai.",
+          "expression": "PQ = (BC + AD)/2 = 3s/2; height of PBCQ = h/2",
+          "check_question": "Does a midpoint segment make the smaller trapezium half the area automatically?",
+          "check_answer": "No. Its height is half, but its average width is also different."
+        },
+        {
+          "title": "Compare the two trapezium areas",
+          "explanation": "Area(PBCQ) = ½(s + 3s/2)(h/2) = 5sh/8. Area(ABCD) = ½(s + 2s)h = 3sh/2. Their ratio is 5/12.",
+          "spoken_en": "Use half the sum of parallel sides times the height. The smaller area is five s h over eight; the half-hexagon's area is three s h over two. Dividing gives five twelfths.",
+          "spoken_hinglish": "Trapezium area hai parallel sides ka average into height. Small area five s h by eight, aur A B C D ka area three s h by two. Ratio five by twelve aata hai.",
+          "expression": "Area(PBCQ) = 5sh/8; Area(ABCD) = 3sh/2; Area(PBCQ)/Area(ABCD) = 5/12",
+          "check_question": "What does the ratio five twelfths compare at this stage?",
+          "check_answer": "PBCQ with trapezium ABCD, which is only half of the full hexagon."
+        },
+        {
+          "title": "Compare with the entire hexagon",
+          "explanation": "Since ABCD is half the hexagon, Area(PBCQ)/Area(ABCDEF) = (5/12)(1/2) = 5/24.",
+          "spoken_en": "We have five twelfths of half the hexagon. Multiply by one half to compare with the whole hexagon. The required ratio is five to twenty-four.",
+          "spoken_hinglish": "Abhi five twelfths half-hexagon ka tha. Full hexagon ke liye one half se multiply karo. Required ratio five to twenty-four hai.",
+          "expression": "Area(PBCQ)/Area(ABCDEF) = (5/12)(1/2) = 5/24",
+          "check_question": "Why is five to twelve not the final answer?",
+          "check_answer": "Its denominator is the half-hexagon ABCD, not the full hexagon ABCDEF."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "Midpoints cut the area in half.",
+          "correction": "They halve the height here, while the parallel side lengths change, so the area does not halve."
+        },
+        {
+          "mistake": "The whole hexagon is ABCD.",
+          "correction": "ABCD contains four vertices and is one half of the six-vertex hexagon."
+        },
+        {
+          "mistake": "The required answer is 24:5.",
+          "correction": "The question asks for smaller area first and full hexagon second."
+        }
+      ],
+      "alternate_method": "For side s = 1, BC = 1, PQ = 3/2 and the small trapezium height is √3/4. Its area is 5√3/16; the full hexagon has area 3√3/2. Dividing again gives 5/24.",
+      "followup_examples": [
+        "Why is the long diagonal twice the side?",
+        "Why is PQ the average of the parallel sides?",
+        "Why isn't the ratio one to four?"
+      ]
+    },
+    {
+      "id": "q09",
+      "display_number": 9,
+      "slot": 2,
+      "source_question_number": 12,
+      "topic": "Time and work",
+      "stem": "Ankita works twice as fast as Bipin, and Bipin twice as fast as Chandan. All three start together. Bipin stops after 20 days; the others continue until the job is completed on day 60. How many days would Chandan need working alone?",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-2-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "340 days",
+      "answer_value": 340,
+      "unit": "days",
+      "solution_steps": [
+        {
+          "title": "Choose convenient work rates",
+          "explanation": "Let Chandan complete one work unit per day. Then Bipin completes two and Ankita four; their rates are 4:2:1.",
+          "spoken_en": "Take Chandan's daily work as one unit. Bipin does two units and Ankita does four. We can choose this unit because only the relative rates matter.",
+          "spoken_hinglish": "Chandan ka daily work one unit maan lo. Bipin two units aur Ankita four units karegi. Sirf relative rates important hain.",
+          "expression": "Rates A:B:C = 4:2:1 work units/day",
+          "check_question": "If Chandan does one unit per day, how much does Ankita do?",
+          "check_answer": "4 units per day."
+        },
+        {
+          "title": "Add work over the two phases",
+          "explanation": "All three work for the first 20 days at 7 units/day. Ankita and Chandan then work for another 40 days at 5 units/day.",
+          "spoken_en": "For the first twenty days, all three produce seven units each day. For the remaining forty days, only Ankita and Chandan work, producing five units a day.",
+          "spoken_hinglish": "First twenty days mein teeno seven units per day karte hain. Uske baad remaining forty days mein Ankita aur Chandan five units per day karte hain.",
+          "expression": "Total work = 20(4 + 2 + 1) + (60 − 20)(4 + 1) = 140 + 200 = 340 units",
+          "check_question": "Why is the second phase forty days rather than sixty?",
+          "check_answer": "Sixty days is the total duration; twenty have already passed."
+        },
+        {
+          "title": "Convert total work to Chandan's time",
+          "explanation": "Chandan's assumed rate is one unit per day, so 340 work units take him 340 days.",
+          "spoken_en": "The complete job contains three hundred and forty of our chosen work units. At one unit a day, Chandan needs three hundred and forty days.",
+          "spoken_hinglish": "Total job three hundred forty units ka hai. Chandan one unit per day karta hai, so use three hundred forty days lagenge.",
+          "expression": "Time alone = work/rate = 340/1 = 340 days",
+          "check_question": "If we doubled all our assumed work rates, would the answer change?",
+          "check_answer": "No. The calculated job size would double too, so work divided by Chandan's rate stays 340."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "The efficiency ratio is 3:2:1.",
+          "correction": "Each twice-as-fast relationship doubles the rate; Ankita is four times Chandan, not three."
+        },
+        {
+          "mistake": "After Bipin leaves, the remaining workers take another 60 days.",
+          "correction": "The job is completed in 60 days total, so the second phase lasts 40 days."
+        }
+      ],
+      "alternate_method": "Count each person's contribution across the entire timeline: Ankita works 60 days, Bipin 20 and Chandan 60, so total work is 4×60 + 2×20 + 1×60 = 340 units.",
+      "followup_examples": [
+        "Why can we assume one work unit?",
+        "Why is Ankita four times Chandan?",
+        "Can we avoid dividing the work into phases?"
+      ]
+    },
+    {
+      "id": "q10",
+      "display_number": 10,
+      "slot": 2,
+      "source_question_number": 18,
+      "topic": "Compound interest",
+      "stem": "A ₹1,000 loan is fully repaid by ₹530 at the end of year one and ₹594 at the end of year two. With annual compounding, find the annual interest rate.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-2-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "8% per year",
+      "answer_value": 8,
+      "unit": "% per year",
+      "solution_steps": [
+        {
+          "title": "Track the balance in chronological order",
+          "explanation": "Let r be the annual rate as a decimal. Interest is added to ₹1000 for year one, and the ₹530 payment is then deducted.",
+          "spoken_en": "Let r be the annual rate in decimal form. First add one year's interest to the thousand-rupee loan. Only then subtract the five-hundred-and-thirty-rupee payment.",
+          "spoken_hinglish": "Annual rate decimal mein r maan lo. Pehle thousand rupees par ek saal ka interest lagega. Uske baad five hundred thirty rupees ki payment subtract hogi.",
+          "expression": "Balance after first payment = 1000(1 + r) − 530",
+          "check_question": "Should the second year's interest apply to the original thousand or the remaining balance?",
+          "check_answer": "The remaining balance after the first payment."
+        },
+        {
+          "title": "Use the final payment to form an equation",
+          "explanation": "The remaining balance earns another year's interest, then is cleared by ₹594. Setting t = 1 + r gives 1000t² − 530t − 594 = 0.",
+          "spoken_en": "Multiply that remaining balance by one plus r for year two. It must equal five hundred and ninety-four, because that payment clears the loan.",
+          "spoken_hinglish": "Remaining balance par second year ka interest lagao. Result five hundred ninety-four hona chahiye, kyunki itni payment se loan completely clear ho raha hai.",
+          "expression": "[1000(1 + r) − 530](1 + r) = 594; t = 1 + r; 1000t² − 530t − 594 = 0",
+          "check_question": "Why isn't total interest simply divided by two thousand to find the rate?",
+          "check_answer": "The first payment reduces the principal for the second year, so the same principal is not outstanding for both years."
+        },
+        {
+          "title": "Solve for the yearly multiplier",
+          "explanation": "The quadratic has roots t = 1.08 and t = −0.55. The positive annual accumulation multiplier is 1.08, so r = 0.08 = 8%.",
+          "spoken_en": "Solving the quadratic gives the positive yearly multiplier one point zero eight. Subtract one to get zero point zero eight, which is eight percent.",
+          "spoken_hinglish": "Quadratic solve karne par valid yearly multiplier one point zero eight aata hai. Usme se one minus karo: zero point zero eight, yani eight percent.",
+          "expression": "(50t − 54)(20t + 11) = 0; t = 1.08; r = 0.08 = 8%",
+          "check_question": "If the multiplier is 1.08, is the interest rate 108% or 8%?",
+          "check_answer": "8%; the initial 1 represents the original principal."
+        },
+        {
+          "title": "Check the repayment timeline",
+          "explanation": "At 8%, year-one balance is ₹1080 before payment and ₹550 after payment. In year two, ₹550 grows to ₹594, exactly matching the second payment.",
+          "spoken_en": "Let's verify. A thousand grows to a thousand and eighty. After paying five hundred and thirty, five hundred and fifty remain. Eight percent growth takes that exactly to five hundred and ninety-four.",
+          "spoken_hinglish": "Check karo: thousand par eight percent lagake one thousand eighty. Five hundred thirty pay karne ke baad five hundred fifty bache. Next year woh exactly five hundred ninety-four ho jayega.",
+          "expression": "1000×1.08 − 530 = 550; 550×1.08 = 594",
+          "check_question": "What balance is carried into the second year?",
+          "check_answer": "₹550"
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "The principal stays at ₹1000 for both years.",
+          "correction": "The ₹530 first-year payment reduces the outstanding balance."
+        },
+        {
+          "mistake": "Subtract the first payment before charging year-one interest.",
+          "correction": "The payment occurs at the end of year one, after that year's interest accrues."
+        }
+      ],
+      "alternate_method": "Discount the two payments to the loan date: 1000 = 530/(1+r) + 594/(1+r)². Multiplying through gives the same quadratic.",
+      "followup_examples": [
+        "Why do we add interest before subtracting the instalment?",
+        "Why can't I average the total interest?",
+        "Show the eight-percent check again."
+      ]
+    },
+    {
+      "id": "q11",
+      "display_number": 11,
+      "slot": 3,
+      "source_question_number": 1,
+      "topic": "Triangles",
+      "stem": "A triangle has side lengths 50 cm, 50 cm and 80 cm. Calculate the sum of its three altitudes.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-3-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "126 cm",
+      "answer_value": 126,
+      "unit": "cm",
+      "solution_steps": [
+        {
+          "title": "Find the altitude to the 80 cm base",
+          "explanation": "The triangle is isosceles. Its altitude to the unequal side bisects that side into 40 cm pieces, creating right triangles with hypotenuse 50 cm. The height is √(50² − 40²) = 30 cm.",
+          "spoken_en": "The two equal sides make this an isosceles triangle. The altitude to the eighty-centimetre base splits it into two forties. Pythagoras then gives a height of thirty centimetres.",
+          "spoken_hinglish": "Do sides equal hain, so triangle isosceles hai. Eighty wali base par altitude usse forty-forty mein divide karegi. Pythagoras se height thirty centimetres milegi.",
+          "expression": "h₈₀ = √(50² − 40²) = √900 = 30 cm",
+          "check_question": "Why do we use forty rather than eighty in this right triangle?",
+          "check_answer": "The altitude bisects the 80 cm base."
+        },
+        {
+          "title": "Use the same area for the other altitudes",
+          "explanation": "The triangle's area is ½ × 80 × 30 = 1200 cm². Taking either 50 cm side as the base gives an altitude of 2×1200/50 = 48 cm.",
+          "spoken_en": "The area is half of eighty times thirty, or twelve hundred square centimetres. The area stays the same whichever side is the base. With a fifty-centimetre base, the matching altitude is forty-eight.",
+          "spoken_hinglish": "Area half into eighty into thirty, yani twelve hundred square centimetres hai. Base change karne se area change nahi hota. Fifty ko base lo, toh corresponding altitude forty-eight aayegi.",
+          "expression": "Area = 1200 cm²; h₅₀ = 2×1200/50 = 48 cm",
+          "check_question": "Why are the other two altitudes equal?",
+          "check_answer": "They correspond to the two equal 50 cm bases of the same triangle."
+        },
+        {
+          "title": "Add all three altitudes",
+          "explanation": "The altitudes are 30 cm, 48 cm and 48 cm; their sum is 126 cm.",
+          "spoken_en": "Now add all three heights: thirty plus forty-eight plus forty-eight. The answer is one hundred and twenty-six centimetres.",
+          "spoken_hinglish": "Teeno altitudes add karo: thirty plus forty-eight plus forty-eight. Answer one hundred twenty-six centimetres hai.",
+          "expression": "30 + 48 + 48 = 126 cm",
+          "check_question": "Is the question asking for the perimeter or the sum of altitudes?",
+          "check_answer": "The sum of altitudes, not the side lengths."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "All three altitudes of an isosceles triangle are equal.",
+          "correction": "Only the two altitudes to equal sides are equal; all three would be equal in an equilateral triangle."
+        },
+        {
+          "mistake": "Use 50² − 80² to find the height.",
+          "correction": "The right triangle contains half the 80 cm base, so use 50² − 40²."
+        }
+      ],
+      "alternate_method": "First obtain area 1200 cm². Then use the sum formula 2A(1/50 + 1/50 + 1/80) = 126 cm.",
+      "followup_examples": [
+        "Why does the altitude cut the base in half?",
+        "Can a sloping side be treated as the base?",
+        "Why aren't all three heights thirty?"
+      ]
+    },
+    {
+      "id": "q12",
+      "display_number": 12,
+      "slot": 3,
+      "source_question_number": 2,
+      "topic": "Arithmetic progression",
+      "stem": "In an AP, let tₙ be the nth term and Sₙ the sum of its first n terms. Given t₄ + t₇ + t₁₀ = 99 and S₁₄ = 497, find S₅.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-3-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "65",
+      "answer_value": 65,
+      "unit": "",
+      "solution_steps": [
+        {
+          "title": "Use the symmetry of the selected terms",
+          "explanation": "The fourth and tenth terms are equally far from the seventh. Their average is the seventh term, so the three-term sum is 3t₇. Therefore t₇ = 33.",
+          "spoken_en": "The fourth and tenth terms sit three positions on either side of the seventh. In an arithmetic progression they balance around it. So their three-term sum is three times the seventh term, giving thirty-three.",
+          "spoken_hinglish": "Fourth aur tenth terms, seventh se equal distance par hain. AP mein ye seventh term ke around balance karti hain. Teeno ka sum three times seventh term hai, so seventh term thirty-three.",
+          "expression": "t₄ + t₇ + t₁₀ = 3t₇ = 99; a + 6d = 33",
+          "check_question": "Why does the seventh term contain six common differences, not seven?",
+          "check_answer": "The first term is a; moving from term 1 to term 7 takes six increments."
+        },
+        {
+          "title": "Translate the fourteen-term sum",
+          "explanation": "Use S₁₄ = 14/2 × (2a + 13d) = 497, giving 2a + 13d = 71.",
+          "spoken_en": "For the first fourteen terms, the sum formula gives seven times two a plus thirteen d equals four hundred and ninety-seven. Divide by seven to get seventy-one.",
+          "spoken_hinglish": "First fourteen terms ke sum se seven into two a plus thirteen d equals four hundred ninety-seven. Seven se divide karo: two a plus thirteen d equals seventy-one.",
+          "expression": "7(2a + 13d) = 497; 2a + 13d = 71",
+          "check_question": "What expression do we get by doubling a plus six d equals thirty-three?",
+          "check_answer": "2a + 12d = 66."
+        },
+        {
+          "title": "Solve for a and d",
+          "explanation": "Subtract 2a + 12d = 66 from 2a + 13d = 71. This gives d = 5, then a = 33 − 6×5 = 3.",
+          "spoken_en": "Subtract the doubled first relation from the second. Everything cancels except one d, which is five. Substituting back gives the first term three.",
+          "spoken_hinglish": "Doubled first relation ko second se subtract karo. Sirf d bachega, jo five hai. Wapas substitute karne par first term three aata hai.",
+          "expression": "d = 71 − 66 = 5; a = 33 − 30 = 3",
+          "check_question": "What are the first two terms of this AP?",
+          "check_answer": "3 and 8."
+        },
+        {
+          "title": "Add the first five terms",
+          "explanation": "The first five terms are 3,8,13,18,23, which sum to 65. Equivalently, S₅ = 5(a + 2d).",
+          "spoken_en": "The first five terms are three, eight, thirteen, eighteen and twenty-three. Their sum is sixty-five. A quick check is five times the middle term, thirteen.",
+          "spoken_hinglish": "First five terms three, eight, thirteen, eighteen, twenty-three hain. Sum sixty-five. Shortcut se middle term thirteen ko five se multiply kar sakte hain.",
+          "expression": "S₅ = (5/2)(2a + 4d) = 5(3 + 10) = 65",
+          "check_question": "Why can we multiply the third term by five here?",
+          "check_answer": "For five AP terms, the middle term equals their average."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "t₇ = a + 7d.",
+          "correction": "The nth term is a + (n−1)d; t₇ = a + 6d."
+        },
+        {
+          "mistake": "S₁₄ equals fourteen times t₇.",
+          "correction": "With an even number of terms, the average lies halfway between terms 7 and 8, not at term 7."
+        }
+      ],
+      "alternate_method": "The average of the first fourteen terms is 497/14 = 35.5, halfway between t₇ and t₈. With t₇ = 33, t₈ = 38, hence d = 5. Then t₃ = 13 and S₅ = 5t₃ = 65.",
+      "followup_examples": [
+        "Why is the seventh term the average of those three?",
+        "Why is there thirteen d in the sum formula?",
+        "Can we solve this with averages instead?"
+      ]
+    },
+    {
+      "id": "q13",
+      "display_number": 13,
+      "slot": 3,
+      "source_question_number": 8,
+      "topic": "Ratios",
+      "stem": "Boxes A and B initially hold coins in the ratio 17:7. Moving 108 coins from A to B changes the ratio to 37:20. How many additional coins must be moved from A to B to make their counts equal?",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-3-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "272 additional coins",
+      "answer_value": 272,
+      "unit": "coins",
+      "solution_steps": [
+        {
+          "title": "Represent the starting counts",
+          "explanation": "Let the initial counts be 17k and 7k. Transferring 108 decreases A by 108 and increases B by 108; the total is unchanged.",
+          "spoken_en": "Write the initial counts as seventeen k and seven k. When a coin moves from A to B, A loses one and B gains one. So the new counts are seventeen k minus one hundred and eight, and seven k plus one hundred and eight.",
+          "spoken_hinglish": "Initial counts seventeen k aur seven k maan lo. Transfer se A mein one hundred eight kam aur B mein utne hi zyada honge. Total coins same rahenge.",
+          "expression": "A₀ = 17k; B₀ = 7k; A₁ = 17k − 108; B₁ = 7k + 108",
+          "check_question": "Does this transfer change the total number of coins?",
+          "check_answer": "No."
+        },
+        {
+          "title": "Use the new ratio",
+          "explanation": "Set (17k − 108)/(7k + 108) = 37/20. Cross multiplication gives 81k = 6156, so k = 76.",
+          "spoken_en": "Set the ratio of those new counts to thirty-seven over twenty. Cross-multiplying and collecting k gives eighty-one k equals six thousand one hundred and fifty-six, so k is seventy-six.",
+          "spoken_hinglish": "New counts ka ratio thirty-seven by twenty rakho. Cross-multiply karke eighty-one k equals six thousand one hundred fifty-six milta hai. Isliye k seventy-six hai.",
+          "expression": "20(17k − 108) = 37(7k + 108); 81k = 6156; k = 76",
+          "check_question": "Why must the 108 have opposite signs in the two boxes?",
+          "check_answer": "The coins are removed from A and added to B."
+        },
+        {
+          "title": "Find the current gap",
+          "explanation": "After the first transfer, A contains 17×76 − 108 = 1184 and B contains 7×76 + 108 = 640. Their difference is 544.",
+          "spoken_en": "After the first transfer, A has eleven hundred and eighty-four coins and B has six hundred and forty. The gap is five hundred and forty-four.",
+          "spoken_hinglish": "First transfer ke baad A mein eleven hundred eighty-four coins aur B mein six hundred forty hain. Difference five hundred forty-four hai.",
+          "expression": "A₁ = 1184; B₁ = 640; A₁ − B₁ = 544",
+          "check_question": "If one more coin moves from A to B, by how much does the gap shrink?",
+          "check_answer": "By two coins: A decreases by one and B increases by one."
+        },
+        {
+          "title": "Halve the gap to equalise",
+          "explanation": "Each transferred coin reduces the gap by 2. Thus 544/2 = 272 more coins are required, leaving 912 in each box.",
+          "spoken_en": "Each transfer closes the gap by two, not one. Divide five hundred and forty-four by two: we need two hundred and seventy-two additional coins. Both boxes then hold nine hundred and twelve.",
+          "spoken_hinglish": "Har coin transfer se gap two kam hota hai. Five hundred forty-four ko two se divide karo: two hundred seventy-two extra coins chahiye. Dono boxes mein nine hundred twelve ho jayenge.",
+          "expression": "Additional transfer = 544/2 = 272; 1184 − 272 = 640 + 272 = 912",
+          "check_question": "Would 380 be the additional transfer or the total moved from the beginning?",
+          "check_answer": "380 is the total from the beginning; the additional transfer requested is 272."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "Transfer the full difference of 544.",
+          "correction": "A transfer simultaneously lowers A and raises B, so only half the difference is needed."
+        },
+        {
+          "mistake": "The answer is 380.",
+          "correction": "380 includes the first 108 coins; the question asks how many more, which is 272."
+        }
+      ],
+      "alternate_method": "After finding k = 76, the total is 24k = 1824, so equality requires 912 in each box. B already has 640 and needs 912 − 640 = 272 more.",
+      "followup_examples": [
+        "Why does each coin reduce the difference by two?",
+        "Why is the answer not three hundred eighty?",
+        "Can we use the total number of coins?"
+      ]
+    },
+    {
+      "id": "q14",
+      "display_number": 14,
+      "slot": 3,
+      "source_question_number": 17,
+      "topic": "Number systems",
+      "stem": "Find the sum of the decimal digits of 10⁵⁰ + 10²⁵ − 123.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-3-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "221",
+      "answer_value": 221,
+      "unit": "",
+      "solution_steps": [
+        {
+          "title": "Separate the distant place-value blocks",
+          "explanation": "Write the number as 10⁵⁰ + (10²⁵ − 123). The second part is positive and less than 10²⁵, so it does not overlap the leading 1 at position 10⁵⁰. That leading 1 contributes 1 to the digit sum; the intervening zeroes contribute nothing.",
+          "spoken_en": "Group the last two terms: ten to the fifty, plus ten to the twenty-five minus one hundred and twenty-three. The smaller part stays in the bottom twenty-five digit places, so it cannot affect the leading one.",
+          "spoken_hinglish": "Last two terms ko group karo: ten power fifty plus, brackets mein ten power twenty-five minus one hundred twenty-three. Chhota block last twenty-five places mein rahega; leading one ko affect nahi karega.",
+          "expression": "N = 10⁵⁰ + (10²⁵ − 123)",
+          "check_question": "Do the zeroes between the leading one and the lower block add anything to the digit sum?",
+          "check_answer": "No."
+        },
+        {
+          "title": "Recognise the subtraction pattern",
+          "explanation": "For example, 10⁵ − 123 = 99877. In general, 10²⁵ − 123 consists of 22 nines followed by 877: 25 total digits, with the last three occupied by 877.",
+          "spoken_en": "Use a smaller example: one hundred thousand minus one hundred and twenty-three is ninety-nine thousand eight hundred and seventy-seven. The same borrowing pattern gives twenty-two nines followed by eight, seven, seven.",
+          "spoken_hinglish": "Small example dekho: one lakh minus one hundred twenty-three equals ninety-nine thousand eight hundred seventy-seven. Same borrowing pattern mein yahan twenty-two nines ke baad eight, seven, seven aayega.",
+          "expression": "10⁵ − 123 = 99877; 10²⁵ − 123 = [22 copies of 9]877",
+          "check_question": "Why are there twenty-two nines rather than twenty-five?",
+          "check_answer": "The lower block has 25 digits total, and its final three digits are 877."
+        },
+        {
+          "title": "Add the digit contributions",
+          "explanation": "The full number contributes one leading 1, twenty-two 9s, and the digits 8,7,7. Their sum is 1 + 198 + 22 = 221.",
+          "spoken_en": "Add one for the leading digit, twenty-two times nine for the nines, and eight plus seven plus seven for the ending. That gives two hundred and twenty-one.",
+          "spoken_hinglish": "Leading digit ka one, nines ke liye twenty-two into nine, aur end ka eight plus seven plus seven add karo. Answer two hundred twenty-one hai.",
+          "expression": "Digit sum = 1 + 22×9 + 8 + 7 + 7 = 221",
+          "check_question": "Would adding the exponents fifty and twenty-five tell us the digit sum?",
+          "check_answer": "No. Exponents specify place values, not the sum of the digits."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "Sum the digit sums of 10⁵⁰, 10²⁵ and −123 directly.",
+          "correction": "Digit sums are not linear across subtraction; borrowing changes many digits."
+        },
+        {
+          "mistake": "There are twenty-five nines followed by 877.",
+          "correction": "That would make 28 digits; the lower block has only 25, so there are 22 nines."
+        },
+        {
+          "mistake": "The leading 1 in 10⁵⁰ disappears due to borrowing.",
+          "correction": "Subtracting 123 from the separate positive 10²⁵ block does not require borrowing from 10⁵⁰."
+        }
+      ],
+      "alternate_method": "Write 10²⁵ − 123 = (10²⁵ − 1000) + 877. The first part is 22 nines followed by three zeroes; adding 877 replaces those zeroes without a carry.",
+      "followup_examples": [
+        "Can you show a smaller example?",
+        "Why are there exactly twenty-two nines?",
+        "Does the fifty in the exponent change the answer?"
+      ]
+    },
+    {
+      "id": "q15",
+      "display_number": 15,
+      "slot": 3,
+      "source_question_number": 22,
+      "topic": "Mixtures",
+      "stem": "Vessel A contains 60 litres of pure alcohol and vessel B contains 60 litres of water. Move x litres from A to B, mix thoroughly, then return x litres from B to A. If A's final alcohol-to-water ratio is 15:4, find x.",
+      "source_url": "https://online.2iim.com/CAT-question-paper/CAT-2025-Question-Paper-Slot-3-Quant/",
+      "provenance": "Concise paraphrase of the sourced CAT 2025 question; instructional material is original.",
+      "answer": "16 litres",
+      "answer_value": 16,
+      "unit": "litres",
+      "solution_steps": [
+        {
+          "title": "Track the vessels after the first transfer",
+          "explanation": "A has 60 − x litres of pure alcohol. B now has x litres of alcohol and 60 litres of water, for a total of 60 + x litres. The returning liquid is this mixture, not pure water.",
+          "spoken_en": "After the first transfer, B has x litres of alcohol mixed with sixty litres of water. Its total is sixty plus x. So when we return x litres, we return a mixture of both substances.",
+          "spoken_hinglish": "First transfer ke baad B mein x litres alcohol aur sixty litres water hain. Total sixty plus x hai. Wapas jo x litres aayenge, woh mixture hoga, pure water nahi.",
+          "expression": "B: alcohol = x L; water = 60 L; total = 60 + x L",
+          "check_question": "What fraction of the mixture in B is water?",
+          "check_answer": "60/(60 + x)."
+        },
+        {
+          "title": "Calculate the water returned to A",
+          "explanation": "The returned x litres has water fraction 60/(60 + x), so the water entering A is 60x/(60 + x). A had no water before this return.",
+          "spoken_en": "Multiply the amount returned by its water fraction. The water entering A is sixty x divided by sixty plus x litres. Since A began with pure alcohol, this is all the water A ends up with.",
+          "spoken_hinglish": "Return volume x ko water fraction sixty by sixty plus x se multiply karo. A mein water sixty x by sixty plus x litres aayega. A mein pehle water tha hi nahi.",
+          "expression": "Final water in A = x × 60/(60 + x) = 60x/(60 + x) L",
+          "check_question": "Why is the amount of water returned not simply x litres?",
+          "check_answer": "The returned liquid also contains alcohol."
+        },
+        {
+          "title": "Use the final ratio and restored volume",
+          "explanation": "Equal outgoing and incoming volumes restore A to 60 litres. A ratio of 15:4 means water occupies 4 of 19 total parts, so its water volume is 60×4/19.",
+          "spoken_en": "A returns to sixty litres because the amounts removed and returned are equal. In a fifteen-to-four alcohol-water ratio, water takes four of the nineteen total parts.",
+          "spoken_hinglish": "A se jitna nikala tha, utna hi return hua, so final volume sixty litres hai. Fifteen-to-four ratio mein total nineteen parts hain; water ke four parts.",
+          "expression": "Final volume in A = 60 L; final water = 60×4/(15 + 4) = 240/19 L",
+          "check_question": "Should the water fraction be four fifteenths or four nineteenths?",
+          "check_answer": "Four nineteenths, because the denominator counts both alcohol and water parts."
+        },
+        {
+          "title": "Equate the two water amounts",
+          "explanation": "Set 60x/(60 + x) = 240/19. Cross multiplication gives 1140x = 14400 + 240x, hence 900x = 14400 and x = 16.",
+          "spoken_en": "Equate our two expressions for the final water. Cross-multiplying gives nine hundred x equals fourteen thousand four hundred, so x is sixteen litres.",
+          "spoken_hinglish": "Final water ke dono expressions equal rakho. Cross-multiply karne par nine hundred x equals fourteen thousand four hundred milta hai. So x sixteen litres hai.",
+          "expression": "60x/(60 + x) = 240/19; 1140x = 14400 + 240x; x = 16 L",
+          "check_question": "What is the key reason we had to account for mixing before the return transfer?",
+          "check_answer": "Because the second transfer returns some alcohol as well as water; its composition depends on the first transfer."
+        }
+      ],
+      "common_misconceptions": [
+        {
+          "mistake": "The return transfer consists entirely of water.",
+          "correction": "B was mixed with the transferred alcohol first; both components return in B's current proportions."
+        },
+        {
+          "mistake": "Water is 4/15 of the final volume.",
+          "correction": "15:4 compares alcohol with water, so water is 4/(15+4) = 4/19 of the total."
+        },
+        {
+          "mistake": "A's final volume is 60 − x.",
+          "correction": "The same x litres is returned, restoring A to 60 litres."
+        }
+      ],
+      "alternate_method": "Final alcohol in A is 60 − x + x²/(60+x) = 3600/(60+x); final water is 60x/(60+x). Their ratio simplifies to 60:x. Thus 60/x = 15/4, giving x = 16.",
+      "followup_examples": [
+        "Why is the returning liquid a mixture?",
+        "Why do we use nineteen parts?",
+        "Can we simplify the final alcohol-water ratio directly?"
+      ]
+    }
+  ]
+}

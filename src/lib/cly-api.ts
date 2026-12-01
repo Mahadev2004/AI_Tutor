@@ -1,0 +1,34 @@
+export type Provider = 'gemini' | 'mock'
+export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string }
+export type Session = { authenticated: boolean; mode: 'demo' | 'site'; provider: Provider; profile?: { id: string; displayName: string } }
+export type Question = { id: string; topic: string; stem: string; displayNumber?: number; slot?: number }
+export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean }
+export type ProgressStatus = 'not_started' | 'in_progress' | 'understood' | 'needs_review'
+export type Progress = { totalQuestions: number; discussed: number; understood: number; needsReview: number; doubtsAsked: number; items: Array<{ questionId: string; topic: string; status: ProgressStatus; doubtsAsked: number; lastActivityAt: string | null }>; summary: string }
+export type ConversationResult = { conversation: { id: string; questionId: string }; messages: Message[]; progress: Progress }
+export class ClyApiError extends Error {
+  code: string
+  status: number
+  constructor(message: string, code = 'REQUEST_FAILED', status = 0) {
+    super(message)
+    this.name = 'ClyApiError'
+    this.code = code
+    this.status = status
+  }
+}
+export async function api<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+  const response = await fetch(`/api/cly${path}`, {
+    method: options.method ?? 'GET', credentials: 'same-origin', signal: options.signal,
+    headers: options.body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  })
+  const data = await response.json().catch(() => null) as Record<string, unknown> | null
+  if (!response.ok) {
+    const detail = data?.error && typeof data.error === 'object' ? data.error as Record<string, unknown> : data
+    throw new ClyApiError(typeof detail?.message === 'string' ? detail.message : typeof data?.error === 'string' ? data.error : 'Cly could not complete that request. Please try again.', typeof detail?.code === 'string' ? detail.code : 'REQUEST_FAILED', response.status)
+  }
+  if (!data) throw new ClyApiError('Cly returned an unreadable response. Please try again.', 'INVALID_RESPONSE')
+  return data as T
+}
+export const errorMessage = (error: unknown): string => error instanceof ClyApiError ? error.message : 'The connection failed. Check that the local Cly server is running, then try again.'
+export const newTurnId = (): string => crypto.randomUUID()

@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --paper: 255 255 255;
+  --paper-2: 247 247 251;
+  --ink: 36 34 56;
+  --ink-2: 87 83 105;
+  --ink-muted: 119 115 134;
+  --line: 232 230 240;
+  --line-2: 216 212 229;
+  --indigo: 101 84 192;
+  --indigo-ink: 78 62 157;
+  --indigo-tint: 240 236 252;
+  --rose: 255 231 232;
+  --rose-ink: 158 52 69;
+  --clymber-600: 101 84 192;
+  --shadow-sm: 0 1px 4px rgba(35, 25, 62, .06);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+@layer components {
+  .cly-chip { @apply inline-flex max-w-full items-center justify-center gap-1.5 rounded-full border border-line-2 bg-paper px-3 py-1.5 text-left text-[13px] font-medium text-ink transition-colors hover:bg-paper-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40; }
+  .cly-icon-button { @apply inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-35; }
+}
+.cly-math-display { display: block; max-width: 100%; overflow-x: auto; padding-block: .2rem; }
+.cly-math-inline { max-width: 100%; }
+.cly-reply { overflow-wrap: anywhere; }
+.cly-reply .katex-display { margin-block: .5em; overflow-x: auto; overflow-y: hidden; }
+@media (max-width: 1023px) { main { margin-right: 0 !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }

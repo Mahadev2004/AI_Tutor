@@ -1,0 +1,45 @@
+// Test fixture only: every model/socket event is simulated. No external API call.
+import { EventEmitter } from 'node:events'
+import { createApp } from '../server/app.mjs'
+import { createStore } from '../server/store.mjs'
+import { loadConfig } from '../server/config.mjs'
+import { generateText } from '../server/provider.mjs'
+import { attachLiveSession } from '../server/live.mjs'
+
+const pcm = Buffer.alloc(96000)
+for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(800 * Math.sin(2 * Math.PI * 220 * i / 24000)), i * 2)
+class SimulatedGemini extends EventEmitter {
+  readyState = 0; bufferedAmount = 0; firstAudio = true; initialHistory = false
+  constructor() { super(); setTimeout(() => { this.readyState = 1; this.emit('open') }, 10) }
+  event(value, delay = 0) { setTimeout(() => { if (this.readyState === 1) this.emit('message', Buffer.from(JSON.stringify(value)), false) }, delay) }
+  response(text) { this.event({ serverContent: { outputTranscription: { text }, modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm.toString('base64') } }] }, turnComplete: true } }, 15) }
+  send(raw) {
+    const event = JSON.parse(raw)
+    if (event.setup) { this.initialHistory = Boolean(event.setup.historyConfig); this.event({ setupComplete: {} }); return }
+    if (event.clientContent && this.initialHistory) { this.initialHistory = false; return }
+    if (event.realtimeInput?.audio && this.firstAudio) {
+      this.firstAudio = false
+      this.event({ serverContent: { inputTranscription: { text: 'Why can b minus c be one variable?' } } })
+      this.response('Both equations use b and c through their difference. We can call that difference d.')
+    }
+    if (event.clientContent) {
+      this.event({ serverContent: { interrupted: true, turnComplete: true } })
+      const text = event.clientContent.turns[0].parts[0].text
+      if (/progress/i.test(text)) this.event({ toolCall: { functionCalls: [{ id: 'progress-lookup', name: 'get_progress_summary', args: {} }] } }, 10)
+      else this.response('For that follow-up, use the repeated difference rather than finding both variables separately.')
+    }
+    if (event.toolResponse) this.response(event.toolResponse.functionResponses[0].response.progress.summary)
+  }
+  close() { if (this.readyState === 3) return; this.readyState = 3; this.emit('close', 1000) }
+  terminate() { this.close() }
+}
+const store = createStore(':memory:')
+const config = loadConfig({ CLY_MODE: 'demo', CLY_PROVIDER: 'gemini', CLY_PORT: '8791', CLY_PUBLIC_ORIGIN: 'http://127.0.0.1:8791', GEMINI_API_KEY: 'test-fixture-key-never-used-on-network' })
+const app = createApp({
+  config, store,
+  textProvider: (c, input) => generateText({ ...c, provider: 'mock' }, input),
+  liveFactory: (client, options) => attachLiveSession(client, { ...options, upstreamFactory: () => new SimulatedGemini() }),
+})
+app.server.listen(8791, '127.0.0.1', () => console.log('Browser test fixture ready. All Gemini responses and audio are simulated.'))
+async function stop() { await app.close(); store.close(); process.exit(0) }
+process.once('SIGTERM', stop); process.once('SIGINT', stop)

@@ -1,0 +1,150 @@
+'use client'
+
+import type { ReactNode } from 'react'
+
+import { MathText } from '@/components/mock-test/MathText'
+import { cn } from '@/lib/utils'
+
+/**
+ * A small Markdown renderer for Cly's replies. Block structure is parsed
+ * here; each line of text goes to MathText, which handles bold, code, and
+ * KaTeX maths in the right order. Ordinary reply text is React-escaped;
+ * only KaTeX's trusted-renderer output is inserted as HTML, with KaTeX's
+ * trust option disabled.
+ *
+ * The product never sets italic text, so emphasis is shown as semibold.
+ */
+
+function Inline({ value }: { value: string }) {
+  return <MathText text={value} preserveWhitespace={false} lenientMath />
+}
+
+function isTableDivider(value: string) {
+  return /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(value)
+}
+
+function tableCells(value: string) {
+  return value.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim())
+}
+
+export function ClyMarkdown({ content, className }: { content: string; className?: string }) {
+  const lines = content.split('\n')
+  const blocks: ReactNode[] = []
+  let index = 0
+
+  while (index < lines.length) {
+    const line = lines[index] ?? ''
+    // Each block is keyed by the line it starts on; `index` has moved past
+    // the block by the time it is pushed.
+    const start = index
+    if (!line.trim()) {
+      index += 1
+      continue
+    }
+    // A display formula written across several lines between $$ markers.
+    if (line.trim() === '$$') {
+      const formula: string[] = []
+      index += 1
+      while (index < lines.length && (lines[index] ?? '').trim() !== '$$') {
+        formula.push(lines[index] ?? '')
+        index += 1
+      }
+      index += 1
+      blocks.push(<Inline key={start} value={`$$${formula.join('\n')}$$`} />)
+      continue
+    }
+    if (/^#{1,4}\s+/.test(line)) {
+      blocks.push(
+        <p key={start} className="pt-1 text-[0.95rem] font-semibold text-ink">
+          <Inline value={line.replace(/^#{1,4}\s+/, '')} />
+        </p>,
+      )
+      index += 1
+      continue
+    }
+    if (line.startsWith('>')) {
+      const quoteLines: string[] = []
+      while (index < lines.length && (lines[index] ?? '').startsWith('>')) {
+        quoteLines.push((lines[index] ?? '').replace(/^>\s?/, ''))
+        index += 1
+      }
+      blocks.push(
+        <blockquote key={start} className="border-l-2 border-indigo/40 pl-3 text-ink-2">
+          <Inline value={quoteLines.join(' ')} />
+        </blockquote>,
+      )
+      continue
+    }
+    if (index + 1 < lines.length && line.includes('|') && isTableDivider(lines[index + 1] ?? '')) {
+      const header = tableCells(line)
+      index += 2
+      const rows: string[][] = []
+      while (index < lines.length && (lines[index] ?? '').includes('|') && (lines[index] ?? '').trim()) {
+        rows.push(tableCells(lines[index] ?? ''))
+        index += 1
+      }
+      blocks.push(
+        <div key={start} className="overflow-x-auto rounded-xl border border-line">
+          <table className="w-full border-collapse text-left text-[13px] tabular-nums">
+            <thead className="bg-paper-2 text-ink">
+              <tr>
+                {header.map((cell, cellIndex) => (
+                  <th key={cellIndex} className="border-b border-line px-2.5 py-1.5 font-semibold">
+                    <Inline value={cell} />
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {header.map((_, cellIndex) => (
+                    <td key={cellIndex} className="border-b border-line px-2.5 py-1.5 align-top last:border-b-0">
+                      <Inline value={row[cellIndex] ?? ''} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      )
+      continue
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items: string[] = []
+      while (index < lines.length && /^\s*[-*]\s+/.test(lines[index] ?? '')) {
+        items.push((lines[index] ?? '').replace(/^\s*[-*]\s+/, ''))
+        index += 1
+      }
+      blocks.push(
+        <ul key={start} className="list-disc space-y-1 pl-5 marker:text-ink-muted">
+          {items.map((item, itemIndex) => <li key={itemIndex}><Inline value={item} /></li>)}
+        </ul>,
+      )
+      continue
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const firstNumber = Number.parseInt(line.trim(), 10)
+      const items: string[] = []
+      while (index < lines.length && /^\s*\d+[.)]\s+/.test(lines[index] ?? '')) {
+        items.push((lines[index] ?? '').replace(/^\s*\d+[.)]\s+/, ''))
+        index += 1
+      }
+      blocks.push(
+        <ol key={start} start={firstNumber} className="list-decimal space-y-1 pl-5 marker:font-medium marker:text-ink-muted">
+          {items.map((item, itemIndex) => <li key={itemIndex}><Inline value={item} /></li>)}
+        </ol>,
+      )
+      continue
+    }
+    blocks.push(<p key={start}><Inline value={line} /></p>)
+    index += 1
+  }
+
+  return (
+    <div className={cn('space-y-2.5 text-sm leading-6 text-ink [&_em]:font-semibold [&_em]:not-italic', className)}>
+      {blocks}
+    </div>
+  )
+}

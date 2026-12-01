@@ -1,0 +1,321 @@
+import http from 'node:http'
+import { readFile, stat } from 'node:fs/promises'
+import { readFileSync, mkdirSync } from 'node:fs'
+import { dirname, extname, resolve, sep } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { WebSocketServer } from 'ws'
+import { loadConfig, publicConfig, VOICES } from './config.mjs'
+import { createStore } from './store.mjs'
+import { verifySiteToken, readCookie, sessionCookie } from './auth.mjs'
+import { generateText, ProviderError } from './provider.mjs'
+import { buildTutorInstruction, boundedHistory, effectiveMode, isSummaryRequest, progressReply } from './policy.mjs'
+import { attachLiveSession } from './live.mjs'
+
+const PREFIX = '/api/cly'
+const MAX_BODY = 98_304
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' }
+export class AppError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code }
+}
+function keys(body, allowed) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !allowed.includes(key))) throw new AppError(400, 'INVALID_INPUT', 'The request has unexpected fields.')
+}
+function string(value, max = 2000, name = 'value') {
+  if (typeof value !== 'string' || !value.trim() || value.length > max || /\u0000/.test(value)) throw new AppError(400, 'INVALID_INPUT', `${name} is missing or too long.`)
+  return value.trim()
+}
+function language(value) { if (value !== undefined && !['auto', 'en', 'hi'].includes(value)) throw new AppError(400, 'INVALID_INPUT', 'Choose English, Hindi/Hinglish, or automatic language.'); return value || 'auto' }
+function mode(value) { if (value !== undefined && !['explain', 'hint'].includes(value)) throw new AppError(400, 'INVALID_INPUT', 'Choose an explanation or a hint.'); return value || 'explain' }
+function json(res, status, data) {
+  if (res.destroyed || res.writableEnded) return
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(JSON.stringify(data))
+}
+async function readJson(req) {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) throw new AppError(415, 'JSON_REQUIRED', 'Send a JSON request.')
+  if (Number(req.headers['content-length']) > MAX_BODY) throw new AppError(413, 'REQUEST_TOO_LARGE', 'This request is too large.')
+  const chunks = []; let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > MAX_BODY) throw new AppError(413, 'REQUEST_TOO_LARGE', 'This request is too large.')
+    chunks.push(chunk)
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+  catch { throw new AppError(400, 'INVALID_JSON', 'The request is not valid JSON.') }
+}
+function publicQuestion(q) { return { id: q.id, topic: q.topic, stem: q.stem, displayNumber: q.display_number ?? q.displayNumber, slot: q.slot, mode: q.mode || 'explain' } }
+function loopback(address) { return address === '::1' || address === '127.0.0.1' || address?.startsWith('::ffff:127.') }
+
+export function createApp({ config = loadConfig(), store: suppliedStore, textProvider = generateText, liveFactory = attachLiveSession } = {}) {
+  if (!suppliedStore) mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 })
+  const store = suppliedStore || createStore(config.databasePath)
+  const active = new Map()
+  const tickets = new Map()
+  const rates = new Map()
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024, perMessageDeflate: false })
+  const demoQuestions = config.mode === 'demo' ? JSON.parse(readFileSync(resolve(config.root, 'data/tutor15_questions.json'), 'utf8')).questions : []
+
+  function rate(key, limit = 40, window = 60_000) {
+    const now = Date.now()
+    const old = rates.get(key)
+    const value = old && old.until > now ? old : { n: 0, until: now + window }
+    value.n++; rates.set(key, value)
+    if (rates.size > 5000) for (const [k, v] of rates) if (v.until < now) rates.delete(k)
+    if (value.n > limit) throw new AppError(429, 'RATE_LIMIT', 'Too many requests. Please wait a moment and try again.')
+  }
+  function checkHost(req) {
+    let host
+    try { host = new URL(`http://${req.headers.host}`).hostname } catch { throw new AppError(400, 'INVALID_HOST', 'Invalid host.') }
+    const publicHost = new URL(config.publicOrigin).hostname
+    if (![publicHost, 'localhost', '127.0.0.1', '[::1]'].includes(host)) throw new AppError(403, 'HOST_DENIED', 'This host is not allowed.')
+    if (config.mode === 'demo' && !loopback(req.socket.remoteAddress)) throw new AppError(403, 'LOCAL_ONLY', 'Demo profiles are only available on this computer.')
+  }
+  function checkOrigin(req) {
+    if (!config.allowedOrigins.has(req.headers.origin)) throw new AppError(403, 'ORIGIN_DENIED', 'Open Cly from its configured website or local test page.')
+  }
+  function auth(req) {
+    const token = readCookie(req)
+    const session = token && store.getSession(token)
+    if (!session || (config.mode === 'site' && !Array.isArray(session.questionIds))) throw new AppError(401, 'SIGN_IN_REQUIRED', 'Sign in to Cly before continuing.')
+    return { ...session, token }
+  }
+  function questionAccess(session, questionId) {
+    if (config.mode === 'site' && !session.questionIds.includes(questionId)) throw new AppError(403, 'QUESTION_ACCESS', 'Open this question from your signed-in website page to refresh tutor access.')
+  }
+  function sessionObject(session) { return { authenticated: Boolean(session), mode: config.mode, provider: config.provider, ...(session ? { profile: { id: session.userId, displayName: session.displayName } } : {}) } }
+  function closeSession(token) {
+    if (!token) return
+    for (const [userId, operation] of active) if (operation.sessionToken === token) { operation.cancel(); active.delete(userId) }
+    for (const [ticket, value] of tickets) if (value.sessionToken === token) tickets.delete(ticket)
+    store.deleteSession(token)
+  }
+  function conversation(userId, id) {
+    const value = store.getConversation(userId, id)
+    if (!value) throw new AppError(404, 'NOT_FOUND', 'That conversation is not available for this profile.')
+    const question = store.getQuestion(userId, value.questionId)
+    if (!question) throw new AppError(404, 'NOT_FOUND', 'That question is not available for this profile.')
+    return { value, question }
+  }
+  function view(userId, value) { return { conversation: value, messages: store.listMessages(userId, value.id), progress: store.getProgress(userId) } }
+  function available(userId) { if (active.has(userId)) throw new AppError(409, 'BUSY', 'End the current voice session or wait for the reply before starting another.') }
+
+  async function handleApi(req, res, url) {
+    const path = url.pathname.slice(PREFIX.length)
+    const method = req.method
+    if (method === 'GET' && path === '/health') return json(res, 200, publicConfig(config))
+    if (method === 'GET' && path === '/session') {
+      const token = readCookie(req)
+      return json(res, 200, sessionObject(token ? store.getSession(token) : null))
+    }
+    if (!['GET', 'POST'].includes(method)) throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+    if (method === 'POST') checkOrigin(req)
+    if (method === 'POST' && path === '/demo/login') {
+      if (config.mode !== 'demo') throw new AppError(404, 'NOT_FOUND', 'This endpoint is not available.')
+      rate(`login:${req.socket.remoteAddress}`, 30)
+      const body = await readJson(req); keys(body, ['profileId'])
+      const profiles = { 'learner-a': 'Aditi', 'learner-b': 'Rohan' }
+      if (!Object.hasOwn(profiles, body.profileId)) throw new AppError(400, 'INVALID_PROFILE', 'Choose one of the two demo profiles.')
+      closeSession(readCookie(req))
+      store.upsertUser({ id: body.profileId, displayName: profiles[body.profileId] })
+      for (const question of demoQuestions) store.saveQuestion(body.profileId, question)
+      const token = store.createSession(body.profileId)
+      res.setHeader('set-cookie', sessionCookie(token, { secure: config.secureCookie, maxAge: 28800 }))
+      return json(res, 200, sessionObject(store.getSession(token)))
+    }
+    if (method === 'POST' && path === '/site/session') {
+      if (config.mode !== 'site') throw new AppError(404, 'NOT_FOUND', 'This endpoint is not available.')
+      rate(`bootstrap:${req.socket.remoteAddress}`, 40)
+      const body = await readJson(req); keys(body, ['token'])
+      const payload = verifySiteToken(body.token, config.siteSecret)
+      if (!payload || !store.consumeNonce(payload.nonce, payload.exp)) throw new AppError(401, 'INVALID_SITE_TOKEN', 'The website sign-in token expired or was already used. Reopen Cly from the signed-in question page.')
+      closeSession(readCookie(req))
+      store.upsertUser({ id: payload.sub, displayName: payload.name })
+      for (const question of payload.questions) store.saveQuestion(payload.sub, question)
+      // Site sessions expire quickly and are renewed through the host's verified login.
+      const token = store.createSession(payload.sub, { ttlSeconds: 900, questionIds: payload.questions.map(q => q.id) })
+      res.setHeader('set-cookie', sessionCookie(token, { secure: true, maxAge: 900 }))
+      return json(res, 200, sessionObject(store.getSession(token)))
+    }
+    const session = auth(req)
+    if (method === 'POST' && path === '/logout') {
+      closeSession(session.token)
+      res.setHeader('set-cookie', sessionCookie('', { secure: config.secureCookie, maxAge: 0 }))
+      return json(res, 200, { ok: true })
+    }
+    if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion) })
+    if (method === 'GET' && path === '/progress') return json(res, 200, { progress: store.getProgress(session.userId) })
+    if (method === 'POST' && path === '/progress') {
+      const body = await readJson(req); keys(body, ['questionId', 'status'])
+      string(body.questionId, 256, 'Question')
+      questionAccess(session, body.questionId)
+      if (!['understood', 'needs_review', 'in_progress'].includes(body.status)) throw new AppError(400, 'INVALID_STATUS', 'Choose understood, needs review, or in progress.')
+      rate(`progress:${session.userId}`, 60)
+      store.setProgress(session.userId, body.questionId, body.status)
+      return json(res, 200, { progress: store.getProgress(session.userId) })
+    }
+    if (method === 'POST' && path === '/conversations') {
+      const body = await readJson(req); keys(body, ['questionId', 'newChat'])
+      string(body.questionId, 256, 'Question')
+      questionAccess(session, body.questionId)
+      if (body.newChat !== undefined && typeof body.newChat !== 'boolean') throw new AppError(400, 'INVALID_INPUT', 'newChat must be a boolean.')
+      if (!store.getQuestion(session.userId, body.questionId)) throw new AppError(404, 'NOT_FOUND', 'That question is not available for this profile.')
+      if (body.newChat) available(session.userId)
+      rate(`open:${session.userId}`, 90)
+      const value = store.openConversation(session.userId, body.questionId, { newChat: body.newChat || false })
+      return json(res, 200, view(session.userId, value))
+    }
+    const match = /^\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(turns|voice-ticket))?$/.exec(path)
+    if (!match) throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
+    const { value, question } = conversation(session.userId, match[1])
+    questionAccess(session, value.questionId)
+    if (method === 'GET' && !match[2]) return json(res, 200, view(session.userId, value))
+    if (method !== 'POST') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+    const body = await readJson(req)
+    if (match[2] === 'turns') {
+      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent'])
+      const message = string(body.message, 2000, 'Message')
+      const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
+      if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
+      const requestedMode = mode(body.mode); const selectedLanguage = language(body.language)
+      if (body.intent !== undefined && !['ask', 'summary'].includes(body.intent)) throw new AppError(400, 'INVALID_INPUT', 'Invalid request intent.')
+      if (store.getTurnResult(session.userId, value.id, clientTurnId)) return json(res, 200, view(session.userId, value))
+      available(session.userId); rate(`turn:${session.userId}`, 30)
+      const controller = new AbortController()
+      const operation = { sessionToken: session.token, cancel: () => controller.abort() }
+      active.set(session.userId, operation)
+      const onClose = () => { if (!res.writableEnded) controller.abort() }
+      res.on('close', onClose)
+      try {
+        const summary = body.intent === 'summary' || isSummaryRequest(message)
+        const answer = summary ? progressReply(store.getProgress(session.userId), selectedLanguage, message) : await textProvider(config, {
+          question, message, history: store.listMessages(session.userId, value.id),
+          mode: requestedMode, language: selectedLanguage, signal: controller.signal,
+        })
+        if (controller.signal.aborted) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
+        const result = store.commitTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT', hintOnly: effectiveMode(question, requestedMode) === 'hint' })
+        return json(res, 200, result)
+      } finally {
+        res.off('close', onClose)
+        if (active.get(session.userId) === operation) active.delete(session.userId)
+      }
+    }
+    if (match[2] === 'voice-ticket') {
+      keys(body, ['voice', 'language', 'mode'])
+      const selectedLanguage = language(body.language); const selectedMode = mode(body.mode)
+      const voice = body.voice || config.voiceName
+      if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
+      if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved references. Set CLY_PROVIDER=gemini and a Gemini API key to test real voice.')
+      if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY on the server and restart Cly before starting voice.')
+      available(session.userId); rate(`voice:${session.userId}`, 10)
+      const now = Date.now()
+      for (const [ticket, item] of tickets) if (item.expiresAt < now) tickets.delete(ticket)
+      // Replace unused tickets for this session; a repeated button press cannot grow memory.
+      for (const [ticket, item] of tickets) if (item.sessionToken === session.token) tickets.delete(ticket)
+      const ticket = randomBytes(32).toString('base64url')
+      tickets.set(ticket, { sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode })
+      return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
+    }
+    throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
+  }
+
+  async function staticFile(req, res, url) {
+    if (!['GET', 'HEAD'].includes(req.method)) throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+    let path
+    try { path = decodeURIComponent(url.pathname) } catch { throw new AppError(400, 'INVALID_PATH', 'Invalid path.') }
+    if (path.includes('\\') || path.includes('\0') || path.split('/').some(p => p.startsWith('.'))) throw new AppError(404, 'NOT_FOUND', 'File not found.')
+    const base = resolve(config.root, 'dist')
+    const file = resolve(base, path === '/' ? 'index.html' : `.${path}`)
+    if (!file.startsWith(base + sep) || !MIME[extname(file)]) throw new AppError(404, 'NOT_FOUND', 'File not found.')
+    try {
+      const info = await stat(file)
+      if (!info.isFile() || info.size > 12 * 1024 * 1024) throw new Error()
+      res.setHeader('content-type', MIME[extname(file)])
+      res.setHeader('cache-control', extname(file) === '.html' ? 'no-store' : 'public, max-age=3600')
+      res.writeHead(200)
+      return res.end(req.method === 'HEAD' ? undefined : await readFile(file))
+    } catch {
+      if (path === '/') throw new AppError(503, 'BUILD_REQUIRED', 'Run npm install and npm run build, then restart Cly.')
+      throw new AppError(404, 'NOT_FOUND', 'File not found.')
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('x-content-type-options', 'nosniff')
+    res.setHeader('referrer-policy', 'no-referrer')
+    res.setHeader('permissions-policy', 'microphone=(self), camera=()')
+    res.setHeader('x-frame-options', 'SAMEORIGIN')
+    try {
+      checkHost(req)
+      const url = new URL(req.url, 'http://localhost')
+      if (url.pathname.startsWith(PREFIX + '/') || url.pathname === PREFIX) await handleApi(req, res, url)
+      else await staticFile(req, res, url)
+    } catch (error) {
+      if (error instanceof AppError || error instanceof ProviderError || (error?.name === 'StoreError' && Number.isInteger(error.status))) {
+        json(res, error.status, { error: { code: error.code, message: error.message } })
+      } else {
+        // No request bodies, provider payloads or credentials are logged.
+        console.error('Cly request failed unexpectedly; no request content was logged.')
+        json(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'Cly could not complete this request. Please try again.' } })
+      }
+    }
+  })
+  server.requestTimeout = 125_000
+  server.headersTimeout = 15_000
+  server.keepAliveTimeout = 5000
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      checkHost(req); checkOrigin(req)
+      const url = new URL(req.url, 'http://localhost')
+      if (url.pathname !== `${PREFIX}/live`) throw new AppError(404, 'NOT_FOUND', 'Endpoint not found.')
+      const session = auth(req)
+      const ticket = url.searchParams.get('ticket')
+      const item = tickets.get(ticket)
+      if (!item || item.expiresAt < Date.now() || item.sessionToken !== session.token || item.userId !== session.userId) throw new AppError(401, 'INVALID_TICKET', 'Voice ticket expired. Start voice again.')
+      tickets.delete(ticket)
+      available(session.userId)
+      const { question } = conversation(session.userId, item.conversationId)
+      questionAccess(session, question.id)
+      const operation = { sessionToken: session.token, cancel: () => socket.destroy() }
+      active.set(session.userId, operation)
+      const release = () => { if (active.get(session.userId) === operation) active.delete(session.userId) }
+      let started = false
+      socket.once('close', () => { if (!started) release() })
+      wss.handleUpgrade(req, socket, head, client => {
+        try {
+          started = true
+          const handle = liveFactory(client, {
+            apiKey: config.apiKey, model: config.liveModel, voice: item.voice,
+            systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: item.language, voice: true }),
+            history: boundedHistory(store.listMessages(session.userId, item.conversationId), { hint: effectiveMode(question, item.mode) === 'hint' }),
+            getProgress: () => store.getProgress(session.userId),
+            onTranscript: record => store.appendMessage(session.userId, item.conversationId, {
+              role: record.role, contentMarkdown: record.text, mode: record.role === 'USER' && isSummaryRequest(record.text) ? 'SUMMARY' : 'VOICE', interrupted: record.interrupted,
+              countDoubt: record.role === 'USER' && !isSummaryRequest(record.text),
+              hintOnly: effectiveMode(question, item.mode) === 'hint',
+            }),
+            onDone: release,
+            maxSessionMs: Math.max(1, Math.min(config.voiceMaxMs, session.expiresAt - Date.now())),
+          })
+          operation.cancel = () => handle.close('ended')
+        } catch {
+          release(); client.close(1011, 'Voice could not start.')
+        }
+      })
+    } catch (error) {
+      const status = error instanceof AppError ? error.status : 400
+      socket.write(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+      socket.destroy()
+    }
+  })
+
+  return {
+    server, store, config,
+    async close() {
+      await Promise.allSettled([...active.values()].map(operation => operation.cancel()))
+      for (const socket of wss.clients) socket.terminate()
+      await new Promise(resolve => { if (!server.listening) return resolve(); server.close(resolve); server.closeAllConnections() })
+      wss.close()
+      if (!suppliedStore) store.close()
+    },
+  }
+}

@@ -1,0 +1,385 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { attachLiveSession, buildLiveSetup, parseClientMessage, safeLiveError } from '../server/live.mjs';
+
+class Socket extends EventEmitter {
+  constructor(state = 1) { super(); this.readyState = state; this.bufferedAmount = 0; this.sent = []; this.terminations = 0; this.closes = 0; }
+  send(raw) { if (this.readyState !== 1) throw new Error('not open'); this.sent.push(JSON.parse(raw)); }
+  open() { this.readyState = 1; this.emit('open'); }
+  receive(value) { this.emit('message', Buffer.from(JSON.stringify(value)), false); }
+  close(code = 1000) { this.closes += 1; if (this.readyState === 3) return; this.readyState = 3; this.emit('close', code); }
+  terminate() { this.terminations += 1; this.close(1006); }
+}
+
+const progress = () => ({ totalQuestions: 15, discussed: 1, understood: 0, needsReview: 0, doubtsAsked: 1, items: [{ questionId: 'q01', topic: 'Linear equations', status: 'in_progress', doubtsAsked: 1, lastActivityAt: '2026-12-01T00:00:00Z' }], summary: 'You discussed 1 of 15 questions. Understanding has not been self-reported.' });
+const audio = Buffer.from([0, 0, 3, 0, 5, 0]).toString('base64');
+const options = { apiKey: 'private-gemini-key', model: 'gemini-3.8-live', voice: 'Charon', systemInstruction: 'Explain the selected question concisely.' };
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function fixture(extra = {}) {
+  const client = new Socket();
+  const upstream = new Socket(0);
+  const saved = [];
+  let done = 0;
+  let factoryCalls = 0;
+  let connection;
+  const session = attachLiveSession(client, {
+    ...options,
+    getProgress: progress,
+    onTranscript: (record) => { saved.push(record); return { id: `message-${saved.length}` }; },
+    onDone: () => { done += 1; },
+    upstreamFactory: (url, config) => { factoryCalls += 1; connection = { url, config }; return upstream; },
+    ...extra,
+  });
+  return { client, upstream, saved, session, get done() { return done; }, get factoryCalls() { return factoryCalls; }, get connection() { return connection; } };
+}
+
+async function ready(f) { f.upstream.open(); f.upstream.receive({ setupComplete: {} }); await tick(); }
+
+test('setup is native audio with the scoped read-only blocking tool and no unsupported 3.8 knobs', () => {
+  const { setup, turns } = buildLiveSetup(options);
+  assert.equal(setup.model, 'models/gemini-3.8-live');
+  assert.deepEqual(setup.generationConfig.responseModalities, ['AUDIO']);
+  assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Charon');
+  assert.deepEqual(setup.inputAudioTranscription, {});
+  assert.deepEqual(setup.outputAudioTranscription, {});
+  assert.equal(setup.tools[0].functionDeclarations[0].behavior, 'BLOCKING');
+  assert.deepEqual(setup.tools[0].functionDeclarations[0].parameters.properties, {});
+  assert.equal(setup.tools[0].functionDeclarations.length, 1);
+  assert.equal(turns.length, 0);
+  for (const key of ['thinkingConfig', 'proactivity', 'enableAffectiveDialog', 'sessionResumption']) assert.equal(Object.hasOwn(setup, key), false);
+  assert.equal(Object.hasOwn(setup.generationConfig, 'responseSchema'), false);
+});
+
+test('setup rejects malformed model, voice and missing instructions', () => {
+  for (const extra of [{ model: '../other' }, { voice: 'Charon\nunsafe' }, { systemInstruction: '' }]) {
+    assert.throws(() => buildLiveSetup({ ...options, ...extra }), TypeError);
+  }
+});
+
+test('history is bounded and seeded after setupComplete without requesting an unsolicited answer', async () => {
+  const f = fixture({ history: [{ role: 'user', text: 'Why use b minus c?' }, { role: 'model', text: 'Those variables always appear together.' }] });
+  f.upstream.open();
+  assert.equal(f.upstream.sent.length, 1);
+  assert.deepEqual(f.upstream.sent[0].setup.historyConfig, { initialHistoryInClientContent: true });
+  assert.equal(f.client.sent.length, 0);
+  f.upstream.receive({ setupComplete: {} });
+  await tick();
+  assert.deepEqual(f.upstream.sent[1], { clientContent: { turns: [{ role: 'user', parts: [{ text: 'Why use b minus c?' }] }, { role: 'model', parts: [{ text: 'Those variables always appear together.' }] }], turnComplete: true } });
+  assert.equal(f.client.sent.find((e) => e.type === 'ready').voice, 'Charon');
+  const large = buildLiveSetup({ ...options, history: Array.from({ length: 100 }, () => ({ role: 'user', text: 'x'.repeat(6000) })) });
+  assert.ok(large.turns.length <= 20);
+  assert.ok(large.turns.reduce((n, t) => n + t.parts[0].text.length, 0) <= 18000);
+  await f.session.close();
+});
+
+test('browser messages accept only PCM16 audio, bounded text and stop', () => {
+  assert.equal(parseClientMessage(JSON.stringify({ type: 'audio', data: audio, sampleRate: 16000 })).byteLength, 6);
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'text', text: '  Explain the sign.  ' })), { type: 'text', text: 'Explain the sign.' });
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: 'stop' })), { type: 'stop' });
+  const invalid = [
+    { setup: {} }, { type: 'audio', data: audio, sampleRate: 24000 },
+    { type: 'audio', data: 'bad', sampleRate: 16000 },
+    { type: 'audio', data: Buffer.alloc(3).toString('base64'), sampleRate: 16000 },
+    { type: 'audio', data: Buffer.alloc(16002).toString('base64'), sampleRate: 16000 },
+    { type: 'text', text: 'x'.repeat(2001) }, { type: 'text', text: '' },
+    { type: 'text', text: 'hello', userId: 'another-user' },
+    { type: 'stop', key: 'not-allowed' }, { type: 'toolResponse', value: {} },
+  ];
+  for (const value of invalid) assert.throws(() => parseClientMessage(JSON.stringify(value)));
+  assert.throws(() => parseClientMessage('{'));
+  assert.throws(() => parseClientMessage(Buffer.from('hello'), true));
+});
+
+test('audio forwarding uses realtimeInput.audio and never forwards client metadata', async () => {
+  const f = fixture(); await ready(f);
+  f.client.receive({ type: 'audio', data: audio, sampleRate: 16000 });
+  assert.deepEqual(f.upstream.sent.at(-1), { realtimeInput: { audio: { data: audio, mimeType: 'audio/pcm;rate=16000' } } });
+  assert.equal(f.connection.config.perMessageDeflate, false);
+  assert.ok(f.connection.url.startsWith('wss://generativelanguage.googleapis.com/'));
+  assert.doesNotMatch(JSON.stringify(f.client.sent), /private-gemini-key/);
+  await f.session.close();
+});
+
+test('all audio parts and both transcripts in a combined event are processed and saved', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: {
+    inputTranscription: { text: 'Why is it eighteen?' },
+    outputTranscription: { text: 'Eliminate the combined variable.' },
+    modelTurn: { parts: [
+      { inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } },
+      { thought: true, text: 'private deliberation' },
+      { inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } },
+    ] },
+    turnComplete: true,
+  } });
+  await tick();
+  assert.equal(f.client.sent.filter((e) => e.type === 'audio').length, 2);
+  assert.deepEqual(f.saved.map((r) => [r.role, r.text]), [['USER', 'Why is it eighteen?'], ['ASSISTANT', 'Eliminate the combined variable.']]);
+  assert.ok(f.client.sent.some((e) => e.type === 'transcript' && e.final && e.id === 'message-2'));
+  assert.ok(f.client.sent.some((e) => e.type === 'progress'));
+  assert.ok(f.client.sent.some((e) => e.type === 'turn_complete'));
+  assert.doesNotMatch(JSON.stringify(f.client.sent), /private deliberation/);
+  await f.session.close();
+});
+
+test('incremental captions retain legitimate repeated words and cumulative display', async () => {
+  const f = fixture(); await ready(f);
+  for (const text of ['No, ', 'no, ', 'take two terms.']) f.upstream.receive({ serverContent: { outputTranscription: { text } } });
+  f.upstream.receive({ serverContent: { turnComplete: true } });
+  await tick();
+  assert.equal(f.saved[0].text, 'No, no, take two terms.');
+  const partials = f.client.sent.filter((e) => e.type === 'transcript' && !e.final);
+  assert.equal(partials.at(-1).text, 'No, no, take two terms.');
+  await f.session.close();
+});
+
+test('late user captions are saved before the completed assistant transcript', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: { outputTranscription: { text: 'The answer is eighteen.' } } });
+  f.upstream.receive({ serverContent: { inputTranscription: { text: 'Explain this answer.' }, turnComplete: true } });
+  await tick();
+  assert.deepEqual(f.saved.map((r) => r.role), ['USER', 'ASSISTANT']);
+  await f.session.close();
+});
+
+test('interruption flushes playback, flags the cut-off answer and suppresses old audio until turnComplete', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: { outputTranscription: { text: 'First substitute ' }, modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } }] } } });
+  f.upstream.receive({ serverContent: { interrupted: true, outputTranscription: { text: 'b minus c.' }, modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } }] } } });
+  f.upstream.receive({ serverContent: { outputTranscription: { text: 'stale words' }, modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await tick();
+  assert.equal(f.client.sent.filter((e) => e.type === 'audio').length, 1);
+  assert.equal(f.saved[0].interrupted, true);
+  assert.equal(f.saved[0].text, 'First substitute b minus c.');
+  assert.doesNotMatch(JSON.stringify(f.saved), /stale words/);
+  f.upstream.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } }] } } });
+  await tick();
+  assert.equal(f.client.sent.filter((e) => e.type === 'audio').length, 2);
+  await f.session.close();
+});
+
+test('progress lookup is scoped by callback, read-only and excludes unexpected fields', async () => {
+  let reads = 0;
+  const f = fixture({ getProgress: () => { reads += 1; return { ...progress(), secret: 'must-not-be-forwarded', userId: 'not-for-model' }; } });
+  await ready(f);
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'read-1', name: 'get_progress_summary', args: {} }] } });
+  await tick();
+  assert.equal(reads, 1);
+  const result = f.upstream.sent.find((e) => e.toolResponse).toolResponse.functionResponses[0];
+  assert.equal(result.id, 'read-1');
+  assert.equal(result.response.progress.understood, 0);
+  assert.doesNotMatch(JSON.stringify(result), /must-not-be-forwarded|not-for-model/);
+  assert.equal(f.saved.length, 0);
+  await f.session.close();
+});
+
+test('a tool cannot select another user with arguments', async () => {
+  let reads = 0;
+  const f = fixture({ getProgress: () => { reads += 1; return progress(); } });
+  await ready(f);
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'read-1', name: 'get_progress_summary', args: { userId: 'victim' } }] } });
+  await tick();
+  assert.equal(reads, 0);
+  assert.match(f.upstream.sent.at(-1).toolResponse.functionResponses[0].response.error, /no arguments/);
+  await f.session.close();
+});
+
+test('unsupported model actions are rejected without executing anything', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'write-1', name: 'mark_understood', args: { questionId: 'q01' } }] } });
+  await tick(); await f.session.close();
+  assert.ok(f.client.sent.some((e) => e.type === 'error' && e.code === 'LIVE_TOOL_REJECTED'));
+  assert.equal(f.upstream.sent.filter((e) => e.toolResponse).length, 0);
+  assert.equal(f.done, 1);
+});
+
+test('typed voice doubts are saved once before being sent for a spoken answer', async () => {
+  const f = fixture(); await ready(f);
+  f.client.receive({ type: 'text', text: 'Explain why a equals eight.' });
+  await tick();
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.saved[0].role, 'USER');
+  assert.equal(f.upstream.sent.at(-1).clientContent.turns[0].parts[0].text, 'Explain why a equals eight.');
+  f.upstream.receive({ serverContent: { outputTranscription: { text: 'Multiply and add the two equations.' }, turnComplete: true } });
+  await tick();
+  assert.equal(f.saved.length, 2);
+  await f.session.close();
+});
+
+test('Stop during CONNECTING terminates upstream and onDone is called once', async () => {
+  const f = fixture();
+  f.client.receive({ type: 'stop' });
+  await f.session.close();
+  assert.equal(f.upstream.terminations, 1);
+  assert.equal(f.done, 1);
+  assert.equal(f.client.readyState, 3);
+  f.upstream.open();
+  f.upstream.receive({ setupComplete: {} });
+  await tick();
+  assert.equal(f.upstream.sent.length, 0);
+  assert.equal(f.done, 1);
+  assert.equal(f.client.sent.filter((e) => e.type === 'ready').length, 0);
+});
+
+test('a typed interruption suppresses old audio before the provider interruption acknowledgement', async () => {
+  const f = fixture(); await ready(f);
+  const output = { modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } }] } };
+  f.upstream.receive({ serverContent: output });
+  await tick();
+  f.client.receive({ type: 'text', text: 'Wait. Explain the subtraction.' });
+  await tick();
+  const interruptedIndex = f.client.sent.findIndex((e) => e.type === 'interrupted');
+  assert.ok(interruptedIndex > 0);
+  f.upstream.receive({ serverContent: output });
+  await tick();
+  assert.equal(f.client.sent.slice(interruptedIndex).filter((e) => e.type === 'audio').length, 0);
+  f.upstream.receive({ serverContent: { interrupted: true, turnComplete: true } });
+  f.upstream.receive({ serverContent: output });
+  await tick();
+  assert.equal(f.client.sent.filter((e) => e.type === 'audio').length, 2);
+  await f.session.close();
+});
+
+test('Stop saves partial captions and late provider events cannot emit audio or save a second copy', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: { inputTranscription: { text: 'Help with step two.' }, outputTranscription: { text: 'Start by collecting ' } } });
+  await tick();
+  f.client.receive({ type: 'stop' });
+  await f.session.close();
+  f.upstream.receive({ serverContent: { outputTranscription: { text: 'stale' }, modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } }] }, turnComplete: true } });
+  await tick();
+  assert.equal(f.saved.length, 2);
+  assert.equal(f.saved[1].interrupted, true);
+  assert.equal(f.client.sent.filter((e) => e.type === 'audio').length, 0);
+  assert.equal(f.done, 1);
+});
+
+test('provider failures do not reveal the API key or raw error body', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ error: { code: 403, message: 'private-gemini-key provider internals' } });
+  await tick(); await f.session.close();
+  assert.ok(f.client.sent.some((e) => e.type === 'error' && e.code === 'LIVE_ACCESS_DENIED'));
+  assert.doesNotMatch(JSON.stringify(f.client.sent), /private-gemini-key|provider internals/);
+  assert.equal(safeLiveError({ code: 1007 }).code, 'LIVE_CONFIG_REJECTED');
+  assert.equal(safeLiveError({ status: 429 }).code, 'LIVE_RATE_LIMITED');
+  assert.equal(f.done, 1);
+});
+
+test('missing key avoids upstream creation and still releases the session lock', async () => {
+  const f = fixture({ apiKey: '' });
+  await f.session.close();
+  assert.equal(f.factoryCalls, 0);
+  assert.equal(f.done, 1);
+  assert.ok(f.client.sent.some((e) => e.code === 'LIVE_KEY_MISSING'));
+});
+
+test('upstream handshake errors expose only an authored status message', async () => {
+  const f = fixture();
+  let drained = false;
+  f.upstream.emit('unexpected-response', {}, { statusCode: 429, resume: () => { drained = true; } });
+  await f.session.close();
+  assert.ok(drained);
+  assert.ok(f.client.sent.some((e) => e.code === 'LIVE_RATE_LIMITED'));
+  assert.equal(f.upstream.terminations, 1);
+});
+
+test('goAway gracefully ends with saved history and requires an explicit restart', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: { outputTranscription: { text: 'Let us stop here.' } } });
+  await tick();
+  f.upstream.receive({ goAway: { timeLeft: '20s' } });
+  await tick(); await f.session.close();
+  assert.equal(f.factoryCalls, 1);
+  assert.equal(f.saved[0].text, 'Let us stop here.');
+  assert.ok(f.client.sent.some((e) => e.type === 'closed' && e.reason === 'session_refresh'));
+});
+
+test('final captions bundled with goAway are saved before ending the session', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: { inputTranscription: { text: 'Repeat that step.' }, outputTranscription: { text: 'Multiply both sides by six.' } }, goAway: { timeLeft: '1s' } });
+  await tick(); await f.session.close();
+  assert.deepEqual(f.saved.map((record) => record.text), ['Repeat that step.', 'Multiply both sides by six.']);
+  assert.equal(f.saved[1].interrupted, true);
+  assert.equal(f.done, 1);
+});
+
+test('provider audio cannot be played before setupComplete', async () => {
+  const f = fixture(); f.upstream.open();
+  f.upstream.receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=24000' } }] } } });
+  await tick(); await f.session.close();
+  assert.equal(f.client.sent.filter((event) => event.type === 'audio').length, 0);
+  assert.equal(f.client.sent.filter((event) => event.type === 'ready').length, 0);
+  assert.equal(f.done, 1);
+});
+
+test('setup deadline closes a stalled connection without reconnecting', async () => {
+  const f = fixture({ setupTimeoutMs: 10 });
+  await delay(30); await f.session.close();
+  assert.ok(f.client.sent.some((e) => e.code === 'LIVE_SETUP_TIMEOUT'));
+  assert.equal(f.factoryCalls, 1);
+  assert.equal(f.done, 1);
+});
+
+test('configured session deadline ends voice and releases the lock', async () => {
+  const f = fixture({ maxSessionMs: 15 }); await ready(f);
+  await delay(35); await f.session.close();
+  assert.ok(f.client.sent.some((e) => e.type === 'closed' && e.reason === 'session_limit'));
+  assert.equal(f.done, 1);
+});
+
+test('oversized provider audio and malformed frames end safely', async () => {
+  for (const raw of ['not json', JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { data: audio, mimeType: 'audio/pcm;rate=48000' } }] } } })]) {
+    const f = fixture(); await ready(f);
+    f.upstream.emit('message', Buffer.from(raw), false);
+    await tick(); await f.session.close();
+    assert.equal(f.client.sent.filter((e) => e.type === 'audio').length, 0);
+    assert.ok(f.client.sent.some((e) => e.type === 'error'));
+    assert.equal(f.done, 1);
+  }
+});
+
+test('input rate is bounded and cannot flood upstream with prerecorded fast audio', async () => {
+  const f = fixture(); await ready(f);
+  const chunk = Buffer.alloc(16000).toString('base64');
+  for (let i = 0; i < 6; i += 1) f.client.receive({ type: 'audio', data: chunk, sampleRate: 16000 });
+  await f.session.close();
+  assert.ok(f.upstream.sent.filter((e) => e.realtimeInput).length <= 4);
+  assert.ok(f.client.sent.some((e) => e.code === 'LIVE_INPUT_TOO_FAST'));
+});
+
+test('backpressure closes the session instead of retaining unbounded audio', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.bufferedAmount = 1024 * 1024;
+  f.client.receive({ type: 'audio', data: audio, sampleRate: 16000 });
+  await f.session.close();
+  assert.ok(f.client.sent.some((e) => e.code === 'LIVE_CONNECTION_SLOW'));
+  assert.equal(f.done, 1);
+});
+
+test('failed persistence is reported and does not label an unsaved transcript final', async () => {
+  const f = fixture({ onTranscript: () => { throw new Error('database secret details'); } });
+  await ready(f);
+  f.upstream.receive({ serverContent: { inputTranscription: { text: 'Explain.' }, turnComplete: true } });
+  await tick(); await f.session.close();
+  assert.ok(f.client.sent.some((e) => e.type === 'error'));
+  assert.equal(f.client.sent.filter((e) => e.type === 'transcript' && e.final).length, 0);
+  assert.doesNotMatch(JSON.stringify(f.client.sent), /database secret details/);
+  assert.equal(f.done, 1);
+});
+
+test('Stop during an in-flight progress lookup does not send a stale tool response', async () => {
+  let release;
+  let calls = 0;
+  const f = fixture({ getProgress: () => { calls += 1; return calls === 1 ? new Promise((resolve) => { release = resolve; }) : progress(); } });
+  await ready(f);
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'read-1', name: 'get_progress_summary', args: {} }] } });
+  await tick();
+  f.client.receive({ type: 'stop' });
+  release(progress());
+  await f.session.close();
+  assert.equal(f.upstream.sent.filter((e) => e.toolResponse).length, 0);
+  assert.equal(f.done, 1);
+});

@@ -1,0 +1,450 @@
+import WebSocket from 'ws';
+
+// Original Cly implementation of the public Gemini Live protocol. No Mark code.
+export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+const OPEN = 1;
+const CONNECTING = 0;
+const MAX_CLIENT_BYTES = 32 * 1024;
+const MAX_PROVIDER_BYTES = 1024 * 1024;
+const MAX_BUFFERED_BYTES = 512 * 1024;
+const MAX_TRANSCRIPT = 6000;
+const MAX_PENDING_EVENTS = 64;
+const TOOL_NAME = 'get_progress_summary';
+
+class LiveInputError extends Error {
+  constructor(message = 'The voice message was not valid.') {
+    super(message);
+    this.code = 'LIVE_INVALID_INPUT';
+  }
+}
+
+function plainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function exactKeys(value, allowed) {
+  return Object.keys(value).every((key) => allowed.includes(key));
+}
+
+function decodeAudio(value, maxBytes) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > Math.ceil(maxBytes / 3) * 4) return null;
+  if (value.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) return null;
+  const decoded = Buffer.from(value, 'base64');
+  if (!decoded.length || decoded.length > maxBytes || decoded.length % 2 || decoded.toString('base64') !== value) return null;
+  return decoded;
+}
+
+/** Validate the small public browser protocol; setup/tool/proxy payloads cannot pass. */
+export function parseClientMessage(raw, isBinary = false) {
+  if (isBinary) throw new LiveInputError();
+  const bytes = typeof raw === 'string' ? Buffer.byteLength(raw) : raw?.byteLength;
+  if (!Number.isFinite(bytes) || bytes > MAX_CLIENT_BYTES) throw new LiveInputError();
+  let value;
+  try { value = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')); }
+  catch { throw new LiveInputError(); }
+  if (!plainObject(value)) throw new LiveInputError();
+  if (value.type === 'stop' && exactKeys(value, ['type'])) return { type: 'stop' };
+  if (value.type === 'text' && exactKeys(value, ['type', 'text']) && typeof value.text === 'string') {
+    const text = value.text.trim();
+    if (text && text.length <= 2000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return { type: 'text', text };
+  }
+  if (value.type === 'audio' && exactKeys(value, ['type', 'data', 'sampleRate']) && value.sampleRate === 16000) {
+    const audio = decodeAudio(value.data, 16000);
+    if (audio) return { type: 'audio', data: value.data, sampleRate: 16000, byteLength: audio.length };
+  }
+  throw new LiveInputError();
+}
+
+/** Provider details are never copied into a browser error. */
+export function safeLiveError(error = {}) {
+  const status = Number(error?.status ?? error?.code);
+  if (status === 401 || status === 403 || status === 1008) return {
+    code: 'LIVE_ACCESS_DENIED', message: 'Gemini voice access was denied. Check the server API key, API restrictions and access to the configured Live model.',
+  };
+  if (status === 429 || status === 1013) return {
+    code: 'LIVE_RATE_LIMITED', message: 'Gemini voice quota or rate limit was reached. Check your project limits, then try again later.',
+  };
+  if (status === 400 || status === 404 || status === 1007) return {
+    code: 'LIVE_CONFIG_REJECTED', message: 'Gemini rejected the configured voice model or session format. Check CLY_LIVE_MODEL and the server setup.',
+  };
+  return { code: 'LIVE_UNAVAILABLE', message: 'The Gemini voice connection ended unexpectedly. Your saved conversation is available; start voice again to continue.' };
+}
+
+function normalizeHistory(history = []) {
+  if (!Array.isArray(history)) throw new TypeError('Invalid history.');
+  const turns = [];
+  let remaining = 18000;
+  for (const item of history.slice(-20).reverse()) {
+    if (!plainObject(item) || !['user', 'model'].includes(item.role) || typeof item.text !== 'string') continue;
+    const text = item.text.trim().slice(0, Math.min(4000, remaining));
+    if (!text) continue;
+    turns.unshift({ role: item.role, parts: [{ text }] });
+    remaining -= text.length;
+    if (remaining === 0) break;
+  }
+  return turns;
+}
+
+export function buildLiveSetup({ model, voice, systemInstruction, history = [] }) {
+  const id = String(model ?? '').replace(/^models\//, '');
+  if (!/^gemini-[a-z0-9.-]+$/.test(id) || id.length > 100) throw new TypeError('Invalid model.');
+  if (!/^[A-Za-z]{2,30}$/.test(voice ?? '')) throw new TypeError('Invalid voice.');
+  if (typeof systemInstruction !== 'string' || !systemInstruction.trim() || systemInstruction.length > 32000) throw new TypeError('Invalid tutor instructions.');
+  const turns = normalizeHistory(history);
+  const setup = {
+    model: `models/${id}`,
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      maxOutputTokens: 1536,
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+    },
+    systemInstruction: { parts: [{ text: `${systemInstruction}\n\nFor a request about the learner's progress, call get_progress_summary and use only its returned facts. Do not infer mastery from a conversation. The tool has no user identifier: it is already scoped to the signed-in learner. Never claim to have updated progress; this tool is read-only.` }] },
+    inputAudioTranscription: {},
+    outputAudioTranscription: {},
+    realtimeInputConfig: {
+      automaticActivityDetection: { disabled: false, prefixPaddingMs: 200, silenceDurationMs: 650 },
+      activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
+    },
+    contextWindowCompression: { slidingWindow: {} },
+    tools: [{ functionDeclarations: [{
+      name: TOOL_NAME,
+      description: "Read the signed-in learner's recorded Cly progress and summary, only when the learner asks about their progress.",
+      behavior: 'BLOCKING',
+      parameters: { type: 'OBJECT', properties: {} },
+    }] }],
+  };
+  if (turns.length) setup.historyConfig = { initialHistoryInClientContent: true };
+  return { setup, turns };
+}
+
+function timer(callback, ms) {
+  const handle = setTimeout(callback, ms);
+  handle.unref?.();
+  return handle;
+}
+
+async function withDeadline(work, ms = 4000) {
+  let handle;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(work),
+      new Promise((_, reject) => { handle = timer(() => reject(new Error('Operation timed out.')), ms); }),
+    ]);
+  } finally { clearTimeout(handle); }
+}
+
+function boundedDuration(value, fallback, max) {
+  return Number.isFinite(value) ? Math.max(1, Math.min(max, Math.floor(value))) : fallback;
+}
+
+function progressForTool(progress) {
+  if (!plainObject(progress) || typeof progress.summary !== 'string' || progress.summary.length > 12000) throw new Error('Invalid progress.');
+  const result = { summary: progress.summary };
+  for (const key of ['totalQuestions', 'discussed', 'understood', 'needsReview', 'doubtsAsked']) {
+    if (!Number.isSafeInteger(progress[key]) || progress[key] < 0) throw new Error('Invalid progress.');
+    result[key] = progress[key];
+  }
+  result.items = Array.isArray(progress.items) ? progress.items.slice(0, 100).map((item) => ({
+    questionId: String(item.questionId ?? '').slice(0, 150),
+    topic: String(item.topic ?? '').slice(0, 200),
+    status: ['not_started', 'in_progress', 'understood', 'needs_review'].includes(item.status) ? item.status : 'not_started',
+    doubtsAsked: Number.isSafeInteger(item.doubtsAsked) && item.doubtsAsked >= 0 ? item.doubtsAsked : 0,
+    lastActivityAt: typeof item.lastActivityAt === 'string' ? item.lastActivityAt.slice(0, 40) : null,
+  })) : [];
+  return result;
+}
+
+/**
+ * Attach to an already authenticated browser socket. The HTTP owner binds the
+ * conversation, profile and one-active-operation lock before calling this.
+ * Returns close(reason), which stops I/O now and resolves after bounded saving.
+ */
+export function attachLiveSession(client, options) {
+  const {
+    apiKey, model, voice, systemInstruction, history = [], getProgress,
+    onTranscript, onDone, upstreamFactory = (url, config) => new WebSocket(url, config),
+  } = options;
+  let upstream;
+  let closing = false;
+  let closed = false;
+  let ready = false;
+  let finishPromise;
+  let processing = Promise.resolve();
+  let pendingEvents = 0;
+  let pendingInputs = 0;
+  let inputPackets = 0;
+  let inputWindowAt = Date.now();
+  let userText = '';
+  let assistantText = '';
+  let discardAssistant = false;
+  let outputActive = false;
+  let setupTimer;
+  let sessionTimer;
+  let toolCalls = 0;
+  let inputBudget = 64000;
+  let budgetAt = Date.now();
+  let setupData;
+
+  function sendClient(event) {
+    if (closed || client.readyState !== OPEN) return false;
+    if ((client.bufferedAmount ?? 0) > MAX_BUFFERED_BYTES) {
+      if (!closing) void finish('slow_client', { code: 'LIVE_SLOW_CLIENT', message: 'Audio playback could not keep up with the connection. Start voice again after checking your connection.' });
+      return false;
+    }
+    try { client.send(JSON.stringify(event)); return true; }
+    catch { if (!closing) void finish('client_disconnected'); return false; }
+  }
+
+  function sendUpstream(event) {
+    if (closing || !upstream || upstream.readyState !== OPEN) return false;
+    if ((upstream.bufferedAmount ?? 0) > MAX_BUFFERED_BYTES) {
+      void finish('slow_upstream', { code: 'LIVE_CONNECTION_SLOW', message: 'The voice connection could not keep up. Start voice again to continue.' });
+      return false;
+    }
+    try { upstream.send(JSON.stringify(event)); return true; }
+    catch { void finish('upstream_disconnected', safeLiveError()); return false; }
+  }
+
+  function shutdownUpstream() {
+    if (!upstream) return;
+    try {
+      if (upstream.readyState === CONNECTING) upstream.terminate?.();
+      else if (upstream.readyState === OPEN) upstream.close(1000, 'Cly session ended');
+      // Some test/transports expose close but not terminate while connecting.
+      if (upstream.readyState === CONNECTING) upstream.close();
+    } catch { /* The close reason must never expose the key-bearing URL. */ }
+  }
+
+  async function persist(role, text, interrupted) {
+    if (!text.trim()) return;
+    const record = await withDeadline(() => onTranscript({ role, text: text.trim(), interrupted }));
+    sendClient({ type: 'transcript', role, text: text.trim(), final: true, ...(record?.id ? { id: record.id } : {}), ...(interrupted ? { interrupted: true } : {}) });
+  }
+
+  async function flushTranscripts(interrupted = false) {
+    const user = userText; const assistant = assistantText;
+    userText = ''; assistantText = '';
+    // Save the learner before the answer even when captions arrived out of order.
+    if (user) await persist('USER', user, false);
+    if (assistant) await persist('ASSISTANT', assistant, interrupted);
+  }
+
+  async function publishProgress() {
+    const progress = progressForTool(await withDeadline(getProgress));
+    sendClient({ type: 'progress', progress });
+    return progress;
+  }
+
+  function finish(reason = 'ended', error) {
+    if (finishPromise) return finishPromise;
+    closing = true;
+    ready = false;
+    clearTimeout(setupTimer); clearTimeout(sessionTimer);
+    if (error) sendClient({ type: 'error', ...error });
+    sendClient({ type: 'interrupted' });
+    const drain = processing;
+    finishPromise = (async () => {
+      try {
+        await drain;
+        await flushTranscripts(true);
+        if (typeof getProgress === 'function') await publishProgress();
+      } catch {
+        sendClient({ type: 'error', code: 'LIVE_SAVE_FAILED', message: 'Some voice transcript data could not be saved. Check the conversation before starting another session.' });
+      } finally {
+        sendClient({ type: 'closed', reason });
+        closed = true;
+        try { if (client.readyState === OPEN || client.readyState === CONNECTING) client.close(1000, 'Cly voice session ended'); } catch {}
+        try { onDone?.(); } catch {}
+      }
+    })();
+    // Assign finishPromise before closing: some transports emit close inline.
+    shutdownUpstream();
+    return finishPromise;
+  }
+
+  function appendTranscript(role, value) {
+    if (typeof value !== 'string' || !value) return;
+    const prior = role === 'USER' ? userText : assistantText;
+    if (prior.length + value.length > MAX_TRANSCRIPT) {
+      void finish('transcript_limit', { code: 'LIVE_RESPONSE_TOO_LONG', message: 'This voice turn became too long. Your saved conversation is available; ask a shorter follow-up.' });
+      return;
+    }
+    const next = prior + value;
+    if (role === 'USER') userText = next; else assistantText = next;
+    sendClient({ type: 'transcript', role, text: next, final: false });
+  }
+
+  async function handleTools(toolCall) {
+    if (!Array.isArray(toolCall?.functionCalls) || toolCall.functionCalls.length > 4 || toolCalls + toolCall.functionCalls.length > 12) {
+      void finish('tool_limit', { code: 'LIVE_TOOL_LIMIT', message: 'The voice session requested too many progress lookups. Start voice again to continue.' });
+      return;
+    }
+    const responses = [];
+    for (const call of toolCall.functionCalls) {
+      toolCalls += 1;
+      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || call.name !== TOOL_NAME) {
+        void finish('invalid_tool', { code: 'LIVE_TOOL_REJECTED', message: 'The voice session requested an unsupported action. Start voice again to continue.' });
+        return;
+      }
+      const args = call.args ?? {};
+      if (!plainObject(args) || Object.keys(args).length) {
+        responses.push({ id: call.id, name: TOOL_NAME, response: { error: 'This read-only tool accepts no arguments. It uses the signed-in learner.' } });
+        continue;
+      }
+      try {
+        const progress = progressForTool(await withDeadline(getProgress));
+        if (closing) return;
+        responses.push({ id: call.id, name: TOOL_NAME, response: { progress } });
+        sendClient({ type: 'progress', progress });
+      } catch {
+        responses.push({ id: call.id, name: TOOL_NAME, response: { error: 'Progress is unavailable. Say that the stored progress could not be read; do not invent results.' } });
+      }
+    }
+    if (!closing && responses.length) sendUpstream({ toolResponse: { functionResponses: responses } });
+  }
+
+  async function handleProvider(raw, isBinary) {
+    if (closing) return;
+    const size = typeof raw === 'string' ? Buffer.byteLength(raw) : raw?.byteLength;
+    if (!Number.isFinite(size) || size > MAX_PROVIDER_BYTES) {
+      void finish('provider_payload', safeLiveError()); return;
+    }
+    let event;
+    try { event = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')); }
+    catch { void finish('provider_payload', safeLiveError()); return; }
+    if (!plainObject(event)) { void finish('provider_payload', safeLiveError()); return; }
+    if (event.error) { void finish('provider_error', safeLiveError(event.error)); return; }
+    if (Object.hasOwn(event, 'setupComplete')) {
+      if (ready) { void finish('duplicate_setup', safeLiveError()); return; }
+      clearTimeout(setupTimer);
+      if (setupData.turns.length) sendUpstream({ clientContent: { turns: setupData.turns, turnComplete: true } });
+      ready = true;
+      sendClient({ type: 'ready', model: setupData.setup.model.replace(/^models\//, ''), voice });
+    }
+    if (!ready && (event.serverContent || event.toolCall)) {
+      void finish('provider_not_ready', safeLiveError()); return;
+    }
+    const content = event.serverContent;
+    if (plainObject(content)) {
+      // Stop audio first. Parts bundled with an interruption belong to its cut-off response.
+      if (content.interrupted) {
+        sendClient({ type: 'interrupted' });
+        discardAssistant = true;
+        outputActive = false;
+      }
+      if (typeof content.inputTranscription?.text === 'string') appendTranscript('USER', content.inputTranscription.text);
+      if (typeof content.outputTranscription?.text === 'string' && (!discardAssistant || content.interrupted)) {
+        if (!content.interrupted) outputActive = true;
+        appendTranscript('ASSISTANT', content.outputTranscription.text);
+      }
+      if (!discardAssistant && Array.isArray(content.modelTurn?.parts)) {
+        for (const part of content.modelTurn.parts) {
+          if (part?.thought || !part?.inlineData) continue;
+          const { data, mimeType } = part.inlineData;
+          const audio = decodeAudio(data, 128 * 1024);
+          if (!audio || typeof mimeType !== 'string' || !/^audio\/pcm(?:;|$)/i.test(mimeType) || (/rate\s*=\s*(\d+)/i.exec(mimeType)?.[1] ?? '24000') !== '24000') {
+            void finish('provider_audio', safeLiveError()); return;
+          }
+          sendClient({ type: 'audio', data, sampleRate: 24000 });
+          outputActive = true;
+          if (closing) return;
+        }
+      }
+      if (content.interrupted) await flushTranscripts(true);
+      if (content.turnComplete) {
+        await flushTranscripts(discardAssistant);
+        discardAssistant = false;
+        outputActive = false;
+        sendClient({ type: 'turn_complete' });
+        await publishProgress();
+      }
+    }
+    // Keep any final captions bundled with goAway before ending. No automatic
+    // reconnect is attempted; restarting seeds the server's saved history.
+    if (!closing && event.goAway) { void finish('session_refresh'); return; }
+    if (!closing && event.toolCall) await handleTools(event.toolCall);
+    // No tool writes exist, and all lookup calls are processed serially. A late
+    // cancellation cannot undo a write or expose another profile.
+  }
+
+  client.on('message', (raw, isBinary) => {
+    if (closing) return;
+    const packetAt = Date.now();
+    if (packetAt - inputWindowAt >= 1000) { inputPackets = 0; inputWindowAt = packetAt; }
+    inputPackets += 1;
+    if (inputPackets > 200) { void finish('input_rate', { code: 'LIVE_INPUT_TOO_FAST', message: 'Too many voice messages arrived at once. Start voice again to continue.' }); return; }
+    let input;
+    try { input = parseClientMessage(raw, isBinary); }
+    catch { void finish('invalid_client_input', { code: 'LIVE_INVALID_INPUT', message: 'The voice message was not valid. Start voice again to continue.' }); return; }
+    if (input.type === 'stop') { void finish('user_stop'); return; }
+    if (!ready) { void finish('not_ready', { code: 'LIVE_NOT_READY', message: 'Wait until voice is connected before speaking or sending a message.' }); return; }
+    if (input.type === 'audio') {
+      const now = Date.now();
+      inputBudget = Math.min(64000, inputBudget + Math.max(0, now - budgetAt) * 32);
+      budgetAt = now;
+      if (input.byteLength > inputBudget) { void finish('audio_rate', { code: 'LIVE_INPUT_TOO_FAST', message: 'Microphone audio arrived too quickly. Start voice again to continue.' }); return; }
+      inputBudget -= input.byteLength;
+      sendUpstream({ realtimeInput: { audio: { data: input.data, mimeType: 'audio/pcm;rate=16000' } } });
+    } else {
+      pendingInputs += 1;
+      if (pendingInputs > 4) { void finish('input_backlog', { code: 'LIVE_INPUT_TOO_FAST', message: 'Wait for the current voice reply before sending another message.' }); return; }
+      // Serialize typed input with caption saving so it survives refresh just
+      // like microphone input. It is forwarded only after its own record saves.
+      const prior = processing;
+      processing = prior.then(async () => {
+        if (closing) return;
+        // Local playback can outlast the provider's completed turn. Stop it
+        // for every new typed doubt; if generation is active, discard old
+        // chunks until the provider acknowledges that turn's interruption.
+        sendClient({ type: 'interrupted' });
+        if (outputActive) discardAssistant = true;
+        if (assistantText) {
+          await flushTranscripts(true);
+        } else if (userText) await flushTranscripts(false);
+        await persist('USER', input.text, false);
+        if (!closing) sendUpstream({ clientContent: { turns: [{ role: 'user', parts: [{ text: input.text }] }], turnComplete: true } });
+      }).catch(() => { void finish('save_failed', { code: 'LIVE_SAVE_FAILED', message: 'The voice message could not be saved. Check the conversation and try again.' }); }).finally(() => { pendingInputs -= 1; });
+    }
+  });
+  client.on('close', () => { void finish('client_disconnected'); });
+  client.on('error', () => { void finish('client_disconnected'); });
+
+  try {
+    if (typeof apiKey !== 'string' || !apiKey.trim()) {
+      void finish('missing_key', { code: 'LIVE_KEY_MISSING', message: 'Add GEMINI_API_KEY to the server environment before using voice.' });
+      return { close: finish };
+    }
+    if (typeof getProgress !== 'function' || typeof onTranscript !== 'function') throw new TypeError('Missing callbacks.');
+    setupData = buildLiveSetup({ model, voice, systemInstruction, history });
+    // The key is used only by this server connection. Never log this URL or
+    // forward provider error text, which can include connection details.
+    upstream = upstreamFactory(`${LIVE_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
+      maxPayload: MAX_PROVIDER_BYTES,
+      handshakeTimeout: boundedDuration(options.setupTimeoutMs, 15000, 60000),
+      perMessageDeflate: false,
+    });
+    upstream.on('open', () => {
+      if (closing) { shutdownUpstream(); return; }
+      sendUpstream({ setup: setupData.setup });
+    });
+    upstream.on('message', (raw, isBinary) => {
+      if (closing) return;
+      pendingEvents += 1;
+      if (pendingEvents > MAX_PENDING_EVENTS) { void finish('provider_backlog', safeLiveError()); return; }
+      processing = processing.then(() => handleProvider(raw, isBinary)).catch(() => {
+        void finish('processing_failed', { code: 'LIVE_PROCESSING_FAILED', message: 'The voice turn could not be processed or saved. Check the saved conversation before continuing.' });
+      }).finally(() => { pendingEvents -= 1; });
+    });
+    upstream.on('error', () => { if (!closing) void finish('upstream_error', safeLiveError()); });
+    upstream.on('unexpected-response', (_request, response) => {
+      try { response.resume?.(); } catch {}
+      if (!closing) void finish('upstream_handshake', safeLiveError({ status: response.statusCode }));
+    });
+    upstream.on('close', (code) => { if (!closing) void finish('upstream_closed', safeLiveError({ code })); });
+    setupTimer = timer(() => { void finish('setup_timeout', { code: 'LIVE_SETUP_TIMEOUT', message: 'Gemini voice did not become ready in time. Check your key, model access and connection, then try again.' }); }, boundedDuration(options.setupTimeoutMs, 15000, 60000));
+    sessionTimer = timer(() => { void finish('session_limit'); }, boundedDuration(options.maxSessionMs, 180000, 600000));
+  } catch {
+    void finish('configuration_failed', { code: 'LIVE_CONFIGURATION', message: 'Voice could not start with the server configuration. Check the configured model and voice.' });
+  }
+  return { close: finish };
+}

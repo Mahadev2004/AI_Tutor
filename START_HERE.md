@@ -1,51 +1,64 @@
-# Start here · Cly voice tutor
+# Start here · Cly voice tutor 1.1.0
 
-This is a standalone test package for Cly's panel, the existing 15 CAT QA questions, Gemini voice and per-learner progress. Use the local version first; connect it to your main website after you are satisfied with its explanations.
+Use Node.js 24 to test the original Cly orb/panel, the 15 demo questions, symbolic equations and Gemini voice locally. The website integration files load authorized Clymber questions and teaching material after they are installed in the complete host app.
 
 ## Windows: first run
 
-1. Install **Node.js 24** from **https://nodejs.org/**. Include npm, then reopen the terminal.
-2. Extract the entire ZIP into a new folder. Stop any old Cly server with **Ctrl+C**.
-3. To check the interface without an API key, double-click **`start-mock.bat`**. It installs dependencies/builds if needed. Open **http://localhost:8787** and choose **Aditi**. Mock answers are fixed references and voice is unavailable.
-4. To try the real model, stop the mock server, run **`setup.bat`**, paste your **Gemini Developer API key** into the hidden prompt and press Enter. The key is saved locally; this setup step does not call Gemini.
-5. Run **`start-cly.bat`** and leave the terminal open. Open **http://localhost:8787** again. The page should say **Gemini mode**.
+1. Install **Node.js 24** from **https://nodejs.org/**, including npm, then reopen the terminal.
+2. Download/clone the complete repository into a folder. Stop any old Cly server with **Ctrl+C**.
+3. For a key-free interface check, run **`start-mock.bat`**. Open **http://localhost:8787**, select **Aditi**, then click the **Cly orb at the right edge**. The panel starts closed, matching the original site.
+4. Mock answers are saved references. To use Gemini, stop the mock process, run **`setup.bat`**, paste your Gemini Developer API key into the hidden prompt and press Enter.
+5. Run **`start-cly.bat`** and keep its terminal open. Reopen the local page and confirm **Gemini mode**.
 
-No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini needs internet access and appropriate model access/quota. The default models are `gemini-3.5-flash-lite` for text and `gemini-3.8-live` for speech recognition, transcripts and spoken replies.
+For a source checkout, or after pulling an upgrade, run these commands before starting:
+
+```bash
+npm ci
+npm run build
+```
+
+An existing `dist/` folder is not automatically rebuilt by the launchers. On macOS/Linux, run `bash setup.sh` and `bash start-cly.sh`; use `bash start-cly.sh --mock` for mock mode.
+
+No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini calls require internet access, model access and quota. Setup saves the key locally but does not test it.
 
 ## First useful test
 
-Open **http://localhost:8787/test-cly.html** and keep the tutor in another tab.
+Open **http://localhost:8787/test-cly.html** with the service running.
 
-- Select question 1, **Linear equations**. Ask for a compact full solution. Its reference answer is **18**.
-- Ask **“Why can b minus c be treated as one variable?”** The reply should address that exact doubt.
-- In Gemini mode, choose a voice and press **Talk to Cly**. Ask the same question in English, Hindi or Hinglish. Check whether the transcript and explanation match what you said.
-- Interrupt with **“Stop, explain the previous step.”** Check that old audio stops. Press **End voice** and confirm the microphone closes.
-- Mark question 1 understood in Aditi, then switch to Rohan. Their chats and progress should remain separate.
-- Click **My progress** or ask **“How am I doing?”** The summary should describe saved activity and self-reported understanding.
-- Restart the server and return to Aditi. The saved chat and progress should still be there.
+- Open question 1, **Linear equations**, and click the Cly orb. Ask for a compact full solution; the reference answer is **18**.
+- Ask **“Why can b minus c be treated as one variable?”** Check that the explanation addresses that doubt.
+- Ask for the equation in symbolic form. Fractions, powers and multiline calculations should appear as mathematics in the same conversation.
+- In Gemini mode, click **Talk to Cly** and ask it to show the equation while explaining it. Voice can use `show_math` to display a symbolic card instead of leaving the equation only in spoken words.
+- Interrupt with **“Stop, explain the previous step.”** Check that the old audio stops. **End voice** should close the microphone.
+- Reopen the conversation and check the saved explanation/equation cards.
+- Mark a question understood in the demo, switch from Aditi to Rohan and check profile separation. Ask **“How am I doing?”** for recorded progress.
 
-Mark each item on the test page and choose **Download test notes**. Voice sessions end after **180 seconds** by default; start voice again to continue with saved context.
+The local host exposes extra test controls for progress, language and voice choice. Those controls are opt-in; the site wrapper preserves the original default interface. Voice sessions last 180 seconds by default and can be restarted.
 
-## Run the separate test file
+Use **Download test notes** on the test page to save your assessment. Passing software tests does not establish real model accuracy, pronunciation or teaching quality.
 
-Keep the server running and open another terminal in the extracted folder:
+## Run the separate acceptance file
+
+With the server running, use a second terminal:
 
 ```bash
 node test-cly.mjs
 ```
 
-It writes only the two local demo profiles. In Gemini mode it does not make a paid text request unless you run:
+This writes activity only to the two demo profiles. In real Gemini mode, add `--live-text` only when you want one quota-using text request:
 
 ```bash
 node test-cly.mjs --live-text
 ```
 
-That option requests one real explanation and uses your Gemini quota. Microphone/voice quality still needs the manual check above.
+For implementation checks, use `npm test`, `npm run build`, and `npm run typecheck:integration`. The integration check uses host-contract fixtures because the complete website is not present here.
 
-## After local testing
+## Connect the real website
 
-Read **`integration/README.md`** to connect the tutor to your website's verified user and current question. Demo names are not real site logins. Site sessions are scoped and expire after 15 minutes; reopen the tutor from the signed-in question page to renew them.
+Follow **[integration/README.md](integration/README.md)**. The wrapper can keep the original `useClyCompanion` handle, question context, selected-text handoff and dashboard panel state.
 
-Chats and progress are saved in **`runtime/cly.sqlite`**. “Understood” is a learner choice, not an exam result or proof of mastery. Keep your `.env` key and runtime database private.
+The supplied adapter directly reads authored QA hints/solutions and available CAT QA option explanations from the website's existing server interfaces. A separate notes/CMS implementation was absent from the export. Bind **`integration/nextjs/site-note-source.ts`** to the real authenticated notes loader; set **`CLY_REQUIRE_SITE_NOTES=true` on the Next.js host** to require that connection.
 
-See **`README.md`** for configuration/troubleshooting and **`TEST_REPORT.md`** for software verification. A passing build or test suite does not prove that your key can generate speech or that the explanations meet your standard. Those checks need your live session.
+This repository has not been deployed to Clymber by these changes. The complete host still needs its own build, access tests and signed-in voice test. Original Past chats/Usage controls have host slots; their records and billing are not automatically migrated into the tutor service.
+
+Chats, transcripts, equations and progress are stored in **`runtime/cly.sqlite`**. Keep this data and `.env` private. Existing databases receive the equation-storage column automatically; back up persistent data before upgrading. See **[UPGRADE_NOTES.md](UPGRADE_NOTES.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** for the change details and verification limits.

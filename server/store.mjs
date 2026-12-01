@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeQuestion, safeId } from './auth.mjs';
+import { normalizeMath } from './math.mjs';
 
 export class StoreError extends Error {
   constructor(message = 'That item was not found.', { status = 404, code = 'NOT_FOUND' } = {}) {
@@ -63,6 +64,7 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       sequence INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('USER','ASSISTANT')),
       content_markdown TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('TEXT','VOICE','SUMMARY')),
       interrupted INTEGER NOT NULL DEFAULT 0, hint_only INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+      math_json TEXT NOT NULL DEFAULT '[]',
       UNIQUE(conversation_id,sequence),
       FOREIGN KEY(conversation_id,user_id) REFERENCES cly_conversations(id,user_id) ON DELETE CASCADE
     );
@@ -101,6 +103,9 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
   if (!db.prepare('PRAGMA table_info(cly_messages)').all().some((column) => column.name === 'hint_only')) {
     db.exec('ALTER TABLE cly_messages ADD COLUMN hint_only INTEGER NOT NULL DEFAULT 0');
   }
+  if (!db.prepare('PRAGMA table_info(cly_messages)').all().some((column) => column.name === 'math_json')) {
+    db.exec("ALTER TABLE cly_messages ADD COLUMN math_json TEXT NOT NULL DEFAULT '[]'");
+  }
 
   const query = (sql, ...params) => db.prepare(sql).get(...params);
   const all = (sql, ...params) => db.prepare(sql).all(...params);
@@ -134,11 +139,13 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
     return row;
   }
   function message(row) {
+    const math = JSON.parse(row.math_json || '[]');
     return {
       id: row.id, role: row.role, contentMarkdown: row.content_markdown,
       mode: row.mode, createdAt: iso(row.created_at),
       ...(row.interrupted ? { interrupted: true } : {}),
       ...(row.hint_only ? { hintOnly: true } : {}),
+      ...(math.length ? { math } : {}),
     };
   }
   function purgeExpired() {
@@ -193,18 +200,21 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       requireConversation(userId, conversationId);
       return all('SELECT * FROM cly_messages WHERE user_id=? AND conversation_id=? ORDER BY sequence', userId, conversationId).map(message);
     },
-    appendMessage(userId, conversationId, { role, contentMarkdown, mode = 'TEXT', interrupted = false, countDoubt = mode !== 'SUMMARY', hintOnly = false }) {
+    appendMessage(userId, conversationId, { role, contentMarkdown, mode = 'TEXT', interrupted = false, countDoubt = mode !== 'SUMMARY', hintOnly = false, math = [] }) {
       const conversation = requireConversation(userId, conversationId);
       input(role === 'USER' || role === 'ASSISTANT', 'Invalid message role.');
-      input(typeof contentMarkdown === 'string' && contentMarkdown.trim().length > 0 && contentMarkdown.length <= 24_000
+      let checkedMath;
+      try { checkedMath = normalizeMath(math); } catch { throw new StoreError('Invalid symbolic equation.', { status: 400, code: 'INVALID_INPUT' }); }
+      input(role === 'ASSISTANT' || checkedMath.length === 0, 'Only tutor messages can contain displayed equations.');
+      input(typeof contentMarkdown === 'string' && (contentMarkdown.trim().length > 0 || checkedMath.length > 0) && contentMarkdown.length <= 24_000
         && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(contentMarkdown), 'Invalid message.');
       input(MODES.has(mode) && typeof interrupted === 'boolean' && typeof countDoubt === 'boolean' && typeof hintOnly === 'boolean');
       return transaction(() => {
         const id = randomUUID();
         const time = now();
         const sequence = query('SELECT COALESCE(MAX(sequence),0)+1 AS next FROM cly_messages WHERE user_id=? AND conversation_id=?', userId, conversationId).next;
-        run('INSERT INTO cly_messages(id,user_id,conversation_id,sequence,role,content_markdown,mode,interrupted,hint_only,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-          id, userId, conversationId, sequence, role, contentMarkdown.trim(), mode, interrupted ? 1 : 0, hintOnly ? 1 : 0, time);
+        run('INSERT INTO cly_messages(id,user_id,conversation_id,sequence,role,content_markdown,mode,interrupted,hint_only,created_at,math_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+          id, userId, conversationId, sequence, role, contentMarkdown.trim(), mode, interrupted ? 1 : 0, hintOnly ? 1 : 0, time, JSON.stringify(checkedMath));
         // Only real learner discussion changes activity counts. Neither an
         // assistant claim nor an on-demand summary proves understanding.
         if (role === 'USER' && mode !== 'SUMMARY') {
@@ -216,7 +226,7 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
               doubts_asked=cly_progress.doubts_asked+excluded.doubts_asked,
               last_activity_at=excluded.last_activity_at`, userId, conversation.questionId, countDoubt ? 1 : 0, time);
         }
-        return { id, role, contentMarkdown: contentMarkdown.trim(), mode, createdAt: iso(time), ...(interrupted ? { interrupted: true } : {}), ...(hintOnly ? { hintOnly: true } : {}) };
+        return { id, role, contentMarkdown: contentMarkdown.trim(), mode, createdAt: iso(time), ...(interrupted ? { interrupted: true } : {}), ...(hintOnly ? { hintOnly: true } : {}), ...(checkedMath.length ? { math: checkedMath } : {}) };
       });
     },
     setProgress(userId, questionId, status) {

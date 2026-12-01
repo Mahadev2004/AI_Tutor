@@ -11,7 +11,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
  * The default value is an inert no-op so Cly still renders (as a plain
  * overlay) on any surface that is not wrapped in a provider.
  */
-type ClyPanelValue = {
+export type ClyPanelValue = {
   isOpen: boolean
   setOpen: (open: boolean) => void
   /**
@@ -46,6 +46,13 @@ export function ClyPanelProvider({ children }: { children: React.ReactNode }) {
     () => ({ isOpen, setOpen, width, setWidth, hasAsked, markAsked }),
     [isOpen, width, hasAsked, markAsked],
   )
+  return <ClyPanelContext.Provider value={value}>{children}</ClyPanelContext.Provider>
+}
+
+/** Share the deployed dashboard's existing panel state with an isolated copy.
+ * This bridge owns no state and must not replace the host's shell provider.
+ */
+export function ClyPanelBridge({ value, children }: { value: ClyPanelValue; children: React.ReactNode }) {
   return <ClyPanelContext.Provider value={value}>{children}</ClyPanelContext.Provider>
 }
 

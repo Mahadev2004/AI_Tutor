@@ -2,13 +2,14 @@
 
 import type { ReactNode } from 'react'
 
-import { MathText } from '@/components/mock-test/MathText'
+import { ClyMathText as MathText } from './ClyMathText'
+import { protectMath } from './cly-math-segments'
 import { cn } from '@/lib/utils'
 
 /**
  * A small Markdown renderer for Cly's replies. Block structure is parsed
- * here; each line of text goes to MathText, which handles bold, code, and
- * KaTeX maths in the right order. Ordinary reply text is React-escaped;
+ * here after protecting complete math spans, including multiline displays.
+ * ClyMathText handles bold, code and KaTeX maths. Ordinary text is React-escaped;
  * only KaTeX's trusted-renderer output is inserted as HTML, with KaTeX's
  * trust option disabled.
  *
@@ -28,7 +29,9 @@ function tableCells(value: string) {
 }
 
 export function ClyMarkdown({ content, className }: { content: string; className?: string }) {
-  const lines = content.split('\n')
+  const protectedMath = protectMath(content)
+  const lines = protectedMath.text.split('\n')
+  const restore = protectedMath.restore
   const blocks: ReactNode[] = []
   let index = 0
 
@@ -41,22 +44,28 @@ export function ClyMarkdown({ content, className }: { content: string; className
       index += 1
       continue
     }
-    // A display formula written across several lines between $$ markers.
-    if (line.trim() === '$$') {
-      const formula: string[] = []
+    if (protectedMath.displayAt(line)) {
+      blocks.push(<Inline key={start} value={restore(line.trim())} />)
       index += 1
-      while (index < lines.length && (lines[index] ?? '').trim() !== '$$') {
-        formula.push(lines[index] ?? '')
-        index += 1
-      }
+      continue
+    }
+    const fence = line.trim().match(/^```([\w-]*)\s*$/)
+    if (fence) {
+      const body: string[] = []
       index += 1
-      blocks.push(<Inline key={start} value={`$$${formula.join('\n')}$$`} />)
+      while (index < lines.length && lines[index].trim() !== '```') body.push(lines[index++])
+      const complete = index < lines.length
+      if (complete) index += 1
+      const value = restore(body.join('\n'))
+      blocks.push(complete && /^(math|latex|tex)$/i.test(fence[1])
+        ? <Inline key={start} value={`\\[${value}\\]`} />
+        : <pre key={start} className="max-w-full overflow-x-auto rounded-xl bg-paper-2 px-3 py-2 text-xs"><code>{value}</code></pre>)
       continue
     }
     if (/^#{1,4}\s+/.test(line)) {
       blocks.push(
         <p key={start} className="pt-1 text-[0.95rem] font-semibold text-ink">
-          <Inline value={line.replace(/^#{1,4}\s+/, '')} />
+          <Inline value={restore(line.replace(/^#{1,4}\s+/, ''))} />
         </p>,
       )
       index += 1
@@ -70,7 +79,7 @@ export function ClyMarkdown({ content, className }: { content: string; className
       }
       blocks.push(
         <blockquote key={start} className="border-l-2 border-indigo/40 pl-3 text-ink-2">
-          <Inline value={quoteLines.join(' ')} />
+          <Inline value={restore(quoteLines.join(' '))} />
         </blockquote>,
       )
       continue
@@ -90,7 +99,7 @@ export function ClyMarkdown({ content, className }: { content: string; className
               <tr>
                 {header.map((cell, cellIndex) => (
                   <th key={cellIndex} className="border-b border-line px-2.5 py-1.5 font-semibold">
-                    <Inline value={cell} />
+                    <Inline value={restore(cell)} />
                   </th>
                 ))}
               </tr>
@@ -100,7 +109,7 @@ export function ClyMarkdown({ content, className }: { content: string; className
                 <tr key={rowIndex}>
                   {header.map((_, cellIndex) => (
                     <td key={cellIndex} className="border-b border-line px-2.5 py-1.5 align-top last:border-b-0">
-                      <Inline value={row[cellIndex] ?? ''} />
+                      <Inline value={restore(row[cellIndex] ?? '')} />
                     </td>
                   ))}
                 </tr>
@@ -119,7 +128,7 @@ export function ClyMarkdown({ content, className }: { content: string; className
       }
       blocks.push(
         <ul key={start} className="list-disc space-y-1 pl-5 marker:text-ink-muted">
-          {items.map((item, itemIndex) => <li key={itemIndex}><Inline value={item} /></li>)}
+          {items.map((item, itemIndex) => <li key={itemIndex}><Inline value={restore(item)} /></li>)}
         </ul>,
       )
       continue
@@ -133,12 +142,12 @@ export function ClyMarkdown({ content, className }: { content: string; className
       }
       blocks.push(
         <ol key={start} start={firstNumber} className="list-decimal space-y-1 pl-5 marker:font-medium marker:text-ink-muted">
-          {items.map((item, itemIndex) => <li key={itemIndex}><Inline value={item} /></li>)}
+          {items.map((item, itemIndex) => <li key={itemIndex}><Inline value={restore(item)} /></li>)}
         </ol>,
       )
       continue
     }
-    blocks.push(<p key={start}><Inline value={line} /></p>)
+    blocks.push(<p key={start}><Inline value={restore(line)} /></p>)
     index += 1
   }
 

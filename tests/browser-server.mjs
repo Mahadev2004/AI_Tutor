@@ -20,7 +20,10 @@ class SimulatedGemini extends EventEmitter {
     if (event.realtimeInput?.audio && this.firstAudio) {
       this.firstAudio = false
       this.event({ serverContent: { inputTranscription: { text: 'Why can b minus c be one variable?' } } })
-      this.response('Both equations use b and c through their difference. We can call that difference d.')
+      this.event({ toolCall: { functionCalls: [{ id: 'voice-equation', name: 'show_math', args: {
+        latex: String.raw`\begin{aligned}d &= b-c \\ a-6d &= 4 \\ 6a+3d &= 50\end{aligned}`,
+        caption: 'The repeated difference',
+      } }] } }, 10)
     }
     if (event.clientContent) {
       this.event({ serverContent: { interrupted: true, turnComplete: true } })
@@ -28,7 +31,12 @@ class SimulatedGemini extends EventEmitter {
       if (/progress/i.test(text)) this.event({ toolCall: { functionCalls: [{ id: 'progress-lookup', name: 'get_progress_summary', args: {} }] } }, 10)
       else this.response('For that follow-up, use the repeated difference rather than finding both variables separately.')
     }
-    if (event.toolResponse) this.response(event.toolResponse.functionResponses[0].response.progress.summary)
+    if (event.toolResponse) {
+      for (const result of event.toolResponse.functionResponses) {
+        if (result.name === 'get_progress_summary' && result.response.progress) this.response(result.response.progress.summary)
+        if (result.name === 'show_math' && result.response.displayed) this.response('Both equations use b and c through their difference. We can call that difference d.')
+      }
+    }
   }
   close() { if (this.readyState === 3) return; this.readyState = 3; this.emit('close', 1000) }
   terminate() { this.close() }
@@ -37,7 +45,20 @@ const store = createStore(':memory:')
 const config = loadConfig({ CLY_MODE: 'demo', CLY_PROVIDER: 'gemini', CLY_PORT: '8791', CLY_PUBLIC_ORIGIN: 'http://127.0.0.1:8791', GEMINI_API_KEY: 'test-fixture-key-never-used-on-network' })
 const app = createApp({
   config, store,
-  textProvider: (c, input) => generateText({ ...c, provider: 'mock' }, input),
+  textProvider: (c, input) => /show the symbolic solution/i.test(input.message)
+    ? Promise.resolve(String.raw`Simulated equation example for the browser test.
+
+\[
+\begin{aligned}
+d &= b-c \\
+a &= 4+6d \\
+6(4+6d)+3d &= 50 \\
+d &= \frac{2}{3},\quad a=8
+\end{aligned}
+\]
+
+Therefore \(2a+3d=18\). The repeated difference gives us two unknowns.`)
+    : generateText({ ...c, provider: 'mock' }, input),
   liveFactory: (client, options) => attachLiveSession(client, { ...options, upstreamFactory: () => new SimulatedGemini() }),
 })
 app.server.listen(8791, '127.0.0.1', () => console.log('Browser test fixture ready. All Gemini responses and audio are simulated.'))

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ClyVoiceSession, type VoiceEvent, type VoiceState } from '@/audio/voice-session'
-import { updateTranscript, type Transcript } from '@/audio/pcm'
+import { updateTranscript, updateMathTranscript, cancelPendingMath, type Transcript } from '@/audio/pcm'
 import { api, type Progress } from '@/lib/cly-api'
+import { readMathSnippets } from '@/lib/math-types'
 
 export function useClyVoice({ conversationId, onEnded, onProgress }: { conversationId: string | null; onEnded: () => void; onProgress: (progress: Progress) => void }) {
   const [state, setState] = useState<VoiceState>('idle')
@@ -25,7 +26,14 @@ export function useClyVoice({ conversationId, onEnded, onProgress }: { conversat
         if (!valid()) return
         if (event.type === 'transcript' && (event.role === 'USER' || event.role === 'ASSISTANT') && typeof event.text === 'string') {
           const role = event.role
-          setTurns(current => updateTranscript(current, { role, text: event.text as string, final: event.final === true, id: typeof event.id === 'string' ? event.id : undefined, interrupted: event.interrupted === true }))
+          const math = role === 'ASSISTANT' ? readMathSnippets(event.math) : undefined
+          setTurns(current => updateTranscript(current, { role, text: event.text as string, final: event.final === true, id: typeof event.id === 'string' ? event.id : undefined, interrupted: event.interrupted === true, ...(math ? { math } : {}) }))
+        } else if (event.type === 'math') {
+          const items = readMathSnippets([{ id: event.id, latex: event.latex, ...(typeof event.caption === 'string' ? { caption: event.caption } : {}) }])
+          if (items?.[0]) setTurns(current => updateMathTranscript(current, items[0]!))
+        } else if (event.type === 'math_cancelled' && Array.isArray(event.ids)) {
+          const ids = new Set(event.ids.filter(id => typeof id === 'string'))
+          setTurns(current => cancelPendingMath(current, ids))
         } else if (event.type === 'interrupted') {
           setTurns(current => current.map((turn, index) => index === current.length - 1 && turn.role === 'ASSISTANT' ? { ...turn, interrupted: true } : turn))
         } else if (event.type === 'progress' && event.progress && typeof event.progress === 'object') callbacks.current.onProgress(event.progress as Progress)

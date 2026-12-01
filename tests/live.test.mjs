@@ -38,7 +38,7 @@ function fixture(extra = {}) {
 
 async function ready(f) { f.upstream.open(); f.upstream.receive({ setupComplete: {} }); await tick(); }
 
-test('setup is native audio with the scoped read-only blocking tool and no unsupported 3.8 knobs', () => {
+test('setup is native audio with only scoped progress and symbolic display tools', () => {
   const { setup, turns } = buildLiveSetup(options);
   assert.equal(setup.model, 'models/gemini-3.8-live');
   assert.deepEqual(setup.generationConfig.responseModalities, ['AUDIO']);
@@ -47,10 +47,68 @@ test('setup is native audio with the scoped read-only blocking tool and no unsup
   assert.deepEqual(setup.outputAudioTranscription, {});
   assert.equal(setup.tools[0].functionDeclarations[0].behavior, 'BLOCKING');
   assert.deepEqual(setup.tools[0].functionDeclarations[0].parameters.properties, {});
-  assert.equal(setup.tools[0].functionDeclarations.length, 1);
+  assert.deepEqual(setup.tools[0].functionDeclarations.map(tool => tool.name), ['get_progress_summary', 'show_math']);
+  assert.deepEqual(setup.tools[0].functionDeclarations[1].parameters.required, ['latex']);
   assert.equal(turns.length, 0);
   for (const key of ['thinkingConfig', 'proactivity', 'enableAffectiveDialog', 'sessionResumption']) assert.equal(Object.hasOwn(setup, key), false);
   assert.equal(Object.hasOwn(setup.generationConfig, 'responseSchema'), false);
+});
+
+test('voice equations display before speech and persist with the corresponding transcript', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: { inputTranscription: { text: 'Show the rate equation.' } } });
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'math-1', name: 'show_math', args: { latex: String.raw`\frac{1}{6}+\frac{1}{3}=\frac{1}{2}`, caption: 'Combined work rate' } }] } });
+  await tick();
+  const equation = f.client.sent.find(event => event.type === 'math');
+  assert.equal(equation.latex, String.raw`\frac{1}{6}+\frac{1}{3}=\frac{1}{2}`);
+  assert.equal(f.upstream.sent.at(-1).toolResponse.functionResponses[0].response.displayed, true);
+  f.upstream.receive({ serverContent: { outputTranscription: { text: 'Together they complete half the job per hour.' }, turnComplete: true } });
+  await tick();
+  assert.equal(f.saved.length, 2);
+  assert.equal(f.saved[1].math[0].id, 'math-1');
+  assert.equal(f.saved[1].text, 'Together they complete half the job per hour.');
+  assert.deepEqual(f.client.sent.find(event => event.type === 'transcript' && event.final && event.role === 'ASSISTANT').math, f.saved[1].math);
+  await f.session.close();
+});
+
+test('invalid equations do not display or interrupt the ongoing voice connection', async () => {
+  const f = fixture(); await ready(f);
+  for (const [index, latex] of [String.raw`\href{javascript:alert(1)}{x}`, 'x'.repeat(2001), String.raw`\frac{1}{`].entries()) {
+    f.upstream.receive({ toolCall: { functionCalls: [{ id: `bad-math-${index}`, name: 'show_math', args: { latex } }] } });
+    await tick();
+    assert.ok(f.upstream.sent.at(-1).toolResponse.functionResponses[0].response.error);
+  }
+  assert.equal(f.client.sent.some(event => event.type === 'math'), false);
+  assert.equal(f.client.readyState, 1);
+  await f.session.close();
+});
+
+test('repeated equation calls are idempotent and cancellation removes unsaved equations', async () => {
+  const f = fixture(); await ready(f);
+  const call = { id: 'math-repeat', name: 'show_math', args: { latex: 'a^2+b^2=c^2', caption: 'Pythagoras' } };
+  f.upstream.receive({ toolCall: { functionCalls: [call] } });
+  f.upstream.receive({ toolCall: { functionCalls: [{ ...call, args: { caption: 'Pythagoras', latex: 'a^2+b^2=c^2' } }] } });
+  await tick();
+  assert.equal(f.client.sent.filter(event => event.type === 'math').length, 1);
+  assert.equal(f.client.readyState, 1);
+  f.upstream.receive({ toolCallCancellation: { ids: ['math-repeat'] } });
+  f.upstream.receive({ serverContent: { turnComplete: true } });
+  await tick();
+  assert.equal(f.saved.length, 0);
+  assert.ok(f.client.sent.some(event => event.type === 'math_cancelled'));
+  await f.session.close();
+});
+
+test('interruption saves displayed math as interrupted and rejects late equations from the old turn', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'math-old', name: 'show_math', args: { latex: 'd=b-c' } }] } });
+  f.upstream.receive({ serverContent: { interrupted: true } });
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'math-late', name: 'show_math', args: { latex: 'a=18' } }] } });
+  await tick();
+  assert.equal(f.saved[0].interrupted, true);
+  assert.equal(f.saved[0].math[0].latex, 'd=b-c');
+  assert.equal(f.client.sent.some(event => event.type === 'math' && event.id === 'math-late'), false);
+  await f.session.close();
 });
 
 test('setup rejects malformed model, voice and missing instructions', () => {

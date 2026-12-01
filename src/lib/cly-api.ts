@@ -1,8 +1,9 @@
+import type { MathSnippet } from './math-types'
 export type Provider = 'gemini' | 'mock'
 export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string }
 export type Session = { authenticated: boolean; mode: 'demo' | 'site'; provider: Provider; profile?: { id: string; displayName: string } }
 export type Question = { id: string; topic: string; stem: string; displayNumber?: number; slot?: number }
-export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean }
+export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean; math?: MathSnippet[] }
 export type ProgressStatus = 'not_started' | 'in_progress' | 'understood' | 'needs_review'
 export type Progress = { totalQuestions: number; discussed: number; understood: number; needsReview: number; doubtsAsked: number; items: Array<{ questionId: string; topic: string; status: ProgressStatus; doubtsAsked: number; lastActivityAt: string | null }>; summary: string }
 export type ConversationResult = { conversation: { id: string; questionId: string }; messages: Message[]; progress: Progress }

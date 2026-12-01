@@ -3,9 +3,9 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-import { ClyOrb } from '@/components/ai-companion/ClyOrb'
-import type { ClyOrbState } from '@/components/ai-companion/cly-orb-state'
-import { CLY_PANEL_WIDTHS, CLY_TAB_BULGE_PX, useClyPanel } from '@/components/ai-companion/cly-panel'
+import { ClyOrb } from './ClyOrb'
+import type { ClyOrbState } from './cly-orb-state'
+import { CLY_PANEL_WIDTHS, CLY_TAB_BULGE_PX, useClyPanel } from './cly-panel'
 import { cn } from '@/lib/utils'
 
 /**
@@ -147,9 +147,9 @@ export function ClyLauncher({
   open?: boolean
   /**
    * The panel docks on the right (from 1024 px) rather than opening in the
-   * page flow. Only a docked panel has an edge for the orb to travel to: an
-   * inline one leaves the orb, and its rail, where they were, or a phone
-   * would lose the orb off its left edge to the 28rem docked position.
+   * page flow. Only a docked panel has an edge for the orb to travel to. An
+   * inline panel renders the same orb in its own header, so the fixed rail
+   * cannot cover the conversation or controls on a narrow screen.
    */
   docked?: boolean
   /**
@@ -213,8 +213,8 @@ export function ClyLauncher({
 
   if (!mounted) return null
 
-  // An open panel that is not docked sits in the page flow, so the seam has no
-  // panel edge to ride and stays where it is.
+  // An open inline text panel owns a header orb; its portalled launcher is
+  // hidden below. A docked panel keeps the original edge-to-header journey.
   // Closed, the orb is the handle on the right edge. Open, it travels to the
   // window's top left and becomes its mark.
   const sidePanelOpen = open && docked
@@ -257,9 +257,10 @@ export function ClyLauncher({
           Hidden while the panel is open: it is the same paper as the panel, so
           a full-height band beside an inset window reads as one shape running
           the whole height of the screen, which is the opposite of a window. */}
-      {sidePanelOpen || viewportHeight === null ? null : (
+      {open || viewportHeight === null ? null : (
         <svg
           aria-hidden
+          data-cly-rail
           width={railSpan}
           height={Math.max(SHOULDER_HEIGHT * 2 + BULGE_RADIUS * 2 + CORNER_RADIUS * 2, viewportHeight - RAIL_INSET * 2)}
           className="pointer-events-none fixed z-[49]"
@@ -274,14 +275,17 @@ export function ClyLauncher({
               Math.max(SHOULDER_HEIGHT * 2 + BULGE_RADIUS * 2 + CORNER_RADIUS * 2, viewportHeight - RAIL_INSET * 2),
               railWidth,
             )}
-            fill="rgb(var(--paper, 255 255 255))"
-            stroke="rgb(var(--line, 232 230 240))"
+            className="fill-paper stroke-line"
+            fill="var(--paper, #ffffff)"
+            stroke="var(--line, rgba(44, 32, 143, 0.10))"
             strokeWidth={1}
           />
         </svg>
       )}
 
-      <button
+      {/* An inline text panel owns its header orb. Voice still uses this
+          positioned orb above the composer, with transcript space reserved. */}
+      {open && !docked && !talking ? null : <button
         type="button"
         data-cly-launcher
         onClick={onClick}
@@ -317,7 +321,7 @@ export function ClyLauncher({
             levelRef={voiceLevelRef}
           />
         )}
-      </button>
+      </button>}
     </>,
     document.body,
   )

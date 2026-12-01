@@ -292,6 +292,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
               role: record.role, contentMarkdown: record.text, mode: record.role === 'USER' && isSummaryRequest(record.text) ? 'SUMMARY' : 'VOICE', interrupted: record.interrupted,
               countDoubt: record.role === 'USER' && !isSummaryRequest(record.text),
               hintOnly: effectiveMode(question, item.mode) === 'hint',
+              math: record.math,
             }),
             onDone: release,
             maxSessionMs: Math.max(1, Math.min(config.voiceMaxMs, session.expiresAt - Date.now())),

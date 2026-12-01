@@ -67,8 +67,9 @@ Models and availability can change. The [current 3.8 Live model documentation](h
 | Cly orb, launcher rail, panel layout and visual identity | Reuse and adapt the supplied Cly components | Keep the website's companion interface |
 | Text composer, math formatting and voice controls | Keep | Required for precise explanations and follow-up doubts |
 | Original host font/token imports | Supply standalone fallbacks; preserve actual host theme during integration | Those host values were not included in the export |
-| Diagrams, animations, formula-drawing tools and visual generators | Remove from this pilot | Outside the requested small text/voice tutor |
-| Budget/usage dashboards, celebrations and broad feature routing | Remove from the tutor interface | Reduce unrelated product flow and setup dependencies |
+| Symbolic equations | Render with KaTeX in written replies and bounded voice equation cards | Version 1.1 adds inline/display formulas, fractions, roots and aligned steps |
+| Diagrams, animations and visual generators | Remove from this pilot | Outside the requested small text/voice tutor |
+| Host history/usage controls | Retain through explicit host-rendered slots when connected | Their real host APIs are not replaced by invented demo data |
 | Mark GUI, avatar, wake word, screen/camera and computer control | Exclude | Unnecessary for a question tutor embedded in a website |
 | Mark plugin/task engines, messaging, search and utility tools | Exclude | No supported tutoring operation requires them |
 | Separate STT/TTS provider registries | Exclude | The selected native Gemini Live path already supplies these capabilities |
@@ -78,17 +79,19 @@ Models and availability can change. The [current 3.8 Live model documentation](h
 | Browser-submitted assistant transcript at session end | Replace with relay-side persistence | Save each completed voice turn and reduce loss on tab closure |
 | General assistant memory | Replace with question-bound recent history and scoped progress lookup | Keep replies relevant and account data separated |
 
-The standalone shell recreates missing host scaffolding; it does not claim pixel-identical fonts or layout across the complete website. `integration/README.md` explains which components and styles to mount and which host theme must remain authoritative.
+The standalone shell recreates missing host scaffolding; it does not claim pixel-identical fonts or layout across the complete website. Version 1.1 restores the closed orb entry, selected-text handoff, compact composer and shared host panel state. Demo progress/preferences controls are opt-in and are not enabled by the website wrapper. `integration/README.md` explains which components and styles to mount and which host theme must remain authoritative.
 
 ## New request and voice flow
 
 The React interface sends an authenticated question-bound request to `/api/cly`. The server obtains the authorized reference, selects hint or explanation mode, builds concise instructions and supplies a bounded recent history. Successful text turns are committed atomically and a repeated client turn ID does not create a second successful turn.
 
-For voice, the authenticated server issues a short-lived, one-use ticket bound to the session, learner and conversation. The browser opens the same-origin WebSocket with that ticket. The backend creates Gemini's upstream connection and owns setup, the system instruction, history and the single progress tool. Browser messages are limited to bounded audio, text and Stop; the browser cannot send arbitrary Gemini setup or tools.
+For voice, the authenticated server issues a short-lived, one-use ticket bound to the session, learner and conversation. The browser opens the same-origin WebSocket with that ticket. The backend creates Gemini's upstream connection and owns setup, the system instruction, history, progress lookup and symbolic display tools. Browser messages are limited to bounded audio, text and Stop; the browser cannot send arbitrary Gemini setup or tools.
 
 Audio uses mono PCM16 little-endian at 16 kHz into Gemini and 24 kHz out. Web Audio capture performs actual resampling. The relay waits for `setupComplete`, processes all audio parts and both caption fields, and distinguishes generation completion from the browser's remaining playback queue. The official [WebSocket reference](https://aistudio.google.com/api-reference/live) defines those events.
 
-For ordinary 3.8 Live, the setup omits unsupported thinking configuration and affective-dialog settings. The only function is `get_progress_summary`, declared blocking and accepting no profile identifier. There are no tool writes, code execution, web searches or desktop operations.
+For ordinary 3.8 Live, the setup omits unsupported thinking configuration and affective-dialog settings. Both functions are blocking: `get_progress_summary` accepts no profile identifier and reads current-user progress; `show_math` validates a short LaTeX expression and displays it beside the spoken explanation. The latter is a local display operation and cannot change learner progress. There are no external action tools, code execution, web searches or desktop operations.
+
+The written reply instructions require symbolic notation. The renderer preserves multiline mathematics before Markdown processing, uses KaTeX with accessible MathML, and shows unsupported formulas as readable text. Live audio captions are not guessed into equations: the model sends the exact expression using `show_math`. Displayed formulas are saved with their assistant turn, included in bounded resumed context, and marked interrupted with that turn when appropriate. Late tool cancellation retracts only unsaved formulas. The additive SQLite migration preserves existing conversations.
 
 Sessions have a three-minute default cap, configurable within the documented package range. This pilot intentionally ends and asks for a restart on a session limit or provider `goAway`; it does not automatically reconnect or promise uninterrupted indefinite audio. Restarting seeds the saved conversation. Google's [session-management guide](https://aistudio.google.com/docs/live-api/session-management) documents longer-session mechanisms; they are not silently implied by this implementation.
 
@@ -108,6 +111,12 @@ Progress records only what this pilot observes:
 “Understood” is a self-report, not an exam result or mastery estimate. No model response automatically marks understanding. Voice transcript generation can precede actual playback, so interrupted assistant captions are marked and are not evidence that the entire answer was heard. Summaries describe the references saved in this tutor, not the learner's entire website or CAT performance.
 
 SQLite provides local persistence. The host's full attempt database is not migrated or queried by this package. The Next.js examples require the full site's authentication, entitlements and source loaders. The concrete adapter covers QA and submitted CAT QA review; unsupported contexts and figure-only questions need a reviewed adapter rather than fabricated content. See `integration/README.md`.
+
+## Website teaching material in version 1.1
+
+The integration resolves the current question through the original website's authorized loaders. In explanation mode, it adds the actual QA catalogue hints and submitted CAT QA option explanations. It verifies the catalogue fingerprint before using additional QA material. Hint mode keeps only already-authorized excerpts. Both text and voice receive the same bounded source records, and content changes create a new tutor context when the question is reconnected.
+
+The supplied export does not contain a separate topic-notes/CMS loader. `site-note-source.ts` therefore exposes a typed server-side connection point instead of claiming to read unavailable notes. Connect the full website's authenticated notes function there; set `CLY_REQUIRE_SITE_NOTES=true` on the website server if that connection is required for rollout. No browser-provided note bank or arbitrary website scraper is used. The integration typecheck verifies the package against explicit contracts from the partial export, not against the complete deployed website.
 
 ## Concrete reliability changes
 

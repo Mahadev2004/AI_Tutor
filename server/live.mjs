@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { normalizeMath, MATH_LIMITS } from './math.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -10,6 +11,7 @@ const MAX_BUFFERED_BYTES = 512 * 1024;
 const MAX_TRANSCRIPT = 6000;
 const MAX_PENDING_EVENTS = 64;
 const TOOL_NAME = 'get_progress_summary';
+const MATH_TOOL_NAME = 'show_math';
 
 class LiveInputError extends Error {
   constructor(message = 'The voice message was not valid.') {
@@ -24,6 +26,14 @@ function plainObject(value) {
 
 function exactKeys(value, allowed) {
   return Object.keys(value).every((key) => allowed.includes(key));
+}
+
+// Supported tool arguments are flat records. JSON property order must not turn
+// an otherwise identical replay into a conflicting action.
+function toolArgumentsKey(value) {
+  return JSON.stringify(plainObject(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+    : value);
 }
 
 function decodeAudio(value, maxBytes) {
@@ -89,7 +99,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [] }
   const id = String(model ?? '').replace(/^models\//, '');
   if (!/^gemini-[a-z0-9.-]+$/.test(id) || id.length > 100) throw new TypeError('Invalid model.');
   if (!/^[A-Za-z]{2,30}$/.test(voice ?? '')) throw new TypeError('Invalid voice.');
-  if (typeof systemInstruction !== 'string' || !systemInstruction.trim() || systemInstruction.length > 32000) throw new TypeError('Invalid tutor instructions.');
+  if (typeof systemInstruction !== 'string' || !systemInstruction.trim() || systemInstruction.length > 65536) throw new TypeError('Invalid tutor instructions.');
   const turns = normalizeHistory(history);
   const setup = {
     model: `models/${id}`,
@@ -111,6 +121,14 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [] }
       description: "Read the signed-in learner's recorded Cly progress and summary, only when the learner asks about their progress.",
       behavior: 'BLOCKING',
       parameters: { type: 'OBJECT', properties: {} },
+    }, {
+      name: MATH_TOOL_NAME,
+      description: 'Display the exact symbolic equation you are explaining in the current Cly conversation. Use LaTeX without dollar or bracket delimiters, with a short optional caption. Respect hint-only access. Do not read the LaTeX source or tool name aloud.',
+      behavior: 'BLOCKING',
+      parameters: { type: 'OBJECT', properties: {
+        latex: { type: 'STRING', description: 'Valid LaTeX math without delimiters; use aligned for related steps. At most 2000 characters.' },
+        caption: { type: 'STRING', description: 'Optional short plain-text label, at most 160 characters.' },
+      }, required: ['latex'] },
     }] }],
   };
   if (turns.length) setup.historyConfig = { initialHistoryInClientContent: true };
@@ -176,11 +194,15 @@ export function attachLiveSession(client, options) {
   let inputWindowAt = Date.now();
   let userText = '';
   let assistantText = '';
+  let assistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
   let setupTimer;
   let sessionTimer;
   let toolCalls = 0;
+  let progressCalls = 0;
+  const toolResults = new Map();
+  const cancelledTools = new Set();
   let inputBudget = 64000;
   let budgetAt = Date.now();
   let setupData;
@@ -215,18 +237,19 @@ export function attachLiveSession(client, options) {
     } catch { /* The close reason must never expose the key-bearing URL. */ }
   }
 
-  async function persist(role, text, interrupted) {
-    if (!text.trim()) return;
-    const record = await withDeadline(() => onTranscript({ role, text: text.trim(), interrupted }));
-    sendClient({ type: 'transcript', role, text: text.trim(), final: true, ...(record?.id ? { id: record.id } : {}), ...(interrupted ? { interrupted: true } : {}) });
+  async function persist(role, text, interrupted, math = []) {
+    if (!text.trim() && !math.length) return;
+    const extra = math.length ? { math } : {};
+    const record = await withDeadline(() => onTranscript({ role, text: text.trim(), interrupted, ...extra }));
+    sendClient({ type: 'transcript', role, text: text.trim(), final: true, ...(record?.id ? { id: record.id } : {}), ...(interrupted ? { interrupted: true } : {}), ...extra });
   }
 
   async function flushTranscripts(interrupted = false) {
-    const user = userText; const assistant = assistantText;
-    userText = ''; assistantText = '';
+    const user = userText; const assistant = assistantText; const math = assistantMath;
+    userText = ''; assistantText = ''; assistantMath = [];
     // Save the learner before the answer even when captions arrived out of order.
     if (user) await persist('USER', user, false);
-    if (assistant) await persist('ASSISTANT', assistant, interrupted);
+    if (assistant || math.length) await persist('ASSISTANT', assistant, interrupted, math);
   }
 
   async function publishProgress() {
@@ -271,22 +294,54 @@ export function attachLiveSession(client, options) {
     }
     const next = prior + value;
     if (role === 'USER') userText = next; else assistantText = next;
-    sendClient({ type: 'transcript', role, text: next, final: false });
+    sendClient({ type: 'transcript', role, text: next, final: false, ...(role === 'ASSISTANT' && assistantMath.length ? { math: assistantMath } : {}) });
   }
 
   async function handleTools(toolCall) {
-    if (!Array.isArray(toolCall?.functionCalls) || toolCall.functionCalls.length > 4 || toolCalls + toolCall.functionCalls.length > 12) {
-      void finish('tool_limit', { code: 'LIVE_TOOL_LIMIT', message: 'The voice session requested too many progress lookups. Start voice again to continue.' });
+    if (!Array.isArray(toolCall?.functionCalls) || toolCall.functionCalls.length > 4 || toolCalls + toolCall.functionCalls.length > 48) {
+      void finish('tool_limit', { code: 'LIVE_TOOL_LIMIT', message: 'The voice session requested too many display or progress operations. Start voice again to continue.' });
       return;
     }
     const responses = [];
     for (const call of toolCall.functionCalls) {
       toolCalls += 1;
-      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || call.name !== TOOL_NAME) {
+      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || ![TOOL_NAME, MATH_TOOL_NAME].includes(call.name)) {
         void finish('invalid_tool', { code: 'LIVE_TOOL_REJECTED', message: 'The voice session requested an unsupported action. Start voice again to continue.' });
         return;
       }
+      if (cancelledTools.has(call.id)) continue;
+      if (toolResults.has(call.id)) {
+        const previous = toolResults.get(call.id);
+        if (previous.name !== call.name || previous.args !== toolArgumentsKey(call.args ?? {})) {
+          void finish('invalid_tool', { code: 'LIVE_TOOL_REJECTED', message: 'The voice session repeated an inconsistent action. Start voice again to continue.' });
+          return;
+        }
+        responses.push(previous.response);
+        continue;
+      }
       const args = call.args ?? {};
+      if (call.name === MATH_TOOL_NAME) {
+        let response;
+        try {
+          if (!plainObject(args) || !exactKeys(args, ['latex', 'caption']) || discardAssistant) throw new Error('Invalid or interrupted equation.');
+          const next = normalizeMath([...assistantMath, { id: call.id, ...args }]);
+          if (next.length > MATH_LIMITS.items) throw new Error('Too many equations.');
+          assistantMath = next;
+          outputActive = true;
+          sendClient({ type: 'math', ...next.at(-1) });
+          response = { id: call.id, name: MATH_TOOL_NAME, response: { displayed: true } };
+        } catch {
+          response = { id: call.id, name: MATH_TOOL_NAME, response: { error: 'The equation was not displayed. Use a short valid LaTeX expression without delimiters or custom commands, at most four equations per turn. Do not claim it was shown.' } };
+        }
+        toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
+        responses.push(response);
+        continue;
+      }
+      progressCalls += 1;
+      if (progressCalls > 12) {
+        void finish('tool_limit', { code: 'LIVE_TOOL_LIMIT', message: 'The voice session requested too many progress lookups. Start voice again to continue.' });
+        return;
+      }
       if (!plainObject(args) || Object.keys(args).length) {
         responses.push({ id: call.id, name: TOOL_NAME, response: { error: 'This read-only tool accepts no arguments. It uses the signed-in learner.' } });
         continue;
@@ -295,6 +350,7 @@ export function attachLiveSession(client, options) {
         const progress = progressForTool(await withDeadline(getProgress));
         if (closing) return;
         responses.push({ id: call.id, name: TOOL_NAME, response: { progress } });
+        toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response: responses.at(-1) });
         sendClient({ type: 'progress', progress });
       } catch {
         responses.push({ id: call.id, name: TOOL_NAME, response: { error: 'Progress is unavailable. Say that the stored progress could not be read; do not invent results.' } });
@@ -314,6 +370,13 @@ export function attachLiveSession(client, options) {
     catch { void finish('provider_payload', safeLiveError()); return; }
     if (!plainObject(event)) { void finish('provider_payload', safeLiveError()); return; }
     if (event.error) { void finish('provider_error', safeLiveError(event.error)); return; }
+    if (Array.isArray(event.toolCallCancellation?.ids)) {
+      const ids = event.toolCallCancellation.ids.filter(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(id)).slice(0, 48);
+      if (cancelledTools.size + ids.length > 96) { void finish('tool_limit', safeLiveError()); return; }
+      for (const id of ids) cancelledTools.add(id);
+      assistantMath = assistantMath.filter(item => !cancelledTools.has(item.id));
+      if (ids.length) sendClient({ type: 'math_cancelled', ids });
+    }
     if (Object.hasOwn(event, 'setupComplete')) {
       if (ready) { void finish('duplicate_setup', safeLiveError()); return; }
       clearTimeout(setupTimer);
@@ -398,7 +461,7 @@ export function attachLiveSession(client, options) {
         // chunks until the provider acknowledges that turn's interruption.
         sendClient({ type: 'interrupted' });
         if (outputActive) discardAssistant = true;
-        if (assistantText) {
+        if (assistantText || assistantMath.length) {
           await flushTranscripts(true);
         } else if (userText) await flushTranscripts(false);
         await persist('USER', input.text, false);

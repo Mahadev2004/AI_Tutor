@@ -7,6 +7,7 @@ import { ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-pan
 
 /** A test host around the production Cly component, not a replacement website UI. */
 function TestHost() {
+  const previewSiteShell = new URLSearchParams(window.location.search).get('preview') === 'site'
   const [health, setHealth] = useState<Health | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [questions, setQuestions] = useState<Question[]>([])
@@ -63,7 +64,7 @@ function TestHost() {
           <div className="mt-7 flex justify-between border-t border-line pt-4"><button type="button" className="cly-chip" disabled={index === 0} onClick={() => setQuestionId(questions[index - 1]!.id)}><ChevronLeft size={15} />Previous</button><button type="button" className="cly-chip" disabled={index === questions.length - 1} onClick={() => setQuestionId(questions[index + 1]!.id)}>Next question<ChevronRight size={15} /></button></div>
         </section>
         <p className="mt-4 text-xs leading-5 text-ink-muted">In Cly, choose “My progress” or ask “How am I doing?” The summary covers only activity recorded by this package.</p>
-        <ClyCompanion key={`${session.profile?.id}:${selected.id}`} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1} · ${selected.topic}`} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} onProgress={setProgress} />
+        <ClyCompanion key={`${session.profile?.id}:${selected.id}`} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1} · ${selected.topic}`} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} onProgress={setProgress} showProgressControls={health?.mode === 'demo' && !previewSiteShell} showPreferences={health?.mode === 'demo' && !previewSiteShell} showSendButton={health?.mode === 'demo' && !previewSiteShell} />
       </> : null}
       {session?.authenticated && !busy && !questions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">This session has no authorized questions. Open a question from the host website first.</p> : null}
     </div>

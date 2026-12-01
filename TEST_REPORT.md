@@ -1,91 +1,101 @@
-# Cly voice tutor 1.0.0 — verification report
+# Cly voice tutor 1.1.0 — verification report
 
-Reviewed on 1 December 2026. This report separates software verification from the live teaching-quality test that requires your Gemini key and microphone.
+Reviewed on 1 December 2026. Automated provider responses were simulated. These checks establish application behavior; they do not grade Gemini's real teaching quality or establish a deployment on clymber.in.
 
 ## Results
 
 | Check | Result | What it establishes |
 | --- | --- | --- |
-| TypeScript and production build | Passed | The standalone frontend typechecks and builds into `dist/`. That directory is included in the original ZIP and generated locally for source checkouts. |
-| Unit and HTTP integration suite | **120 passed, 0 failed** | Store/auth ownership, scoped website sessions, reply policy, provider parsing, error handling, live relay and frontend audio lifecycle behavior. External model calls were simulated. |
-| Chromium browser suite | **6 passed, 0 failed** | Desktop/mobile rendering, saved chat and progress, profile separation, simulated voice through browser capture/WebSocket/audio playback, microphone cleanup, and the manual test page. |
-| Separate `test-cly.mjs` runner | **11 checks passed** | A running local mock service supports login, all 15 references, saved explanations, retry deduplication, explicit progress, summaries, history reload, profile separation and origin checks. |
-| Extracted ZIP startup | Passed | Installed only the nine runtime packages in a fresh extraction, started the actual `server/index.mjs --mock` entry point, served the prebuilt UI and test page, and passed the same 11-check acceptance runner against `http://localhost:8787`. |
-| Desktop/mobile visual inspection | Passed | Inspected 1440 × 1000 desktop and 390 × 844 mobile captures. No horizontal page overflow. Corrected the retained renderer so numbered steps continue correctly across intervening equations. |
-| Windows launchers | Reviewed; not executed on Windows | Batch launch/setup paths and quoting were inspected. The verification environment was Linux. |
-| Real Gemini text generation | **Not run** | No user API key was supplied. Model-access and quota must be tested on your computer. |
-| Real Gemini voice, pronunciation and latency | **Not run** | Browser voice tests used a fake microphone, simulated provider messages and a generated PCM tone. They do not measure recognition accuracy, natural speech or real conversational timing. |
-| Full website integration | **Not run** | The attachment is a partial website export. The integration bridge needs the complete website's auth, data, entitlement, question-bank and theme dependencies. |
+| Unit and HTTP integration suite | **163 passed, 0 failed** | Existing account, storage, provider and audio coverage plus website-material authorization, math rendering, equation persistence and connection ordering. No external inference. |
+| Frontend typecheck and production build | Passed | The standalone app compiles and builds. `npm run build` also checks the integration files. |
+| Next.js integration contract typecheck | Passed | Actual bridge, resolver, wrapper and client connection files compile against explicit host contracts taken from the partial original export; `skipLibCheck` is false. This is not a full website build. |
+| Chromium browser suite | **8 passed, 0 failed** | Original closed launcher, desktop/mobile layout, symbolic written replies, saved voice equations, profile separation, microphone cleanup and the separate manual checklist. All model/audio responses are simulated. |
+| Standalone acceptance runner | **11 checks passed** | The actual `server/index.mjs --mock` entry point supports the 15 references, saved exchanges, deduplication, explicit progress, summary, profile isolation and origin checks. A temporary local database was used. |
+| Desktop/mobile screenshots | Inspected | Formula layout, fractions, aligned steps, inline notation, restored composer and launcher checked at 1440 × 1000 and 390 × 844. |
+| Real Gemini text or voice | **Not run** | No user's key or physical microphone was used. Model access, pronunciation, recognition accuracy and latency still need the live local acceptance test. |
+| Complete Clymber website build/deployment | **Not run** | The supplied source is a partial export. The live website, authentication stack and CMS were not deployed or tested here. |
+| Separate website notes/CMS connection | **Not available in supplied source** | The explicit server hook is tested; an actual authenticated notes loader must be bound in the full website. Question-bank hints, solutions and CAT option explanations are wired. |
+| Windows launchers | Not executed on Windows | This revision was verified on Linux with Node.js 24.22.3. |
 
-## Automated coverage
+The browser suite uses Playwright 1.65.1 and Chromium 158.0.8127.0 with a fake microphone, simulated Gemini events and generated PCM audio. A successful simulated voice test does not imply natural speech quality or real API access.
 
-### Identity, saved progress and context
+## Coverage added in this revision
 
-- User ownership is checked for each conversation/message/question access.
-- Separate learner profiles cannot load each other's conversations or mutate each other's progress.
-- Website tokens are signed, short-lived, consumed once and scoped to authorized question references. Replaying a token, an old scope, a foreign origin or a browser-selected identity is rejected.
-- Chats, explicit learning status, session records and nonce replay protection survive a database restart.
-- A model reply cannot mark a learner as having understood a question. Summaries use saved facts; summary requests do not increment learning activity.
-- Repeating a completed client turn does not generate or save a second exchange.
-- Logging out during a pending reply cancels it and prevents a late response from being saved.
-- A host-authorized hint remains a hint. Hidden answers are stripped, and only history explicitly marked as hint-only can seed a hint conversation.
+### Direct website content and access
 
-### Text and voice
+- Host authorization precedes question and material reads. Browser input is only a locator; forged note text, identity and answer fields do not become model context.
+- Reviewed QA material comes from the original catalogue loader. A fingerprint mismatch or removed question rejects stale material. CAT option explanations are limited to the question's actual options.
+- Hint mode excludes reference answers and explanation-only notes. The host adapter and tutor service both enforce the material access level.
+- Changed notes produce a different context identifier when the question reconnects. Source records have explicit limits and conflicting IDs are rejected.
+- An unconnected notes source reports `not_configured`. `CLY_REQUIRE_SITE_NOTES=true` fails clearly instead of claiming that notes were loaded.
+- The source resolver's user, question and access mode are supplied by the server. Raw source-loader exceptions do not leak to the browser.
 
-- Written answers use the selected question, bounded history and the direct-answer tutoring rules.
-- Invalid, truncated, blocked or oversized provider output produces an error instead of a fabricated saved answer.
-- Auth, quota and configuration errors are distinguished without returning raw provider errors or keys to the browser.
-- The live relay processes audio and both transcript streams, including combined events and multiple audio parts.
-- Interruptions clear scheduled audio; stale events cannot restart playback after Stop.
-- Stopping during setup, delayed microphone permission, question changes and component unmount clean up the microphone and sockets.
-- Server-owned transcripts are saved once; interrupted assistant output is marked where the interruption is observed.
-- Live history, read-only current-user progress lookup, bounded queues and session expiry are covered with simulated protocol events.
+### Scientific equation display
 
-The 120-test total comprises 39 store/auth tests, 21 provider/policy tests, 13 HTTP tests, 29 live-relay tests and 18 frontend/audio behavior tests.
+- Inline and display LaTeX, dollar delimiters, multiline aligned expressions, fractions, roots, powers, subscripts and scientific notation render symbolically.
+- Markdown paragraphs and numbered lists do not split multiline formulas. Currency and code remain ordinary text. Unsupported expressions remain readable.
+- KaTeX runs with `trust: false`, bounded expansion and bounded size; accessible MathML accompanies visual output.
+- The voice `show_math` tool accepts a bounded expression and optional caption. It does not guess an equation from spoken captions or alter learner progress.
+- Equations can arrive before speech and remain attached through partial and final transcripts. Math-only turns and equations accompanying speech are persisted.
+- The existing SQLite database gains a `math_json` column without resetting old chats. Reloaded and resumed conversations retain saved equations.
+- Interrupted explanations stay marked interrupted. Cancelling an unsaved equation retracts it; late cancellation does not remove already-saved equations from the live view.
+- Replayed calls with reordered equivalent JSON fields are idempotent. Invalid equations return a safe tool error while the voice connection stays open.
 
-## How to repeat the checks
+### Original Cly entry and state
 
-Install Node.js 24 and run from the extracted package:
+- The panel starts closed and opens through the existing orb entry.
+- The open mobile panel hides the edge rail and keeps its idle orb in the header. During voice, transcript space and auto-follow keep the latest equation above the orb and composer.
+- The original selected-text handoff is retained. Site defaults use the compact composer; the standalone test shell opts into extra progress and preference controls.
+- The host remains the owner of dashboard panel spacing and feature availability.
+- Question connection exchanges are serialized so a delayed previous response cannot replace the current question's cookie. Logout invalidates queued opens.
+- Browser checks cover text/math persistence, profile changes, question changes during voice, microphone cleanup on failure and a manual checklist that starts entirely untested.
+
+The 163 automated tests consist of the original 120 checks, 4 additional live-relay checks, 8 teaching/math persistence checks, 10 rendering checks, 18 website material/bridge checks and 3 connection/selection checks.
+
+## Repeating the checks
+
+From the source checkout with Node.js 24:
 
 ```bash
 npm ci
 npm test
+npm run typecheck:integration
 npm run build
-```
-
-To repeat the real-browser tests, install the Playwright browser once:
-
-```bash
 npx playwright install chromium
 npm run test:browser
 ```
 
-On Linux, Playwright may also need its documented OS dependencies. The test config supports `CLY_CHROMIUM_PATH` if a compatible browser is already installed. Verification here used Node 24.22.3, Playwright 1.65.1 and headless Chromium 158.0.8127.0. The fixture is local and replaces every external Gemini response; it does not use a real API key.
+`npm run build` includes both standalone and integration typechecking. Playwright may require its documented operating-system dependencies. `CLY_CHROMIUM_PATH` can select an already-installed compatible browser.
 
-For the separate acceptance runner, start the package in one terminal and run this in another:
+For the separate local acceptance runner, start the service in one terminal:
+
+```bash
+npm run start:mock
+```
+
+Then run this in another:
 
 ```bash
 node test-cly.mjs
 ```
 
-It writes activity to the two demo profiles. In real Gemini mode, generation is skipped unless you explicitly pass `--live-text`. That option makes one paid text-generation request and displays a short excerpt; it does not grade the answer's mathematics or teaching quality.
+The runner writes test activity to the two demo profiles. In Gemini mode it skips paid text generation unless `--live-text` is explicitly passed. That option checks one actual generated reply; it does not grade its correctness. The optional `npm run check:api` metadata probe is separate and was not run using user credentials.
 
-`npm run check:api` is a separate optional model-metadata probe. It was not run with user credentials. Metadata access alone does not establish generation quota or successful live voice.
+## Manual acceptance before integration
 
-## Your acceptance test
+Open `http://localhost:8787/test-cly.html`. Its twelve rows start as **Not tested** and remain under human control. Select a demo profile in the tutor and open the **Chat with Cly** orb.
 
-Open `http://localhost:8787/test-cly.html` after starting the service. The ten assessment rows start as **Not tested**; neither build success nor mock results change them automatically.
+For question 1, whose reference answer is 18, ask why the repeated difference can be replaced by one variable. Request the written symbolic solution, then repeat in voice. Verify the expression is displayed clearly, the spoken explanation is natural, and the equation remains after ending voice and reloading. Try an English/Hindi/Hinglish follow-up and interrupt an explanation.
 
-Use question 1 first. Its reference answer is **18**. Ask why `b − c` can be treated as one variable, try an English/Hindi/Hinglish follow-up, interrupt a spoken explanation, and ask for your progress. Then test the other 14 questions and mark only the explanations that meet your standard.
+On the full website, verify that a change in an authorized hint or note is reflected after reopening the question, and that a learner without answer access cannot obtain hidden solution material. Connect the actual notes source before marking that assessment passed. Test the existing host theme, history/usage controls, active-attempt permissions and account logout there.
 
-Check physical microphone release, speech recognition, mathematical pronunciation, response delay and whether the answer stays on your exact doubt. Generated transcripts are useful context; they are not proof that every corresponding word was played or heard. The explicit understanding choice remains your assessment.
+## Limits
 
-## Practical limits of this pilot
+- The package is not a completed deployment of Clymber's full website. The host-specific auth, theme, feature gates and note-loader binding still need the real host environment.
+- Separate CMS notes are not silently replaced with copied demo notes or public blog articles.
+- Figure-based questions still need an authorized text description or a reviewed image adapter.
+- The service records this tutor's activity. It does not import website-wide marks or infer mastery from a model response.
+- SQLite remains a single-process pilot store. Voice sessions retain the configured three-minute default cap and explicit restart behavior.
+- Vite reports its advisory large-JavaScript-chunk warning because the main bundle includes the math renderer; the production build succeeds.
 
-- The demo stores local pilot activity. Website-wide attempts, marks and analytics are not imported.
-- The SQLite service is a single-process pilot; multi-instance deployment needs shared persistence and coordination.
-- Voice sessions end after 180 seconds by default and require an explicit restart with saved bounded context.
-- The browser build has one approximately 527 kB minified JavaScript chunk (about 162 kB gzip), largely including the math renderer. Vite reports its advisory 500 kB threshold; compilation succeeds.
-- A valid configuration does not guarantee access to a particular Gemini model. Real API errors are shown; there is no automatic substitution of mock replies.
-
-See `START_HERE.md` for local startup, `docs/ANALYSIS.md` for the source review, and `integration/README.md` before connecting authenticated website users.
+See [integration/README.md](integration/README.md) for the host connection, [UPGRADE_NOTES.md](UPGRADE_NOTES.md) for the changes, and [START_HERE.md](START_HERE.md) for local startup.

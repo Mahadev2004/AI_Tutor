@@ -1,3 +1,5 @@
+import type { MathSnippet } from '../lib/math-types'
+
 export const MAX_INPUT_BACKLOG = 96 * 1024
 export const MAX_AUDIO_AHEAD_SECONDS = 30
 
@@ -27,15 +29,34 @@ export function nextPlaybackTime(now: number, queuedUntil: number, duration: num
   return start
 }
 
-export type Transcript = { id: string; role: 'USER' | 'ASSISTANT'; text: string; final: boolean; interrupted?: boolean }
-export function updateTranscript(turns: Transcript[], update: { role: 'USER' | 'ASSISTANT'; text: string; final: boolean; id?: string; interrupted?: boolean }): Transcript[] {
-  if (!update.text.trim()) return turns
+export type Transcript = { id: string; role: 'USER' | 'ASSISTANT'; text: string; final: boolean; interrupted?: boolean; math?: MathSnippet[] }
+export function updateTranscript(turns: Transcript[], update: { role: 'USER' | 'ASSISTANT'; text: string; final: boolean; id?: string; interrupted?: boolean; math?: MathSnippet[] }): Transcript[] {
+  if (!update.text.trim() && !update.math?.length) return turns
   const byId = update.id ? turns.findIndex(turn => turn.id === update.id) : -1
   let pending = -1
   for (let i = turns.length - 1; i >= 0; i--) if (turns[i]?.role === update.role && !turns[i]?.final) { pending = i; break }
   const index = byId >= 0 ? byId : pending
-  const row: Transcript = { ...update, id: update.id ?? (index >= 0 ? turns[index]!.id : `live-${turns.length}-${update.role}`) }
+  const math = update.math ?? (index >= 0 ? turns[index]?.math : undefined)
+  const row: Transcript = { ...update, ...(math?.length ? { math } : {}), id: update.id ?? (index >= 0 ? turns[index]!.id : `live-${turns.length}-${update.role}`) }
   return index >= 0 ? turns.map((turn, i) => i === index ? row : turn) : [...turns, row]
+}
+
+export function updateMathTranscript(turns: Transcript[], item: MathSnippet): Transcript[] {
+  let pending: Transcript | undefined
+  for (let index = turns.length - 1; index >= 0; index--) {
+    if (turns[index]?.role === 'ASSISTANT' && !turns[index]?.final) { pending = turns[index]; break }
+  }
+  const math = [...(pending?.math ?? []).filter(previous => previous.id !== item.id), item]
+  if (math.length > 4 || math.reduce((sum, value) => sum + value.latex.length, 0) > 6000) return turns
+  return updateTranscript(turns, { role: 'ASSISTANT', text: pending?.text ?? '', final: false, ...(pending ? { id: pending.id } : {}), math })
+}
+
+export function cancelPendingMath(turns: Transcript[], ids: ReadonlySet<string>): Transcript[] {
+  // Final rows have already been saved. Late tool cancellation only retracts
+  // pending equations, matching the server's current-turn buffer.
+  return turns.map(turn => turn.final || !turn.math ? turn : {
+    ...turn, math: turn.math.filter(item => !ids.has(item.id)),
+  }).filter(turn => turn.final || turn.text.trim() || turn.math?.length)
 }
 
 export function voiceSocketUrl(path: unknown, page: string): string {

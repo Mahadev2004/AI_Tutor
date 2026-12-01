@@ -1,21 +1,63 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, AudioLines, ChartNoAxesColumnIncreasing, Check, RotateCcw, Square, X } from 'lucide-react'
-import { api, errorMessage, newTurnId, type ConversationResult, type Message, type Progress, type Provider } from '@/lib/cly-api'
+import { api, errorMessage, newTurnId, type ConversationResult, type Progress, type Provider } from '@/lib/cly-api'
 import { cn } from '@/lib/utils'
 import { ClyLauncher, VOICE_ORB_RESERVE } from './ClyLauncher'
 import { ClyOrb } from './ClyOrb'
 import { ClyMarkdown } from './ClyMarkdown'
 import { CLY_PANEL_WIDTHS, resolveClyPanelWidth, useClyPanel, useClyPanelRoom } from './cly-panel'
+import { CLY_SELECTION_PROMPT, selectedQuestionMessage, type ClyCompanionHandle, type ClySelection } from './cly-companion-contract'
 import { useClyVoice } from './use-cly-voice'
 
-/** Cookie-authenticated Cly component. Identity and question access stay on the server. */
-export function ClyCompanion({ questionId, questionLabel, provider, voices = ['Aoede'], defaultVoice = 'Aoede', onProgress }: {
-  questionId: string; questionLabel: string; provider: Provider; voices?: string[]; defaultVoice?: string; onProgress?: (progress: Progress) => void
-}) {
-  const [open, setOpen] = useState(true)
+export type { ClyCompanionHandle, ClySelection } from './cly-companion-contract'
+
+/** Same closed-first handle and selected-text entry point as the original Cly. */
+export function useClyCompanion(): ClyCompanionHandle {
+  const [open, setOpen] = useState(false)
+  const [selection, setSelection] = useState<ClySelection | null>(null)
+  const askAboutSelection = useCallback((next: ClySelection) => { setSelection(next); setOpen(true) }, [])
+  return useMemo(() => ({ open, setOpen, selection, setSelection, askAboutSelection }), [open, selection, askAboutSelection])
+}
+
+type Equation = { id: string; latex: string; caption?: string }
+type ControlState = { disabled: boolean; voiceActive: boolean }
+
+export type ClyCompanionProps = {
+  questionId: string | null
+  questionLabel: string
+  provider: Provider
+  handle?: ClyCompanionHandle
+  enabled?: boolean
+  voiceAvailable?: boolean
+  voices?: string[]
+  defaultVoice?: string
+  onProgress?: (progress: Progress) => void
+  /** Original host controls can be retained without inventing usage/history. */
+  renderHeaderActions?: (state: ControlState) => ReactNode
+  renderFooterActions?: (state: ControlState) => ReactNode
+  /** Testing controls are deliberately opt-in, not part of the deployed shell. */
+  showProgressControls?: boolean
+  showPreferences?: boolean
+  showSendButton?: boolean
+  connectionState?: 'idle' | 'connecting' | 'failed'
+  connectionError?: string | null
+  onRetryConnection?: () => void
+  privacyPolicyHref?: string
+}
+
+/** Cookie-authenticated tutor in the deployed Cly launcher and panel layout. */
+export function ClyCompanion({
+  questionId, questionLabel, provider, handle: externalHandle, enabled = true,
+  voiceAvailable = true, voices = ['Charon'], defaultVoice = 'Charon', onProgress,
+  renderHeaderActions, renderFooterActions, showProgressControls = false,
+  showPreferences = false, showSendButton = false, connectionState = 'idle',
+  connectionError = null, onRetryConnection, privacyPolicyHref,
+}: ClyCompanionProps) {
+  const localHandle = useClyCompanion()
+  const { open, setOpen, selection, setSelection } = externalHandle ?? localHandle
   const [docked, setDocked] = useState(false)
   const panel = useClyPanel()
   const room = useClyPanelRoom()
@@ -30,10 +72,14 @@ export function ClyCompanion({ questionId, questionLabel, provider, voices = ['A
   const [voiceName, setVoiceName] = useState(defaultVoice)
   const [composerTop, setComposerTop] = useState<number | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
   const footerRef = useRef<HTMLDivElement | null>(null)
+  const inlinePanelRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const generation = useRef(0)
   const textAbort = useRef<AbortController | null>(null)
+  const wasOpen = useRef(false)
+  const stickToBottom = useRef(true)
   const progressCallback = useRef(onProgress)
   progressCallback.current = onProgress
   const reportProgress = useCallback((progress: Progress) => { setData(current => current ? { ...current, progress } : current); progressCallback.current?.(progress) }, [])
@@ -47,9 +93,11 @@ export function ClyCompanion({ questionId, questionLabel, provider, voices = ['A
     } catch (error) { if (generation.current === currentGeneration) setError(errorMessage(error)) }
   }, [data?.conversation.id])
   const voice = useClyVoice({ conversationId: data?.conversation.id ?? null, onEnded: () => { void reload() }, onProgress: reportProgress })
+  const endVoice = useRef(voice.end)
+  endVoice.current = voice.end
   const voiceActive = voice.state !== 'idle'
   const voiceBusy = voice.state === 'starting' || voice.state === 'ending'
-  const busy = loading || sending
+  const busy = loading || sending || connectionState === 'connecting'
   const status = data?.progress.items.find(item => item.questionId === questionId)?.status ?? 'not_started'
 
   useEffect(() => {
@@ -58,9 +106,11 @@ export function ClyCompanion({ questionId, questionLabel, provider, voices = ['A
     sync(); query.addEventListener('change', sync)
     return () => query.removeEventListener('change', sync)
   }, [])
-  useEffect(() => { panel.setOpen(open && docked); panel.setWidth(width); return () => panel.setOpen(false) }, [open, docked, width, panel.setOpen, panel.setWidth])
+  useEffect(() => { panel.setOpen(open && docked && enabled); return () => panel.setOpen(false) }, [open, docked, enabled, panel.setOpen])
+  useEffect(() => { panel.setWidth(width); return () => panel.setWidth('wide') }, [width, panel.setWidth])
 
   const load = useCallback(async (newChat = false) => {
+    if (!questionId) return
     const token = ++generation.current
     textAbort.current?.abort()
     const abort = new AbortController(); textAbort.current = abort
@@ -74,10 +124,31 @@ export function ClyCompanion({ questionId, questionLabel, provider, voices = ['A
   }, [questionId])
 
   useEffect(() => {
-    setData(null); setDraft(''); void load()
+    ++generation.current; textAbort.current?.abort(); endVoice.current()
+    setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); setSending(false)
     return () => { ++generation.current; textAbort.current?.abort() }
-  }, [load])
+  }, [questionId])
   useEffect(() => {
+    if (open && enabled && questionId) void load()
+    if (!open || !enabled) { endVoice.current(); ++generation.current; textAbort.current?.abort(); setLoading(false); setSending(false); setPending(null) }
+  }, [open, enabled, questionId, load])
+  useEffect(() => {
+    const previous = wasOpen.current; wasOpen.current = open
+    if (!open) {
+      if (previous) window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-cly-launcher]')?.focus())
+      return
+    }
+    if (!docked) inlinePanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 60)
+    return () => window.clearTimeout(timer)
+  }, [open, docked])
+  useEffect(() => { if (open && selection) setDraft(current => current || CLY_SELECTION_PROMPT) }, [open, selection, questionId])
+  useEffect(() => {
+    const node = inputRef.current
+    if (node) { node.style.height = 'auto'; node.style.height = `${node.scrollHeight}px` }
+  }, [draft, open])
+  useEffect(() => {
+    if (!voiceActive) { setComposerTop(null); return }
     const node = footerRef.current
     if (!node) return
     const measure = () => setComposerTop(node.getBoundingClientRect().top)
@@ -86,14 +157,35 @@ export function ClyCompanion({ questionId, questionLabel, provider, voices = ['A
     window.addEventListener('resize', measure); window.addEventListener('scroll', measure, true)
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true) }
   }, [open, docked, voiceActive])
-  useEffect(() => { const node = bodyRef.current; if (node) node.scrollTop = node.scrollHeight }, [data?.messages, voice.turns, pending, voice.state])
+  useEffect(() => {
+    const viewport = bodyRef.current; const content = contentRef.current
+    if (!viewport || !content) return
+    let lastTop = viewport.scrollTop
+    const onScroll = () => {
+      const nextTop = viewport.scrollTop
+      if (viewport.scrollHeight - nextTop - viewport.clientHeight <= 80) stickToBottom.current = true
+      // Content can grow again before a programmatic scroll event arrives.
+      // Only an upward move should detach a reader from the latest turn.
+      else if (nextTop < lastTop - 1) stickToBottom.current = false
+      lastTop = nextTop
+    }
+    const observer = new ResizeObserver(() => { if (stickToBottom.current) viewport.scrollTop = viewport.scrollHeight })
+    // Voice changes the footer height as well as the transcript. Keep the
+    // latest turn above the reserved orb area when either dimension changes.
+    observer.observe(content); observer.observe(viewport); viewport.addEventListener('scroll', onScroll, { passive: true })
+    stickToBottom.current = true; viewport.scrollTop = viewport.scrollHeight
+    return () => { observer.disconnect(); viewport.removeEventListener('scroll', onScroll) }
+  }, [open, docked])
 
   async function send(message: string, intent: 'ask' | 'summary' = 'ask', mode?: 'explain' | 'hint') {
-    const content = message.trim()
-    if (!data || busy || voiceBusy || !content) return
-    setError(null); panel.markAsked()
+    if (!data || busy || voiceBusy || !message.trim()) return
+    const attached = intent === 'ask' ? selection : null
+    let content: string
+    try { content = selectedQuestionMessage(message, attached) }
+    catch (error) { setError(error instanceof Error ? error.message : 'Please shorten your message.'); return }
+    setError(null); panel.markAsked(); stickToBottom.current = true
     if (voiceActive) {
-      if (voice.sendText(content)) setDraft('')
+      if (voice.sendText(content)) { setDraft(''); if (attached) setSelection(current => current === attached ? null : current) }
       else setError('Wait for voice to connect, or end voice and send your question again.')
       return
     }
@@ -101,17 +193,18 @@ export function ClyCompanion({ questionId, questionLabel, provider, voices = ['A
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setPending(content)
     try {
-      const result = await api<{ messages: Message[]; progress: Progress }>(`/conversations/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, language, ...(mode ? { mode } : {}) }, signal: abort.signal })
+      const result = await api<Pick<ConversationResult, 'messages' | 'progress'>>(`/conversations/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, language, ...(mode ? { mode } : {}) }, signal: abort.signal })
       if (generation.current !== token) return
       setData(current => current ? { ...current, ...result } : current)
       progressCallback.current?.(result.progress)
       setDraft(''); voice.clearTurns()
+      if (attached) setSelection(current => current === attached ? null : current)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
     finally { if (generation.current === token) { setSending(false); setPending(null) } }
   }
 
   async function mark(status: 'understood' | 'needs_review') {
-    if (busy || voiceActive) return
+    if (!questionId || busy || voiceActive) return
     const token = generation.current
     setError(null)
     try {
@@ -121,48 +214,59 @@ export function ClyCompanion({ questionId, questionLabel, provider, voices = ['A
   }
   function close() { voice.end(); setOpen(false) }
   function keyboard(event: KeyboardEvent<HTMLTextAreaElement>) { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(draft) } }
-  const row = (role: 'USER' | 'ASSISTANT', text: string, key: string, interrupted = false, live = false) => role === 'USER' ? (
+  function closeOnEscape(event: KeyboardEvent<HTMLElement>) { if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) close() }
+  const equation = (item: Equation) => <div key={item.id} className="rounded-xl bg-paper-2 px-3 py-2"><ClyMarkdown content={`\\[${item.latex}\\]`} className="text-sm text-ink" />{item.caption ? <p className="mt-1 text-[12px] leading-5 text-ink-2">{item.caption}</p> : null}</div>
+  const row = (role: 'USER' | 'ASSISTANT', text: string, key: string, interrupted = false, live = false, math?: Equation[]) => role === 'USER' ? (
     <div key={key} className="flex justify-end"><div className="max-w-[88%] break-words rounded-2xl rounded-br-md bg-indigo-tint px-3.5 py-2.5 text-sm leading-6 text-ink"><p className="whitespace-pre-wrap">{text}</p></div></div>
   ) : (
-    <div key={key} className="cly-reply min-w-0 text-sm leading-6 text-ink"><ClyMarkdown content={text} />{interrupted ? <p className="mt-1 text-xs text-ink-muted">Interrupted. The transcript may include words that did not play.</p> : null}{live ? <span className="sr-only">Live transcript</span> : null}</div>
+    <div key={key} className="cly-reply min-w-0 space-y-2 text-sm leading-6 text-ink"><ClyMarkdown content={text} />{math?.map(equation)}{interrupted ? <p className="mt-1 text-xs text-ink-muted">Interrupted. The transcript may include words that did not play.</p> : null}{live ? <span className="sr-only">Live transcript</span> : null}</div>
   )
   const liveIds = new Set(voice.turns.filter(turn => turn.final).map(turn => turn.id))
   const shownMessages = data?.messages.filter(message => !voiceActive || !liveIds.has(message.id)) ?? []
   const currentVoiceTurns = voiceActive ? voice.turns : []
+  const controls = { disabled: !data || busy || voiceActive, voiceActive }
+  const hostFooter = renderFooterActions?.(controls)
+  const visibleError = connectionError ?? error ?? voice.error
+  if (!enabled) return null
   const panelBody = (
     <div className="relative flex h-full min-h-0 flex-col bg-paper">
-      <header className={cn('flex min-h-[88px] items-center gap-2 pr-4', docked ? 'pl-[92px]' : 'pl-4')}>
-        {!docked ? <ClyOrb size={46} /> : null}
-        <div className="min-w-0 flex-1"><p className="text-[15px] font-semibold text-ink">Cly</p><p className="truncate text-xs text-ink-muted">{questionLabel}</p></div>
-        <button type="button" onClick={() => void send('Summarize my progress so far.', 'summary')} disabled={!data || busy || voiceBusy} className="cly-icon-button" title="My progress" aria-label="My progress"><ChartNoAxesColumnIncreasing size={17} /></button>
-        <button type="button" onClick={() => { voice.clearTurns(); void load(true) }} disabled={!data || busy || voiceActive || !data.messages.length} className="cly-icon-button" title="New chat" aria-label="New chat"><RotateCcw size={16} /></button>
-        <button type="button" onClick={close} className="cly-icon-button" aria-label="Close Cly"><X size={18} /></button>
+      <header className="relative flex min-h-[88px] items-center gap-3 pl-[92px] pr-4">
+        {!docked && !voiceActive ? <button type="button" data-cly-inline-orb onClick={close} aria-label="Close Cly" className="absolute left-4 top-3 grid size-16 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2"><ClyOrb size={64} state="idle" /></button> : null}
+        <div className="min-w-0 flex-1"><p className="text-[15px] font-semibold leading-5 text-ink">Cly</p><p className="truncate text-xs leading-4 text-ink-muted">{questionLabel}</p></div>
+        {renderHeaderActions?.(controls)}
+        {showProgressControls ? <button type="button" onClick={() => void send('Summarize my progress so far.', 'summary')} disabled={!data || busy || voiceBusy} className="cly-icon-button" title="My progress" aria-label="My progress"><ChartNoAxesColumnIncreasing size={17} /></button> : null}
+        <button type="button" onClick={() => { voice.clearTurns(); void load(true) }} disabled={!data || busy || voiceActive || !data.messages.length} className="inline-flex items-center gap-1.5 rounded-full border border-line-2 bg-paper px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-paper-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:cursor-not-allowed disabled:opacity-40"><RotateCcw aria-hidden="true" className="size-3.5" />New chat</button>
+        <button type="button" onClick={close} className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo" aria-label="Close Cly"><X aria-hidden="true" className="size-4" /></button>
       </header>
-      <div ref={bodyRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 pb-5 pt-1" style={voiceActive && docked ? { paddingBottom: VOICE_ORB_RESERVE } : undefined} role="log" aria-label="Conversation with Cly" aria-live="polite" aria-relevant="additions text">
-        {loading ? <p role="status" className="text-sm text-ink-muted">Opening Cly…</p> : null}
-        {!loading && !data && error ? <button type="button" className="cly-chip" onClick={() => void load()}>Try opening Cly again</button> : null}
-        {data && !shownMessages.length && !pending && !currentVoiceTurns.length ? <div className="space-y-3"><div><p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">Ask Cly</p><h2 className="mt-1 text-[15px] font-semibold text-ink">What would you like help with?</h2><p className="mt-1 text-sm leading-6 text-ink-2">Ask about this question in English, Hindi or Hinglish. We’ll focus on the step you need.</p></div><div className="flex flex-wrap gap-2"><button className="cly-chip" onClick={() => void send('Explain this question step by step.', 'ask', 'explain')} disabled={busy || voiceBusy}>Explain this question</button><button className="cly-chip" onClick={() => void send('Give me one hint for the first step.', 'ask', 'hint')} disabled={busy || voiceBusy}>Give me a hint</button></div></div> : null}
-        {shownMessages.map(message => row(message.role, message.contentMarkdown, message.id, message.interrupted))}
-        {currentVoiceTurns.map(turn => row(turn.role, turn.text, turn.id, turn.interrupted, true))}
-        {pending ? row('USER', pending, 'pending-user') : null}
-        {sending ? <div className="flex items-center gap-2 pl-3" role="status"><ClyOrb size={28} state="thinking" glow={false} /><span className="sr-only">Cly is thinking</span></div> : null}
+      <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-1" style={{ overflowAnchor: 'none' }} role="log" aria-label="Conversation with Cly" aria-live="polite" aria-relevant="additions text">
+        <div ref={contentRef} className="space-y-4" style={voiceActive ? { paddingBottom: VOICE_ORB_RESERVE } : undefined}>
+          {loading || connectionState === 'connecting' ? <div role="status" aria-label="Opening Cly" className="space-y-3 px-1 pt-2" aria-busy="true"><div className="h-4 w-3/4 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><div className="h-4 w-1/2 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><span className="sr-only">Opening Cly…</span></div> : null}
+          {!busy && !data && visibleError ? <button type="button" className="cly-chip" onClick={() => questionId ? void load() : onRetryConnection?.()}>Try opening Cly again</button> : null}
+          {data && !shownMessages.length && !pending && !currentVoiceTurns.length ? <div className="flex flex-col gap-4"><div><p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">Ask Cly</p><h2 className="mt-1 text-[15px] font-semibold text-ink">What would you like help with?</h2><p className="mt-1 text-sm leading-6 text-ink-2">Ask in your own words, in English or Hindi.{externalHandle ? ' You can also select text in the question and choose Ask Cly.' : ''}</p></div><div className="flex flex-wrap gap-2"><button className="cly-chip" onClick={() => void send('Explain this question step by step.', 'ask', 'explain')} disabled={busy || voiceBusy}>Explain this question</button><button className="cly-chip" onClick={() => void send('Give me one hint for the first step.', 'ask', 'hint')} disabled={busy || voiceBusy}>Give me a hint</button></div></div> : null}
+          {shownMessages.map(message => row(message.role, message.contentMarkdown, message.id, message.interrupted, false, message.math))}
+          {currentVoiceTurns.map(turn => row(turn.role, turn.text, turn.id, turn.interrupted, true, turn.math))}
+          {pending ? row('USER', pending, 'pending-user') : null}
+          {sending ? <div className="flex items-center gap-2 pl-3" role="status"><ClyOrb size={28} state="thinking" glow={false} /><span className="sr-only">Cly is thinking</span></div> : null}
+        </div>
       </div>
       <footer ref={footerRef} className="space-y-3 border-t border-line bg-paper px-4 pb-4 pt-3">
-        {error || voice.error ? <p role="alert" className="rounded-xl bg-rose/50 px-3 py-2 text-[13px] leading-5 text-rose-ink">{error ?? voice.error}</p> : null}
-        <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-ink-muted">Your understanding:</span><button className={cn('cly-chip !py-1 !text-xs', status === 'understood' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'understood'} disabled={!data || busy || voiceActive} onClick={() => void mark('understood')}><Check size={13} />Understood</button><button className={cn('cly-chip !py-1 !text-xs', status === 'needs_review' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'needs_review'} disabled={!data || busy || voiceActive} onClick={() => void mark('needs_review')}>Needs review</button></div>
-        <div className="flex items-end gap-1 rounded-2xl border border-line-2 bg-paper py-1.5 pl-3.5 pr-1.5 focus-within:border-indigo/50 focus-within:ring-2 focus-within:ring-indigo/15">
-          <textarea ref={inputRef} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={keyboard} rows={2} maxLength={2000} disabled={!data || busy || voiceBusy} placeholder="Ask Cly about this question" aria-label="Message for Cly" className="min-h-[40px] min-w-0 flex-1 resize-y border-0 bg-transparent px-0 py-1.5 text-base leading-6 text-ink outline-none placeholder:text-ink-muted disabled:opacity-50 md:text-sm" />
-          <button type="button" onClick={() => void send(draft)} disabled={!data || busy || voiceBusy || !draft.trim()} aria-label="Send message" className="cly-icon-button mb-0.5"><ArrowUp size={18} /></button>
-          <button type="button" onClick={() => { if (voiceActive) voice.end(); else { setError(null); panel.markAsked(); voice.start(voiceName, language) } }} disabled={voiceActive ? voice.state === 'ending' : !data || busy || provider === 'mock'} title={provider === 'mock' ? 'Live voice is available in Gemini mode. The mock demo does not synthesize speech.' : undefined} aria-label={voiceActive ? 'End voice' : 'Talk to Cly'} aria-pressed={voiceActive} className="mb-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-indigo text-paper hover:bg-indigo-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2 disabled:opacity-35">{voiceActive ? <Square size={15} fill="currentColor" /> : <AudioLines size={17} />}</button>
+        {visibleError ? <p role="alert" className="rounded-xl bg-rose/50 px-3 py-2 text-[13px] leading-5 text-rose-ink">{visibleError}</p> : null}
+        {showProgressControls ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-ink-muted">Your understanding:</span><button className={cn('cly-chip !py-1 !text-xs', status === 'understood' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'understood'} disabled={!data || busy || voiceActive} onClick={() => void mark('understood')}><Check size={13} />Understood</button><button className={cn('cly-chip !py-1 !text-xs', status === 'needs_review' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'needs_review'} disabled={!data || busy || voiceActive} onClick={() => void mark('needs_review')}>Needs review</button></div> : null}
+        {selection ? <div className="flex items-start gap-2 rounded-xl border border-indigo/20 bg-indigo-tint px-3 py-2"><p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-5 text-ink-2"><span className="font-medium text-ink">Asking about: </span>{selection.quote}</p><button type="button" onClick={() => setSelection(null)} aria-label="Remove the selected text" className="grid size-6 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo"><X aria-hidden="true" className="size-3.5" /></button></div> : null}
+        <div className="flex items-end gap-2 rounded-2xl border border-line-2 bg-paper py-1.5 pl-3.5 pr-1.5 focus-within:border-indigo/50 focus-within:ring-2 focus-within:ring-indigo/15">
+          <textarea ref={inputRef} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={keyboard} rows={1} maxLength={2000} disabled={!data || busy || voiceBusy} placeholder="Ask Cly about this question" aria-label="Message for Cly" className="max-h-40 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1.5 text-sm leading-6 text-ink shadow-none outline-none ring-0 placeholder:text-ink-muted focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:cursor-not-allowed" />
+          {showSendButton ? <button type="button" onClick={() => void send(draft)} disabled={!data || busy || voiceBusy || !draft.trim()} aria-label="Send message" className="cly-icon-button"><ArrowUp size={18} /></button> : null}
+          <button type="button" onClick={() => { if (voiceActive) voice.end(); else { setError(null); panel.markAsked(); stickToBottom.current = true; voice.start(voiceName, language) } }} disabled={voiceActive ? voice.state === 'ending' : !data || busy || !voiceAvailable || provider === 'mock'} title={provider === 'mock' ? 'Live voice is available in Gemini mode. The mock demo does not synthesize speech.' : !voiceAvailable ? 'Cly voice is not switched on here.' : undefined} aria-label={voiceActive ? 'End voice' : 'Talk to Cly'} aria-pressed={voiceActive} className="grid size-9 shrink-0 place-items-center rounded-full bg-indigo text-paper transition-colors hover:bg-indigo-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40">{voiceActive ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <AudioLines aria-hidden="true" className="size-4" />}</button>
         </div>
-        {voiceActive ? <div className="text-center"><p role="status" className="text-xs text-ink-2">{voice.state === 'ending' ? 'Microphone closed. Saving the conversation…' : voice.state === 'starting' ? 'Connecting voice…' : voice.state === 'speaking' ? 'Cly is speaking. Speak to interrupt.' : voice.state === 'thinking' ? 'Cly is thinking…' : 'Listening. Ask your question.'}</p>{voice.state !== 'ending' ? <p className="mt-1 text-[11px] text-ink-muted">Microphone audio goes to Gemini. End voice closes your microphone.</p> : null}</div> : null}
-        {!voiceActive ? <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"><label>Reply language <select aria-label="Reply language" value={language} onChange={event => setLanguage(event.target.value)} disabled={busy} className="max-w-[130px] rounded border border-line bg-paper px-1 py-1 text-ink"><option value="auto">Match me</option><option value="en">English</option><option value="hi">Hindi / Hinglish</option></select></label>{provider === 'gemini' ? <label>Voice <select aria-label="Gemini voice" value={voiceName} onChange={event => setVoiceName(event.target.value)} disabled={busy} className="max-w-[110px] rounded border border-line bg-paper px-1 py-1 text-ink">{voices.map(name => <option key={name}>{name}</option>)}</select></label> : <span>Demo: live voice unavailable</span>}</div> : null}
-        <p className="text-center text-[11px] leading-4 text-ink-muted">Understanding is your own assessment. Ask Cly for your progress summary.</p>
+        {voiceActive ? <p role="status" aria-live="polite" className="flex items-center justify-center gap-2 text-center text-xs text-ink-muted">{voice.state === 'ending' ? 'Microphone closed. Saving the conversation…' : voice.state === 'starting' ? 'Connecting voice…' : voice.state === 'speaking' ? 'Cly is speaking. Speak to interrupt.' : voice.state === 'thinking' ? 'Cly is thinking…' : 'Listening. Ask your question.'}</p> : null}
+        {voiceActive ? <p className="text-center text-[11px] leading-4 text-ink-muted">Your voice is sent to Google to run this conversation. Clymber saves the text of what was said.{privacyPolicyHref ? <> <a href={privacyPolicyHref} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo underline-offset-2 hover:underline">Privacy policy</a></> : null}</p> : null}
+        {!voiceActive && showPreferences ? <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"><label>Reply language <select aria-label="Reply language" value={language} onChange={event => setLanguage(event.target.value)} disabled={busy} className="max-w-[130px] rounded border border-line bg-paper px-1 py-1 text-ink"><option value="auto">Match me</option><option value="en">English</option><option value="hi">Hindi / Hinglish</option></select></label>{provider === 'gemini' ? <label>Voice <select aria-label="Gemini voice" value={voiceName} onChange={event => setVoiceName(event.target.value)} disabled={busy} className="max-w-[110px] rounded border border-line bg-paper px-1 py-1 text-ink">{voices.map(name => <option key={name}>{name}</option>)}</select></label> : <span>Demo: live voice unavailable</span>}</div> : null}
+        <div className="flex items-center justify-center gap-3 text-[11px] leading-4 text-ink-muted"><p className="min-w-0">Cly can make mistakes. Check important steps.</p>{hostFooter ? <><span aria-hidden="true" className="h-3 w-px shrink-0 bg-line-2" />{hostFooter}</> : null}</div>
       </footer>
     </div>
   )
   return <>
-    {docked ? <ClyLauncher open={open} docked voiceState={voiceActive ? voice.state === 'speaking' ? 'speaking' : voice.state === 'thinking' || voice.state === 'starting' || voice.state === 'ending' ? 'thinking' : 'listening' : null} voiceConnecting={voice.state === 'starting'} voiceLevelRef={voice.levelRef} composerTop={composerTop} onClick={() => open ? close() : setOpen(true)} /> : !open ? <button className="cly-chip my-4" onClick={() => setOpen(true)}><AudioLines size={16} />Open Cly</button> : null}
-    {open ? docked ? createPortal(<aside aria-label="Cly" data-ai-companion-panel onKeyDown={event => { if (event.key === 'Escape') close() }} className={cn('fixed bottom-8 right-0 top-8 z-50 flex flex-col overflow-hidden rounded-l-2xl border-l border-line bg-paper shadow-sm', CLY_PANEL_WIDTHS[width].widthClass)}>{panelBody}</aside>, document.body) : <aside aria-label="Cly" data-ai-companion-panel onKeyDown={event => { if (event.key === 'Escape') close() }} className="relative mt-5 flex h-[min(43rem,calc(100dvh-2rem))] min-h-[34rem] w-full flex-col overflow-hidden rounded-[18px] border border-line bg-paper shadow-sm">{panelBody}</aside> : null}
+    <ClyLauncher open={open} docked={docked} voiceState={voiceActive ? voice.state === 'speaking' ? 'speaking' : voice.state === 'thinking' || voice.state === 'starting' || voice.state === 'ending' ? 'thinking' : 'listening' : null} voiceConnecting={voice.state === 'starting'} voiceLevelRef={voice.levelRef} composerTop={composerTop} onClick={() => open ? close() : setOpen(true)} />
+    {open ? docked ? createPortal(<aside aria-label="Cly" data-ai-companion-panel onKeyDown={closeOnEscape} style={{ boxShadow: 'var(--shadow-sm)' }} className={cn('fixed right-0 top-8 bottom-8 z-50 flex flex-col overflow-hidden rounded-l-2xl border-l border-line bg-paper', 'animate-in slide-in-from-right duration-300 ease-out motion-reduce:animate-none', CLY_PANEL_WIDTHS[width].widthClass)}>{panelBody}</aside>, document.body) : <aside ref={inlinePanelRef} aria-label="Cly" data-ai-companion-panel onKeyDown={closeOnEscape} style={{ boxShadow: 'var(--shadow-sm)' }} className="relative z-10 mt-4 flex h-[min(40rem,calc(100dvh-7rem))] w-full flex-col overflow-hidden rounded-[18px] border border-line bg-paper">{panelBody}</aside> : null}
   </>
 }

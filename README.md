@@ -1,12 +1,23 @@
-# Cly tutor · voice pilot
+# Cly tutor · voice pilot 1.1.0
 
-This package runs Cly as a local website so you can test its explanations, live voice and saved learner progress before connecting it to your main site. Start with the same 15 CAT Quantitative Ability questions from the earlier tutor package.
+Cly explains the current CAT QA question in text or voice, using the question and teaching material authorized by Clymber's backend. This repository includes a standalone 15-question test host and the integration files for the complete Clymber website.
 
-**Start with [START_HERE.md](START_HERE.md) for the Windows steps.**
+**Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
 
-## Run from this repository
+## What changed in 1.1.0
 
-This repository contains the source of the tested Cly tutor package. Generated `dist/` files are built locally; the launch scripts build them automatically if they are missing. The original ZIP includes a prebuilt interface.
+- **Website teaching material:** the integration reads Clymber's authored QA hints and solutions and available CAT QA option explanations through the website's existing server loaders. Material is refreshed when the question connection is opened or refreshed.
+- **Symbolic mathematics:** written explanations render fractions, powers, subscripts, roots and multiline equations with KaTeX. Voice can display an equation in the same conversation through `show_math` while explaining it naturally aloud. Displayed voice equations are saved with the assistant turn.
+- **Original Cly access:** the panel starts closed and opens through the original edge-orb launcher on desktop and mobile. The original selected-text “Ask Cly” handoff, panel dimensions, one-line composer, Enter-to-send interaction and mobile inline placement are retained.
+- **Host compatibility:** the supplied wrapper accepts the original handle/context entry shape and shares the deployed dashboard's panel state. Optional slots let the host retain its actual history and usage controls.
+
+The supplied website export does not include a separate notes/CMS loader. `integration/nextjs/site-note-source.ts` exposes a typed hook whose value is explicitly `undefined`; the host must bind its own authenticated notes source. Set `CLY_REQUIRE_SITE_NOTES=true` on the **Next.js host** if connection must fail until that source is installed. The existing authored question material is available independently. See [the integration guide](integration/README.md) for the exact files and limits.
+
+This repository update does not deploy changes to the live Clymber website. Full host integration and real Gemini teaching/voice quality still require a signed-in test in that environment.
+
+## Run locally
+
+Use **Node.js 24**. The package accepts Node versions `>=24 <27`.
 
 ```bash
 npm ci
@@ -14,120 +25,109 @@ npm run build
 npm run start:mock
 ```
 
-For real Gemini voice, run the setup script and use `npm start` instead. See `START_HERE.md` for the Windows launchers and `integration/README.md` for website integration.
+Open **http://localhost:8787**, choose Aditi or Rohan, then click the **Cly orb** at the page's right edge. The panel starts closed. Mock replies are saved reference examples and do not use Gemini or provide real voice.
 
-## What is included
+For Gemini, stop the mock process, configure the key and start the normal service:
 
-- Cly's panel, launcher, orb and visual identity, adapted from your supplied website export.
-- Concise explanations and related follow-up doubts, with English, Hindi and Hinglish support.
-- Gemini Live microphone input, speech recognition, input/output transcripts and spoken replies. You can interrupt a reply, end voice, or choose a supported voice.
-- Separate saved profiles in the local test app, explicit “understood” / “needs review” choices and an on-demand progress summary.
-- A signed website integration bridge that connects the tutor to your existing authenticated user and current question.
-- A browser test checklist and a separate command-line acceptance file.
+```bash
+npm run setup
+npm start
+```
 
-The response rules answer the latest doubt first, use one method, stay on the current question and expand when asked. A hint remains a hint; a full explanation is available when the question's server-authorized access permits it.
+The setup command uses a hidden terminal prompt and saves the key in the local `.env`. It does not call Gemini or establish model access. On Windows, `setup.bat`, `start-cly.bat` and `start-mock.bat` provide the same entry points. On macOS/Linux, use `bash setup.sh` and `bash start-cly.sh`, or pass `--mock` to the latter.
 
-Mark-LVII was studied as a behavioral reference for the voice interaction. This package contains no Mark desktop controls, browser automation, shell actions, wake-word listener, general agent tools, Mark model weights or copied Mark source. Gemini supplies the model; this is a smaller tutor application around that model.
+After pulling source changes, run `npm ci` and **`npm run build` again** before starting. The launchers only create `dist/` when it is missing; an existing build is not an upgrade check.
 
-## Runtime and models
+## What runs where
 
-| Task | Default |
+| Part | Current implementation |
 | --- | --- |
-| Written explanations | Gemini Developer API · `gemini-3.5-flash-lite` |
-| Speech recognition, transcripts and spoken replies | Gemini Live API · `gemini-3.8-live` |
-| Default voice | `Charon` |
-| Local server | Node.js 24+; Node.js 24 recommended |
-| Saved chats and progress | SQLite · `runtime/cly.sqlite` |
+| Written explanations | Gemini Developer API; default `gemini-3.5-flash-lite` |
+| Speech recognition, transcripts and spoken replies | Gemini Live API; default `gemini-3.8-live` |
+| Voice default | `Charon` |
+| Tutor server | Node.js 24 with SQLite |
 | Local address | `http://localhost:8787` |
+| Saved data | `runtime/cly.sqlite` |
+| Website material | The host's authorized question/catalogue loaders; optional authenticated notes hook |
 
-The live-audio path does not need separate Whisper, Coqui, Python or Ollama installations. Normal Gemini operation requires internet access and a Gemini Developer API key with access to the configured models. Claude credits do not pay for these Gemini calls.
+Model names are configurable in `.env`. A configured name or key does not establish that the project has access or quota. This path needs no separate Whisper, Coqui, Python or Ollama installation. Claude credits do not pay for Gemini requests.
 
-Your uploaded Cly export used Vertex AI and the full Clymber app's dependencies. This standalone package uses the Gemini Developer API so it can run with a Google AI Studio key. Your key stays in the Node server; it is not entered in the web page or shipped to the browser. Text, question context and live microphone audio are sent to Google when you use real Gemini mode.
+The original Cly export used Vertex AI and the complete site's dependencies. This service uses the Gemini Developer API. Keep the key on the Node server; text, authorized question/material context and microphone audio are sent to Google in real Gemini mode.
 
-## Run on Windows
+## Question and explanation behavior
 
-1. Install [Node.js 24](https://nodejs.org/), including npm. Reopen the terminal after installing it.
-2. Extract the complete ZIP into a new folder. Keep all files together. Stop any previous Cly server with **Ctrl+C** before starting this one.
-3. For an API-free interface check, double-click **`start-mock.bat`**. Its replies are clearly labelled saved reference examples. It does not provide real voice or measure the AI's explanation quality.
-4. For real Gemini, close the mock server, double-click **`setup.bat`**, and paste your Gemini key into the hidden terminal prompt. No characters appear while you type or paste; press Enter when finished.
-5. Double-click **`start-cly.bat`**. The first launch installs the pinned npm dependencies and builds the UI if needed. Keep its terminal open.
-6. Open **http://localhost:8787**. Choose **Aditi** or **Rohan**, then use the Cly panel beside a question.
+The standalone demo contains the original 15 QA references. Site mode instead receives the current question from the host after login, availability and entitlement checks. It is not restricted to the demo's question IDs.
 
-Setup stores the key in `.env`; it does not make an API request or prove model access. On a fresh package the selected provider is Gemini. If you edited `CLY_PROVIDER` yourself, set it back to `gemini` for real testing. `start-mock.bat` overrides the provider only for that launch.
+Replies address the latest doubt, use one method and expand when asked. A hint remains a hint even if the learner requests a full solution. The host's current mode controls which answers, worked steps and source excerpts may enter the prompt. Cly may name a supplied source that supports its explanation; it must not claim to have read unavailable website notes or unrelated course pages.
 
-On macOS or Linux, run `bash setup.sh` and `bash start-cly.sh`. For the explicit mock demo, run `bash start-cly.sh --mock`.
+The supplied adapter covers **QA practice and submitted CAT QA review**. Figures requiring image interpretation, VARC, DILR and active-test assistance need their own reviewed host adapters. A figure asset is currently rejected rather than silently omitted.
 
-## Test before integrating
+## Equation display
 
-Open **http://localhost:8787/test-cly.html** while the server is running. Use **Check connection**, **Check microphone permission**, then **Open Cly tutor**. A microphone-permission check opens and immediately closes the microphone; it makes no model request.
+Written replies use inline `\( ... \)` and display `\[ ... \]` LaTeX. The renderer also accepts `$...$`, `$$...$$` and math-specific code fences, preserves multiline expressions and handles a conservative subset of obvious undelimited expressions. Ordinary prose and currency remain text. It does not convert arbitrary spoken descriptions into guessed equations.
 
-Start with question 1, **Linear equations**:
+In voice, the model can call `show_math` with the exact LaTeX it is explaining. Cly renders that equation beneath the spoken explanation in the existing conversation. The tool permits at most four concise equations per turn, with bounded LaTeX and captions. KaTeX runs with trust disabled; the backend validates equations, and source markup is not executed as HTML.
 
-1. Ask: **“Give a compact full solution.”** The reference answer is **18**.
-2. Ask: **“Why can b minus c be treated as one variable?”** Check that Cly answers this doubt directly instead of restarting the whole solution.
-3. In Gemini mode, choose a voice and click **Talk to Cly**. Ask the same doubt in your preferred language.
-4. While it speaks, say **“Stop, explain the previous step.”** Check that the old audio stops and the correction is addressed. **End voice** should release the microphone.
-5. Mark the question understood in Aditi, switch to Rohan, and confirm that Aditi's chat and status are not shown as Rohan's.
-6. Click **My progress** or ask **“How am I doing?”** Check that the summary matches recorded activity. Try the request by voice as well.
-7. Stop and restart the server. The same profile's saved history and understanding choices should remain.
+Voice equation cards are stored alongside transcripts in SQLite and are restored with the conversation. The store adds the required column when opening an older tutor database. Interrupted and cancelled tool calls are handled separately; a displayed equation is not proof that a learner heard or understood the whole explanation.
 
-Use the checklist's **Download test notes** button to save your own assessment. Software tests cannot decide whether the voice explanation is satisfactory to you.
+## Preserve the deployed interface
 
-### Separate acceptance file
+The default tutor component has the original closed orb entry, Cly header, New chat pill, composer, voice button and inline mobile panel. The local test host explicitly enables additional progress, language/voice and send-button controls; those controls are **off by default in site integration**.
 
-With the local server running, open a second terminal in the extracted folder:
+On narrow screens, the open panel hides the floating edge rail and keeps the orb in the header or existing voice slot, preventing the rail from covering the conversation. This preserves the original access pattern with a mobile overlap correction; it is not a claim of pixel-identical rendering in every host theme.
+
+Use the documented `ClyTutorMount` wrapper for the existing host's `handle`, `context`, `questionLabel`, `refreshKey` and availability props. Keep the site's existing `AiCompanionSelectable` handoff and dashboard provider. The wrapper's panel bridge forwards that same state rather than owning a second panel.
+
+The original **Past chats** and **Usage** components depend on the host's own APIs and records. The wrapper provides `renderHeaderActions` and `renderFooterActions` to retain actual host controls. The standalone service does not migrate those history/billing records, and its new conversations do not automatically appear in the old host history. See the integration guide before connecting those controls.
+
+## Test before integration
+
+With the server running, open **http://localhost:8787/test-cly.html**. Use the connection and microphone checks, then open the tutor and click its orb. The microphone-permission check opens and immediately closes the microphone without making a model request.
+
+For question 1, ask for a compact full solution, then ask why `b − c` can be treated as one variable. Check the arithmetic and whether the reply addresses that step. In Gemini mode, ask Cly to display the equation while speaking, interrupt with a correction, and confirm that ending voice releases the microphone. Check that fractions and aligned equations are rendered symbolically and remain visible after reopening the saved conversation.
+
+Use the two demo profiles to check separate saved conversations and explicit progress. The checklist's downloaded notes are your assessment; automated tests do not mark the explanations satisfactory.
+
+With the local service running, the separate acceptance runner is:
 
 ```bash
 node test-cly.mjs
 ```
 
-This creates test conversations and progress records for Aditi and Rohan. In mock mode it checks the saved-reference reply flow. In Gemini mode it skips paid generation by default. To request one real text explanation explicitly:
-
-```bash
-node test-cly.mjs --live-text
-```
-
-That request uses your Gemini quota. It still does not test a real microphone or grade the teaching quality.
+It writes test activity to Aditi and Rohan. In Gemini mode it skips generation unless you explicitly pass `--live-text`, which uses quota for one explanation. It does not grade mathematics or microphone quality.
 
 Additional checks:
 
 ```bash
 npm test
 npm run build
-npm run check:api
+npm run typecheck:integration
+npm run test:browser
 ```
 
-`check:api` checks model metadata access only. A successful result does not establish available quota, actual generation or a successful Live voice connection. See `TEST_REPORT.md` for the checks performed on this package and their limits.
+The integration typecheck uses declared contracts from the partial host export. It checks the real bridge/wrapper files but does not substitute for building the complete Clymber app. Browser tests use simulated model responses. `npm run check:api` is an optional model-metadata probe, not a generation or Live-voice test. See [TEST_REPORT.md](TEST_REPORT.md) for recorded results and limits.
 
-## Profiles and progress
+## Profiles, persistence and voice sessions
 
-Aditi and Rohan are isolated local test profiles, not real Clymber accounts. Switching them is useful for checking ownership boundaries. The site integration replaces demo selection with your verified website login.
+Aditi and Rohan are local test profiles. Site mode uses the verified Clymber learner ID. Progress describes tutor discussions and explicit “understood / needs review” choices; it is not a CAT score, automatic mastery estimate or an import of all website activity. New chat keeps progress.
 
-The summary covers questions and conversations recorded by this package. “Understood” is an explicit learner self-report, not a test score, automatic mastery judgment or imported exam result. Asking for a summary does not count as another learning doubt. Starting a new chat keeps previously recorded progress.
-
-The database persists in `runtime/cly.sqlite`; keep the runtime directory if you want to retain this pilot's chats. It contains student text/transcripts and progress, not raw microphone recordings or your Gemini key. Do not publish it with your website source or share it with a deployment ZIP. The integration guide describes account erasure and persistent storage.
-
-Voice sessions last up to **180 seconds** by default. At the limit, start voice again; Cly loads bounded saved context. It does not silently reconnect or switch providers. Changing question, switching profile or ending voice stops the old microphone session.
-
-## Connect it to your site
-
-Read **[integration/README.md](integration/README.md)** after the local tests are satisfactory. It includes the Next.js profile/question bridge and a component mount example.
-
-The production mode requires a real Gemini key, HTTPS and a separate shared signing secret. The host resolves the learner through its existing `getCurrentUser()` function and loads authoritative question context. The service never accepts a browser-selected user ID as authentication. Site sessions last **15 minutes** and are scoped to the question IDs authorized by the latest bridge exchange. Reopen Cly from the signed-in question page to renew that access.
-
-The supplied website ZIP was a partial export. Your complete app's authentication, database, question banks and theme are still required to integrate and test the bridge. The new component's props differ from the original export, so use the documented mount rather than blindly overwriting existing host components. The sample host adapter covers QA and submitted CAT QA review questions; broader content needs its own reviewed adapter.
+SQLite stores text/transcripts, displayed equations and progress, not raw microphone audio or the Gemini key. Keep `runtime/` on persistent storage and outside the public source checkout. Site sessions last 15 minutes; reopen Cly from the signed-in question page to renew them. Voice sessions end after 180 seconds by default and can be restarted with bounded saved context.
 
 ## Common setup problems
 
 | Symptom | What to check |
 | --- | --- |
+| No panel immediately after login | Click the original Cly edge orb; closed-first is the intended interface. |
 | Node is not found | Install Node.js 24 and reopen the terminal. |
-| Port 8787 is already in use | Stop the old Cly terminal with Ctrl+C, then launch again. |
-| Key configured, but access denied | Confirm a Gemini Developer API key and access to the chosen model. Check that key's API restrictions, project and region. A Vertex credential or Claude key will not work here. |
-| Quota or rate-limit error | Check the Gemini project's quota/billing and retry later. |
-| Voice is unavailable in mock mode | Close the mock server and launch `start-cly.bat` with Gemini configured. |
-| Browser cannot use the microphone | Open the localhost URL, allow microphone permission, and select a working input device. Outside localhost, use HTTPS. |
-| A downloaded test HTML file cannot connect | Use `http://localhost:8787/test-cly.html`; do not run account checks from a `file://` page. |
-| Site session expired or question access changed | Reopen the tutor through the site's authenticated question page. |
+| An old interface still appears after pulling changes | Run `npm ci` and `npm run build`, then restart. |
+| Port 8787 is in use | Stop the previous Cly terminal with Ctrl+C. |
+| Key configured, but access denied | Check Gemini Developer API key restrictions, project/model access and region. |
+| Quota/rate-limit error | Check the Gemini project's quota and retry after the indicated limit resets. |
+| Voice unavailable in mock mode | Restart with Gemini configured; mock mode has no real voice. |
+| A formula still appears as prose | Ask for the symbolic equation; real voice must invoke `show_math`. Check the transcript and tool result rather than guessing a formula from the words. |
+| Site notes are missing | Bind `site-note-source.ts` to the host's authenticated notes loader. With strict notes enabled, an unconfigured source prevents bootstrap. |
+| Microphone unavailable | Use localhost for local tests or HTTPS on the deployed host, and allow microphone access. |
+| A downloaded test HTML cannot connect | Serve `/test-cly.html` from the tutor; do not open it as a `file://` document. |
+| Site session expired/question access changed | Reopen Cly through the signed-in question page. |
 
-There is no automatic switch to mock answers after a real API failure. Real key access, live inference, microphone quality, pronunciation and latency must be checked on your machine; they were not verified with your credentials during package creation.
+Mark-LVII informed the voice interaction review. No Mark source, desktop controls or model weights are included. There is no automatic switch to mock answers after a real API failure, and no automatic retraining from student conversations.

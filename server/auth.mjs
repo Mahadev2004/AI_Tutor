@@ -53,6 +53,26 @@ function referenceList(value, kind) {
   });
 }
 
+/** The host, after its own access checks, signs the teaching sources with the question. */
+export function normalizeTeachingMaterials(value, mode = 'explain') {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 6) throw new TypeError('Invalid teaching materials.');
+  const ids = new Set();
+  let characters = 0;
+  const checked = value.map((item) => {
+    if (!plainObject(item) || !safeId(item.id) || ids.has(item.id)
+      || !['hint', 'explain'].includes(item.access)) throw new TypeError('Invalid teaching material.');
+    ids.add(item.id);
+    const title = boundedString(item.title, 160);
+    const content = boundedString(item.content, 4000);
+    characters += content.length;
+    if (characters > 12000) throw new TypeError('Teaching materials are too large.');
+    return { id: item.id, title, content, access: item.access };
+  });
+  // Never let an explanation-only source bypass the host's hint boundary.
+  return checked.filter((item) => mode !== 'hint' || item.access === 'hint');
+}
+
 /** Only these fields are retained. The host signs authoritative question data. */
 export function normalizeQuestion(input) {
   if (!plainObject(input) || !safeId(input.id)) throw new TypeError('Invalid question.');
@@ -72,6 +92,12 @@ export function normalizeQuestion(input) {
   if (input.slot !== undefined) {
     if (!Number.isInteger(input.slot) || input.slot < 1 || input.slot > 20) throw new TypeError('Invalid slot.');
     result.slot = input.slot;
+  }
+  const materials = normalizeTeachingMaterials(input.teaching_materials, mode);
+  if (materials !== undefined) result.teaching_materials = materials;
+  if (input.materials_status !== undefined) {
+    if (!['included', 'question_only', 'not_configured'].includes(input.materials_status)) throw new TypeError('Invalid materials status.');
+    result.materials_status = input.materials_status === 'included' && !materials?.length ? 'question_only' : input.materials_status;
   }
   // A signed hint context must never carry a hidden answer key, even if the
   // host accidentally passes its entire resolved object to the signer.

@@ -45,7 +45,7 @@ export function ClyTutorMount({
   const locator = JSON.stringify(context)
   const scope = `${locator}\n${refreshKey}`
   const previousLocator = useRef(locator)
-  const [connected, setConnected] = useState<{ scope: string; questionId: string } | null>(null)
+  const [connected, setConnected] = useState<{ scope: string; questionId: string; mode: 'hint' | 'explain' } | null>(null)
   const [failure, setFailure] = useState<{ scope: string; message: string } | null>(null)
   const [connecting, setConnecting] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
@@ -61,7 +61,7 @@ export function ClyTutorMount({
     const controller = new AbortController()
     setConnected(null); setFailure(null); setConnecting(scope)
     void connectClyForQuestion(JSON.parse(locator) as ClyQuestionRequest, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setConnected({ scope, questionId: result.questionId }) })
+      .then(result => { if (!controller.signal.aborted) setConnected({ scope, questionId: result.questionId, mode: result.mode }) })
       .catch(error => {
         if (!controller.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
           setFailure({ scope, message: 'Cly could not verify this question. Reopen it from your signed-in practice page.' })
@@ -78,6 +78,7 @@ export function ClyTutorMount({
         handle={handle}
         questionId={questionId}
         questionLabel={questionLabel}
+        turnMode={connected?.scope === scope ? connected.mode : 'hint'}
         enabled={available}
         voiceAvailable={availability.voiceAvailable}
         provider="gemini"

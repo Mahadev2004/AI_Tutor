@@ -1,8 +1,10 @@
-# Connect the upgraded Cly tutor to Clymber
+# Connect Cly tutor 1.3.0 to Clymber
 
 The standalone app is a local test host containing the original 15-question trial and the uploaded 68-question paper. The files in `nextjs/` connect the tutor to the **complete, signed-in Clymber website**, using its current question and authorized teaching material. They retain the original Cly entry and layout rather than installing the standalone demo page inside the site.
 
 The supplied Cly export contains the question/companion interfaces, but not the complete authentication, database, content catalogue or a separate notes/CMS implementation. The adapter uses the existing question interfaces directly. The separate notes source must be bound in the real website. This repository update is not a deployment to Clymber.
+
+Version 1.3.0 follows the supplied screenshots for Montserrat typography, the `#5036ff` violet, starter prompts and header/footer presentation while retaining the original orb, rail and panel geometry. Past chats, reply feedback, latest-text retry and Usage now have working defaults backed by the tutor service. Host overrides remain available.
 
 ## 1. Install the files in the full website
 
@@ -10,7 +12,7 @@ Paths in the first column are relative to this repository. Keep the original hos
 
 | Repository file or directory | Destination in the full Clymber app |
 | --- | --- |
-| `src/components/ai-companion/` — entire subtree, including CSS module and math renderer | `src/components/cly-tutor/` |
+| `src/components/ai-companion/` — entire subtree, including `ClyHistoryControls`, CSS module and math renderer | `src/components/cly-tutor/` |
 | `integration/nextjs/ClyTutorMount.tsx` | `src/components/cly-tutor/ClyTutorMount.tsx` |
 | `integration/nextjs/resolve-cly-question.ts` | `src/lib/cly-tutor/resolve-cly-question.ts` |
 | `integration/nextjs/question-bridge.ts` | `src/lib/cly-tutor/question-bridge.ts` |
@@ -26,9 +28,13 @@ Paths in the first column are relative to this repository. Keep the original hos
 
 Review existing destination files before merging. The copied components use relative imports within their own subtree, so the new namespace does not point the launcher back at the old panel. They still use the host's compatible `@/lib/utils` and `@/lib/brand-tokens`. Keep the existing host implementations where compatible.
 
+Update the Node tutor service with the UI and bridge files. The new controls require its conversation-list, feedback, retry and usage endpoints; copying only the component would leave them disconnected.
+
 Install any missing runtime dependencies used by these components: React/React DOM, `lucide-react` and `katex`, plus matching TypeScript types where needed. Use the versions supported by the complete app; do not replace its whole package manifest with the standalone manifest. The separate tutor Node service uses this repository's own manifest and lockfile.
 
 Load `katex/dist/katex.min.css` once in the host if it is not already present. Add the scoped `.cly-chip`, `.cly-icon-button`, `.cly-math-display`, `.cly-math-inline` and `.cly-reply` rules from `src/styles.css`, and ensure the host's Tailwind scan includes `src/components/cly-tutor/`. Preserve the website's theme, typography and layout. The standalone global CSS is a test scaffold, not a replacement host stylesheet. The math renderer is local to Cly; the host's shared `mock-test/MathText` does not need replacement.
+
+The standalone host loads Montserrat from `public/fonts/montserrat-latin-variable.woff2`, with its license in `docs/licenses/montserrat-OFL.txt`. Keep the complete website's existing Montserrat setup if present; only copy the font and its `@font-face` rule if the host needs them. Match Cly's existing violet token to `#5036ff` where needed without replacing unrelated global site tokens. Panel widths, breakpoints and orb/composer dimensions remain those of the original component. See [WEBSITE_DISPLAY.md](../docs/WEBSITE_DISPLAY.md) for the screenshot reference and responsive preview.
 
 ## 2. Read question material from the website
 
@@ -115,17 +121,25 @@ const cly = useClyCompanion()
 
 Keep the DashboardShell's existing `ClyPanelProvider`. `ClyPanelBridge` forwards its value to the copied tutor components; it does not create a second layout owner. Do not wrap this mount in an unrelated new provider.
 
-Default behavior remains the original closed edge orb, selected-text “Ask Cly” handoff, “Asking about” chip, Cly header/New chat pill, one-line composer, Enter-to-send and voice controls. The panel uses the original desktop dock/inline mobile behavior. Opening the orb starts the signed question connection. Changing question or review state refreshes it; obsolete results cannot take over the current panel. Closing or switching the question stops active voice.
+Default behavior remains the original closed edge orb, selected-text “Ask Cly” handoff, “Asking about” chip, Cly header, Past chats/New chat pills, one-line composer, Enter-to-send and voice controls. The panel uses the original desktop dock/inline mobile behavior. Opening the orb starts the signed question connection. Changing question or review state refreshes it; obsolete results cannot take over the current panel. Closing or switching the question stops active voice.
+
+The bridge response includes `{ token, questionId, mode }`, where mode is `hint` or `explain`. `connect-cly.ts` passes that mode to `ClyTutorMount`, which forwards it as `turnMode` to the tutor. Until the current connection completes, or if an older bridge omits the mode, the wrapper uses `hint`. Explanation mode shows the screenshot's three review prompts; hint mode shows safe question-understanding/first-step prompts. This presentation setting does not grant solution access: the signed question context and server checks remain authoritative.
 
 The open mobile panel hides the floating edge rail to prevent it from overlapping the inline conversation. Its orb appears in the header when idle and in the existing voice slot during voice. The closed entry and desktop travel retain the original behavior; check the result in the full host theme rather than assuming pixel-identical output.
 
-The standalone demo explicitly enables `showProgressControls`, `showPreferences` and `showSendButton`. These are false by default and are not enabled by the site wrapper. Do not mount the standalone `App.tsx` to recreate the deployed entry.
+`showProgressControls`, `showPreferences` and `showSendButton` are false by default and are not enabled by the site wrapper. The standalone demo enables them only through its **Show testing controls** checkbox or `/?controls=test`; its default `/` and older `/?preview=site` view stay clean. That checkbox belongs to the local test host, outside Cly. Do not mount the standalone `App.tsx` to recreate the deployed entry.
 
-### Original Past chats, Usage and attempts
+### Saved chats, reply controls, Usage and host overrides
 
-The wrapper exposes `renderHeaderActions` and `renderFooterActions`; both receive `{ disabled, voiceActive }`. Use these slots to retain the host's actual Past chats and Usage controls where needed. Their dependencies and callbacks must still be wired to the complete host.
+When no override is supplied, **Past chats** loads this learner's nonempty conversations for the current question from the tutor service. Choosing one restores it in the main panel and allows the learner to continue. Records and previews are filtered to the current authorized mode.
 
-The tutor service stores its own conversations and usage is not automatically reconciled with the old host's history or billing. Passing an old history button does not make new tutor chats appear in that history. An integration that needs one history view must explicitly connect the two storage contracts; the package does not add nonfunctional placeholder buttons.
+Helpful/not-helpful feedback is saved per reply and can be toggled or cleared; it does not mark a question understood. **Try again** appears only for the latest eligible completed text reply identified by the server. The server uses that reply's stored prompt, mode and context, replaces the answer on success and clears its feedback. It does not add another learner message or doubt count, and a failed retry leaves the old answer intact. Voice replies are not regenerated through this control.
+
+The default **Usage** dialog reports saved conversation/message counts for this learner and question, including text/voice reply counts. Empty chats are excluded. It is not token accounting, a billing page, a remaining-quota estimate or a full-site activity report. A Gemini retry can use provider quota even though it replaces an answer and leaves these saved message counts unchanged.
+
+The wrapper exposes `renderHeaderActions` and `renderFooterActions`; both receive `{ disabled, voiceActive }`. Each supplied slot replaces the corresponding default, so the host can retain its actual Past chats and Usage controls without duplicate buttons. Their dependencies and callbacks must still be wired to the complete host.
+
+The tutor service stores its own conversations and activity is not automatically reconciled with the old host's history or billing. Passing an old history button does not make new tutor chats appear in that history. An integration that needs one history view must explicitly connect the two storage contracts.
 
 `onAttemptChanged` is accepted for compatibility with existing callers, but this tutor does not reveal or end an active website attempt. The original access/layout contract is preserved; legacy history, billing and attempt mutations are not automatically migrated.
 
@@ -175,9 +189,13 @@ During Gemini Live voice, `show_math` lets the model send exact LaTeX and an opt
 
 Transcript records carry the displayed equations as `math` snippets. SQLite stores them in `cly_messages.math_json`; an older database gets that column when the store opens. Restored conversations show the same equation cards. Tool cancellations remove pending cards, and interrupted turns remain marked as interrupted. Equation display does not certify that the response is mathematically correct or fully heard.
 
+Version 1.3.0 also adds `cly_messages.feedback` if missing and creates `cly_reply_retries` when opening the store. This is an additive migration: existing conversations, math and progress remain. Stop the service and back up its SQLite database before upgrading. No database reset or old host-history import is required for the new default controls.
+
 ## 7. Validate the complete host before release
 
 The repository's `npm run build` includes the standalone and integration typechecks. `npm run typecheck:integration` checks the actual wrapper/bridge against declared contracts from the partial export. Those declarations are test fixtures, not replacements to copy into production.
+
+For a local layout/control check, run the service and open `/test-cly.html`. Its responsive preview offers **1440 × 800**, **1366 × 900**, **390 × 844** and **320 × 740** viewports. Choose a demo profile inside the frame, then open Cly. This uses the real local tutor component and saved demo records inside the test host; it does not reproduce the whole Clymber dashboard. Mock mode is enough to check the controls and layout, but not real speech or model teaching quality.
 
 After installing into the complete website:
 
@@ -185,7 +203,8 @@ After installing into the complete website:
 - Verify signed-out, unavailable and unentitled learners cannot bootstrap a question; confirm hint mode does not expose answer-only material.
 - Open the original orb from QA and submitted CAT QA, select text through the existing Ask Cly action, switch questions quickly, close/reopen, and log out.
 - Check authored hints/solutions and the bound notes source. With strict notes enabled, deliberately leave the source unconfigured once and confirm bootstrap fails; then bind it and check an authorized note and a legitimate `question_only` result.
-- Check the desktop dock and mobile inline layout in the host theme, including its real Past chats/Usage controls if used.
+- Check the desktop dock and mobile inline layout in the host theme, including header/composer usability at 320 px. Keep the default panel clean; test controls belong only to the local host.
+- Restore and continue a saved conversation through Past chats, change/clear feedback, retry the latest eligible text reply without increasing saved learner-message/doubt counts, and inspect Usage's recorded-activity scope. If host slots override these controls, check the real host callbacks as well.
 - Make a real Gemini text and voice request, render fractions/aligned equations, interrupt playback and confirm the microphone closes. Reopen a saved conversation to check persisted equations.
 
 Automated tests and simulated browser voice do not establish real Gemini account access, teaching quality, pronunciation or a successful live Clymber deployment. See [TEST_REPORT.md](../TEST_REPORT.md) for the repository's recorded checks.

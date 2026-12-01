@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
     if (Buffer.byteLength(json, 'utf8') > 64 * 1024) return NextResponse.json({ error: 'Question context is too large.' }, { status: 413, headers })
     const encoded = Buffer.from(json, 'utf8').toString('base64url')
     const signature = createHmac('sha256', secret).update(`cly-site-v1.${encoded}`).digest('base64url')
-    return NextResponse.json({ token: `cly-site-v1.${encoded}.${signature}`, questionId: question.id }, { headers })
+    return NextResponse.json({ token: `cly-site-v1.${encoded}.${signature}`, questionId: question.id, mode: question.mode }, { headers })
   } catch {
     // Never echo a host record, signing secret, provider exception or token.
     return NextResponse.json({ error: 'Cly could not open this question. Check host access and the adapter limits.' }, { status: 403, headers })

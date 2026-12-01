@@ -22,7 +22,7 @@ async function openCly(page) {
   await expect(page.locator('[data-cly-rail]')).toHaveCount(0)
   await expect(page.getByRole('textbox', { name: 'Message for Cly' })).toBeEnabled()
 }
-async function login(page, name = 'Aditi', { path = '/', open = true } = {}) {
+async function login(page, name = 'Aditi', { path = '/?controls=test', open = true } = {}) {
   await page.goto(path)
   await page.getByRole('button', { name, exact: true }).click()
   await expect(page.getByRole('button', { name, exact: true })).toBeDisabled()
@@ -31,7 +31,7 @@ async function login(page, name = 'Aditi', { path = '/', open = true } = {}) {
 }
 async function newChat(page) {
   const button = page.getByRole('button', { name: 'New chat', exact: true })
-  if (await button.isEnabled()) { await button.click(); await expect(page.getByRole('button', { name: 'Explain this question', exact: true })).toBeVisible() }
+  if (await button.isEnabled()) { await button.click(); await expect(page.getByRole('button', { name: /^Take me through the solution step by step\.?$/ })).toBeVisible() }
 }
 async function trackMicrophone(page) {
   await page.addInitScript(() => {
@@ -49,7 +49,7 @@ test('desktop retains Cly, saves answer and progress, reloads, and isolates prof
   const errors = []; page.on('pageerror', error => errors.push(error.message))
   await login(page)
   await newChat(page)
-  await page.getByRole('button', { name: 'Explain this question', exact: true }).click()
+  await page.getByRole('button', { name: /^Take me through the solution step by step\.?$/ }).click()
   await expect(page.getByRole('log')).toContainText('Answer: 18')
   await page.getByRole('textbox', { name: 'Message for Cly' }).fill('Why can b minus c be one variable?')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -80,8 +80,10 @@ test('mobile question and tutor are usable without horizontal overflow', async (
   await expect(page.getByRole('heading', { name: 'Permutations and combinations', exact: true })).toBeVisible()
   await openCly(page)
   await newChat(page)
-  await page.getByRole('button', { name: 'Give me a hint', exact: true }).click()
-  await expect(page.getByRole('log')).toContainText('mock checks the hint flow')
+  await page.getByRole('textbox', { name: 'Message for Cly' }).fill('Give me one hint for the first step.')
+  await page.getByRole('textbox', { name: 'Message for Cly' }).press('Enter')
+  // This fixture returns saved examples; live hint quality is tested manually.
+  await expect(page.getByRole('log')).toContainText('Mock demonstration')
   await expect(page.getByRole('textbox', { name: 'Message for Cly' })).toBeEnabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   await expect(page.locator('[data-cly-inline-orb]')).toHaveCount(1)
@@ -244,7 +246,7 @@ test('mobile paper practice renders symbolic references and preserves original-s
   await page.setViewportSize({ width: 390, height: 844 })
   await login(page, 'Aditi')
   await newChat(page)
-  await page.getByRole('button', { name: 'Explain this question', exact: true }).click()
+  await page.getByRole('button', { name: /^Take me through the solution step by step\.?$/ }).click()
   await expect(page.getByRole('log')).toContainText('Answer: 18')
   const paper = page.getByRole('combobox', { name: 'Test paper', exact: true })
   const section = page.getByRole('combobox', { name: 'Paper section', exact: true })
@@ -254,7 +256,7 @@ test('mobile paper practice renders symbolic references and preserves original-s
   await question.selectOption('cat2025-slot1-q47')
   await openCly(page)
   await expect(page.getByRole('log')).not.toContainText('Answer: 18')
-  await page.getByRole('button', { name: 'Explain this question', exact: true }).click()
+  await page.getByRole('button', { name: /^Take me through the solution step by step\.?$/ }).click()
   await expect(page.getByRole('log')).toContainText('99')
   await expect.poll(() => page.getByRole('log').locator('mfrac').count()).toBeGreaterThan(0)
   await expect(page.getByRole('log').locator('.cly-math-fallback')).toHaveCount(0)
@@ -299,6 +301,65 @@ test('changing test papers stops live capture and isolates the new paper context
   await openCly(page)
   await expect(page.getByRole('log')).not.toContainText('Both equations use b and c through their difference')
   await expect(page.getByRole('log')).not.toContainText('The repeated difference')
+})
+
+test('default website controls restore chats, persist feedback, retry without duplicate activity and fit mobile', async ({ page }) => {
+  await login(page, 'Aditi', { path: '/' })
+  await newChat(page)
+  const panel = page.getByRole('complementary', { name: 'Cly', exact: true })
+  await expect(page.getByRole('checkbox', { name: /Show testing controls/ })).not.toBeChecked()
+  await expect(panel.getByRole('button', { name: 'Understood', exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Send message', exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Past chats', exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Usage', exact: true })).toBeVisible()
+  const input = panel.getByRole('textbox', { name: 'Message for Cly' })
+  const prompt = 'Review the symbolic solution for this saved chat.'
+  await input.fill(prompt)
+  await input.press('Enter')
+  await expect(page.getByRole('log')).toContainText('Answer: 18')
+  const helpful = page.getByRole('button', { name: 'This reply helped', exact: true }).last()
+  await helpful.click()
+  await expect(helpful).toHaveAttribute('aria-pressed', 'true')
+  await helpful.click()
+  await expect(helpful).toHaveAttribute('aria-pressed', 'false')
+  await helpful.click()
+  await expect(helpful).toHaveAttribute('aria-pressed', 'true')
+  const before = (await (await page.request.get('/api/cly/usage?questionId=q01')).json()).usage
+  const messageCount = await page.getByRole('log').locator('[data-cly-message]').count()
+  const retryResponse = page.waitForResponse(response => response.url().endsWith('/retry') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  expect((await retryResponse).status()).toBe(200)
+  await expect(helpful).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('log').locator('[data-cly-message]')).toHaveCount(messageCount)
+  const after = (await (await page.request.get('/api/cly/usage?questionId=q01')).json()).usage
+  expect(after.learnerMessages).toBe(before.learnerMessages)
+  expect(after.tutorMessages).toBe(before.tutorMessages)
+
+  await newChat(page)
+  await panel.getByRole('button', { name: 'Past chats', exact: true }).click()
+  const history = page.getByRole('dialog', { name: 'Past chats', exact: true })
+  await expect(history).toBeVisible()
+  await history.getByRole('button').filter({ hasText: prompt }).first().click()
+  await expect(history).not.toBeVisible()
+  await expect(page.getByRole('log')).toContainText(prompt)
+  await input.fill('Why does the repeated difference help?')
+  await input.press('Enter')
+  await expect(page.getByRole('log')).toContainText('without finding b and c separately')
+  await panel.getByRole('button', { name: 'Usage', exact: true }).click()
+  const usage = page.getByRole('dialog', { name: 'Usage', exact: true })
+  await expect(usage).toContainText('Recorded activity for this question')
+  await expect(usage).toContainText('Your messages')
+  await expect(usage).toContainText('They do not show API charges')
+  await usage.getByRole('button', { name: 'Close usage', exact: true }).click()
+  await expect(usage).not.toBeVisible()
+
+  await page.setViewportSize({ width: 320, height: 740 })
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Past chats', exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'New chat', exact: true })).toBeVisible()
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+  await screenshot(page, 'test-results/cly-website-controls-mobile.png')
 })
 
 test('separate test page works and truthfully leaves manual assessments untested', async ({ page }) => {

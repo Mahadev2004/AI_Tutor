@@ -1,6 +1,6 @@
-# Start here · Cly voice tutor 1.2.0
+# Start here · Cly voice tutor 1.3.0
 
-Use Node.js 24 to test the original Cly orb/panel, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. The website integration files load authorized Clymber questions and teaching material after they are installed in the complete host app.
+Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.3.0 keeps the original panel geometry, uses Montserrat and `#5036ff` violet, and adds working saved-chat, feedback, retry and activity controls. The website integration files load authorized Clymber questions and teaching material after they are installed in the complete host app.
 
 ## Windows: first run
 
@@ -25,6 +25,10 @@ No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini c
 
 Open **http://localhost:8787/test-cly.html** with the service running.
 
+Expand **Preview the website-style Cly panel at desktop and mobile sizes**. The **Preview size** selector offers Desktop **1440 × 800**, Laptop **1366 × 900**, Phone **390 × 844** and Small phone **320 × 740**. Choose a profile inside the frame and click the orb. This is the same working tutor and saved demo data at different viewport sizes; the surrounding question page is the local test host. Start in mock mode to check layout and controls without an API key.
+
+The panel is clean by default. To expose progress marking, language/voice selectors and a separate Send button, select **Show testing controls** outside Cly. You can also open **http://localhost:8787/?controls=test**. The older `/?preview=site` link keeps the clean panel. Typed messages still send with Enter when the Send button is hidden.
+
 For the new paper, open **http://localhost:8787/?bank=cat2025-slot1-full**, choose Aditi or Rohan, and select a section/question. Start with **QA Q47** (99 students), **DILR Q25** (B, 70%) or **VARC Q10** (D), then click the Cly orb. The full passage or set data is included automatically. Use **Open uploaded PDF** to compare the original source. VARC Q6, Q14 and Q16 are flagged for source review; do not use them as single-answer grading benchmarks.
 
 The paper is loaded as teaching context and reference solutions. It has not retrained Gemini. To test the older set, choose **Original 15-question trial** and follow these checks:
@@ -32,12 +36,14 @@ The paper is loaded as teaching context and reference solutions. It has not retr
 - Open question 1, **Linear equations**, and click the Cly orb. Ask for a compact full solution; the reference answer is **18**.
 - Ask **“Why can b minus c be treated as one variable?”** Check that the explanation addresses that doubt.
 - Ask for the equation in symbolic form. Fractions, powers and multiline calculations should appear as mathematics in the same conversation.
+- Mark a reply helpful or not helpful, toggle the choice off, and set it again. Choose **Try again** on the latest eligible completed text reply. A successful retry should replace that reply, clear its feedback and leave the learner-message/doubt count unchanged.
+- Choose **New chat**, then **Past chats**. Restore the previous conversation for this question and continue it. Open **Usage** to check saved conversation/message counts; these are recorded activity, not API tokens, charges or remaining quota.
 - In Gemini mode, click **Talk to Cly** and ask it to show the equation while explaining it. Voice can use `show_math` to display a symbolic card instead of leaving the equation only in spoken words.
 - Interrupt with **“Stop, explain the previous step.”** Check that the old audio stops. **End voice** should close the microphone.
 - Reopen the conversation and check the saved explanation/equation cards.
-- Mark a question understood in the demo, switch from Aditi to Rohan and check profile separation. Ask **“How am I doing?”** for recorded progress.
+- Enable **Show testing controls**, mark a question understood, switch from Aditi to Rohan and check profile separation. Ask **“How am I doing?”** for recorded progress. Reply feedback is separate from an understanding mark.
 
-The local host exposes extra test controls for progress, language and voice choice. Those controls are opt-in; the site wrapper preserves the original default interface. Voice sessions last 180 seconds by default and can be restarted.
+Check the empty panel, a conversation and the header/composer at all four preview sizes, especially 320 px. The site wrapper preserves the clean default interface and uses the host's hint/explanation permissions for its starter prompts. Voice sessions last 180 seconds by default and can be restarted.
 
 Use **Download test notes** on the test page to save your assessment. Passing software tests does not establish real model accuracy, pronunciation or teaching quality.
 
@@ -63,6 +69,6 @@ Follow **[integration/README.md](integration/README.md)**. The wrapper can keep 
 
 The supplied adapter directly reads authored QA hints/solutions and available CAT QA option explanations from the website's existing server interfaces. A separate notes/CMS implementation was absent from the export. Bind **`integration/nextjs/site-note-source.ts`** to the real authenticated notes loader; set **`CLY_REQUIRE_SITE_NOTES=true` on the Next.js host** to require that connection.
 
-This repository has not been deployed to Clymber by these changes. The complete host still needs its own build, access tests and signed-in voice test. Original Past chats/Usage controls have host slots; their records and billing are not automatically migrated into the tutor service.
+This repository has not been deployed to Clymber by these changes. The complete host still needs its own build, access tests and signed-in voice test. The default Past chats/Usage controls use the tutor service's saved records for the current learner and question. Host slots can replace them with existing Clymber controls; old history and billing records are not automatically migrated.
 
-Chats, transcripts, equations and progress are stored in **`runtime/cly.sqlite`**. Keep this data and `.env` private. Existing databases receive the equation-storage column automatically; back up persistent data before upgrading. See **[UPGRADE_NOTES.md](UPGRADE_NOTES.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** for the change details and verification limits.
+Chats, transcripts, equations, reply feedback and progress are stored in **`runtime/cly.sqlite`**. Keep this data and `.env` private. Version 1.3.0 automatically adds feedback storage and retry records to existing databases, preserving old data; older installs also receive the equation-storage column when needed. Stop the service and back up persistent data before upgrading. See **[UPGRADE_NOTES.md](UPGRADE_NOTES.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** for the change details and verification limits.

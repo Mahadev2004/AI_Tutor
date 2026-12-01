@@ -1,10 +1,21 @@
-# Cly tutor · voice pilot 1.2.0
+# Cly tutor · voice pilot 1.3.0
 
 Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
 
-## Uploaded full paper in 1.2.0
+## Screenshot-aligned Cly in 1.3.0
+
+The supplied screenshots now guide the Cly panel: Montserrat typography, the bright `#5036ff` violet, pale learner-message bubbles, the original orb and curved edge rail, and the existing desktop/mobile panel geometry. The panel starts closed and opens beside the current question. The surrounding paper-testing page remains a local test host, not a copy of the complete Clymber dashboard.
+
+- **Clean default panel:** the header shows Cly, `Question N`, Past chats, New chat and Close. The composer keeps the compact text field and voice button. The three explanation starters match the screenshots.
+- **Working conversation controls:** Past chats restores this learner's saved conversations for the current question. Helpful/not-helpful feedback is saved and can be changed or cleared. Try again replaces the latest eligible completed text reply without adding another learner message or doubt count.
+- **Recorded activity:** Usage shows saved conversation/message counts for the current question. It is not a token meter, billing page or remaining-quota estimate.
+- **Optional test controls:** progress marking, language/voice selectors and the extra Send button appear only after selecting **Show testing controls** outside Cly, or opening `/?controls=test`. The older `/?preview=site` URL still opens the clean panel.
+
+The existing 15-question and 68-question test banks are unchanged. The website wrapper preserves the host's panel state, selected-text handoff, permissions and optional header/footer overrides. Hint/explanation mode now reaches the visible starter prompts; an unconnected or older bridge defaults to hint prompts. The server's authorized question context remains the authority for answer access.
+
+## Uploaded full paper, retained from 1.2.0
 
 Choose **CAT 2025 Slot I — full paper** in the **Test paper** selector, or open `http://localhost:8787/?bank=cat2025-slot1-full` after starting the service. Filter by VARC, DILR or QA, open a question and click the original Cly orb.
 
@@ -83,23 +94,27 @@ Voice equation cards are stored alongside transcripts in SQLite and are restored
 
 ## Preserve the deployed interface
 
-The default tutor component has the original closed orb entry, Cly header, New chat pill, composer, voice button and inline mobile panel. The local test host explicitly enables additional progress, language/voice and send-button controls; those controls are **off by default in site integration**.
+The default tutor component has the original closed orb entry, Cly header, Past chats and New chat pills, compact composer, voice button and inline mobile panel. The screenshot alignment retains the existing panel widths, breakpoints, orb size and spacing. Montserrat is served locally in the standalone host; the complete website keeps its own compatible font and theme. See [the website display guide](docs/WEBSITE_DISPLAY.md) for the exact scope.
+
+Additional progress, language/voice and send-button controls are **off by default in both the local test host and site integration**. In the demo, select **Show testing controls** or use `/?controls=test` to enable them. Ask “How am I doing?” at any time for a summary of recorded tutor activity; the extra controls are needed only for explicit understanding marks and preferences.
 
 On narrow screens, the open panel hides the floating edge rail and keeps the orb in the header or existing voice slot, preventing the rail from covering the conversation. This preserves the original access pattern with a mobile overlap correction; it is not a claim of pixel-identical rendering in every host theme.
 
 Use the documented `ClyTutorMount` wrapper for the existing host's `handle`, `context`, `questionLabel`, `refreshKey` and availability props. Keep the site's existing `AiCompanionSelectable` handoff and dashboard provider. The wrapper's panel bridge forwards that same state rather than owning a second panel.
 
-The original **Past chats** and **Usage** components depend on the host's own APIs and records. The wrapper provides `renderHeaderActions` and `renderFooterActions` to retain actual host controls. The standalone service does not migrate those history/billing records, and its new conversations do not automatically appear in the old host history. See the integration guide before connecting those controls.
+By default, **Past chats** and **Usage** read the tutor service's saved records for the current learner and question. The wrapper's `renderHeaderActions` and `renderFooterActions` can replace these defaults with the host's existing controls. Old host history and billing are not migrated, and new tutor conversations do not automatically appear in the old host history. See the integration guide if those records need a combined view.
 
 ## Test before integration
 
-With the server running, open **http://localhost:8787/test-cly.html**. Use the connection and microphone checks, then open the tutor and click its orb. The microphone-permission check opens and immediately closes the microphone without making a model request.
+With the server running, open **http://localhost:8787/test-cly.html**. Use the connection and microphone checks, then expand **Preview the website-style Cly panel at desktop and mobile sizes**. Select Desktop **1440 × 800**, Laptop **1366 × 900**, Phone **390 × 844** or Small phone **320 × 740**. Choose a demo profile inside the frame, then click its Cly orb. The frame runs the same service and saved demo profiles; its surrounding page is the local test host. You can also use **Open Cly tutor** for a separate tab. The microphone-permission check opens and immediately closes the microphone without making a model request.
+
+Send one text doubt, toggle the helpful/not-helpful feedback, then choose **Try again** on the latest eligible text reply. The old reply is replaced after a successful retry; saved message counts should not grow. In Gemini mode a retry still makes a new model request and can use quota. Choose **New chat**, open **Past chats** and restore the saved conversation, then continue it. Open **Usage** to check that it describes recorded activity for this question. At 320 px, check that the header controls and composer stay usable.
 
 For question 1, ask for a compact full solution, then ask why `b − c` can be treated as one variable. Check the arithmetic and whether the reply addresses that step. In Gemini mode, ask Cly to display the equation while speaking, interrupt with a correction, and confirm that ending voice releases the microphone. Check that fractions and aligned equations are rendered symbolically and remain visible after reopening the saved conversation.
 
 That question 1 belongs to the **Original 15-question trial**. For the uploaded paper, try QA **Q47 (99 students)**, DILR **Q25 (B, 70%)** and VARC **Q10 (D)**. Ask a follow-up, challenge a step, request a simpler explanation and check the same flow by voice. **Q6/Q14/Q16** should disclose their ambiguity. See [how Cly appears on the real website](docs/WEBSITE_DISPLAY.md); the surrounding test host is not the deployed website UI.
 
-Use the two demo profiles to check separate saved conversations and explicit progress. The checklist's downloaded notes are your assessment; automated tests do not mark the explanations satisfactory.
+Use the two demo profiles to check separate saved conversations. Enable **Show testing controls** before marking a question understood or choosing language/voice preferences. The checklist's downloaded notes are your assessment; automated tests do not mark the explanations satisfactory.
 
 With the local service running, the separate acceptance runner is:
 
@@ -127,13 +142,14 @@ The integration typecheck uses declared contracts from the partial host export. 
 
 Aditi and Rohan are local test profiles. Site mode uses the verified Clymber learner ID. Progress describes tutor discussions and explicit “understood / needs review” choices; it is not a CAT score, automatic mastery estimate or an import of all website activity. New chat keeps progress.
 
-SQLite stores text/transcripts, displayed equations and progress, not raw microphone audio or the Gemini key. Keep `runtime/` on persistent storage and outside the public source checkout. Site sessions last 15 minutes; reopen Cly from the signed-in question page to renew them. Voice sessions end after 180 seconds by default and can be restarted with bounded saved context.
+SQLite stores text/transcripts, displayed equations, reply feedback and progress, not raw microphone audio or the Gemini key. Version 1.3.0 adds the feedback column and retry records automatically when opening an existing database; it does not reset old conversations or progress. Back up `runtime/cly.sqlite` with the service stopped before upgrading. Keep `runtime/` on persistent storage and outside the public source checkout. Site sessions last 15 minutes; reopen Cly from the signed-in question page to renew them. Voice sessions end after 180 seconds by default and can be restarted with bounded saved context.
 
 ## Common setup problems
 
 | Symptom | What to check |
 | --- | --- |
 | No panel immediately after login | Click the original Cly edge orb; closed-first is the intended interface. |
+| Progress, language or voice selectors are missing | Select **Show testing controls** outside Cly, or open `/?controls=test`; the default panel matches the website screenshots. |
 | Node is not found | Install Node.js 24 and reopen the terminal. |
 | An old interface still appears after pulling changes | Run `npm ci` and `npm run build`, then restart. |
 | Port 8787 is in use | Stop the previous Cly terminal with Ctrl+C. |

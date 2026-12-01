@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, AudioLines, ChartNoAxesColumnIncreasing, Check, RotateCcw, Square, X } from 'lucide-react'
-import { api, errorMessage, newTurnId, type ConversationResult, type Progress, type Provider } from '@/lib/cly-api'
+import { ArrowUp, AudioLines, ChartNoAxesColumnIncreasing, Check, RotateCcw, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react'
+import { api, ClyApiError, errorMessage, newTurnId, type ConversationResult, type Message, type Progress, type Provider } from '@/lib/cly-api'
 import { cn } from '@/lib/utils'
 import { ClyLauncher, VOICE_ORB_RESERVE } from './ClyLauncher'
 import { ClyOrb } from './ClyOrb'
 import { ClyMarkdown } from './ClyMarkdown'
+import { ClyPastChatsButton, ClyUsageButton } from './ClyHistoryControls'
 import { CLY_PANEL_WIDTHS, resolveClyPanelWidth, useClyPanel, useClyPanelRoom } from './cly-panel'
 import { CLY_SELECTION_PROMPT, selectedQuestionMessage, type ClyCompanionHandle, type ClySelection } from './cly-companion-contract'
 import { useClyVoice } from './use-cly-voice'
@@ -46,6 +47,8 @@ export type ClyCompanionProps = {
   connectionError?: string | null
   onRetryConnection?: () => void
   privacyPolicyHref?: string
+  /** Display policy supplied by the authorized host; the server enforces it. */
+  turnMode?: 'hint' | 'explain'
 }
 
 /** Cookie-authenticated tutor in the deployed Cly launcher and panel layout. */
@@ -54,7 +57,7 @@ export function ClyCompanion({
   voiceAvailable = true, voices = ['Charon'], defaultVoice = 'Charon', onProgress,
   renderHeaderActions, renderFooterActions, showProgressControls = false,
   showPreferences = false, showSendButton = false, connectionState = 'idle',
-  connectionError = null, onRetryConnection, privacyPolicyHref,
+  connectionError = null, onRetryConnection, privacyPolicyHref, turnMode = 'explain',
 }: ClyCompanionProps) {
   const localHandle = useClyCompanion()
   const { open, setOpen, selection, setSelection } = externalHandle ?? localHandle
@@ -67,6 +70,8 @@ export function ClyCompanion({
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [sending, setSending] = useState(false)
+  const [feedbackPending, setFeedbackPending] = useState<string | null>(null)
+  const [retryingId, setRetryingId] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [language, setLanguage] = useState('auto')
   const [voiceName, setVoiceName] = useState(defaultVoice)
@@ -78,6 +83,8 @@ export function ClyCompanion({
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const generation = useRef(0)
   const textAbort = useRef<AbortController | null>(null)
+  const feedbackAbort = useRef<AbortController | null>(null)
+  const feedbackInFlight = useRef(false)
   const wasOpen = useRef(false)
   const stickToBottom = useRef(true)
   const progressCallback = useRef(onProgress)
@@ -97,7 +104,7 @@ export function ClyCompanion({
   endVoice.current = voice.end
   const voiceActive = voice.state !== 'idle'
   const voiceBusy = voice.state === 'starting' || voice.state === 'ending'
-  const busy = loading || sending || connectionState === 'connecting'
+  const busy = loading || sending || feedbackPending !== null || connectionState === 'connecting'
   const status = data?.progress.items.find(item => item.questionId === questionId)?.status ?? 'not_started'
 
   useEffect(() => {
@@ -113,8 +120,9 @@ export function ClyCompanion({
     if (!questionId) return
     const token = ++generation.current
     textAbort.current?.abort()
+    feedbackAbort.current?.abort(); feedbackInFlight.current = false
     const abort = new AbortController(); textAbort.current = abort
-    setLoading(true); setError(null); setPending(null); setSending(false)
+    setLoading(true); setError(null); setPending(null); setSending(false); setFeedbackPending(null); setRetryingId(null)
     try {
       const result = await api<ConversationResult>('/conversations', { method: 'POST', body: { questionId, newChat }, signal: abort.signal })
       if (generation.current !== token) return
@@ -124,13 +132,14 @@ export function ClyCompanion({
   }, [questionId])
 
   useEffect(() => {
-    ++generation.current; textAbort.current?.abort(); endVoice.current()
-    setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); setSending(false)
-    return () => { ++generation.current; textAbort.current?.abort() }
+    ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); endVoice.current()
+    feedbackInFlight.current = false
+    setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); setSending(false); setFeedbackPending(null); setRetryingId(null)
+    return () => { ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort() }
   }, [questionId])
   useEffect(() => {
     if (open && enabled && questionId) void load()
-    if (!open || !enabled) { endVoice.current(); ++generation.current; textAbort.current?.abort(); setLoading(false); setSending(false); setPending(null) }
+    if (!open || !enabled) { endVoice.current(); ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); feedbackInFlight.current = false; setLoading(false); setSending(false); setPending(null); setFeedbackPending(null); setRetryingId(null) }
   }, [open, enabled, questionId, load])
   useEffect(() => {
     const previous = wasOpen.current; wasOpen.current = open
@@ -189,11 +198,13 @@ export function ClyCompanion({
       else setError('Wait for voice to connect, or end voice and send your question again.')
       return
     }
-    const token = generation.current
+    // A new action supersedes a slow transcript refresh from the ended voice
+    // session, so that refresh cannot later replace this action's response.
+    const token = ++generation.current
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setPending(content)
     try {
-      const result = await api<Pick<ConversationResult, 'messages' | 'progress'>>(`/conversations/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, language, ...(mode ? { mode } : {}) }, signal: abort.signal })
+      const result = await api<Pick<ConversationResult, 'messages' | 'progress' | 'retryableMessageId'>>(`/conversations/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, language, ...(mode ? { mode } : {}) }, signal: abort.signal })
       if (generation.current !== token) return
       setData(current => current ? { ...current, ...result } : current)
       progressCallback.current?.(result.progress)
@@ -201,6 +212,58 @@ export function ClyCompanion({
       if (attached) setSelection(current => current === attached ? null : current)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
     finally { if (generation.current === token) { setSending(false); setPending(null) } }
+  }
+
+  async function restoreConversation(id: string, signal: AbortSignal): Promise<boolean> {
+    if (!questionId || busy || voiceActive || signal.aborted) return false
+    const token = ++generation.current
+    textAbort.current?.abort(); feedbackAbort.current?.abort()
+    feedbackInFlight.current = false
+    const abort = new AbortController(); textAbort.current = abort
+    const cancel = () => abort.abort()
+    signal.addEventListener('abort', cancel, { once: true })
+    setLoading(true); setError(null); setFeedbackPending(null); setRetryingId(null)
+    try {
+      const result = await api<ConversationResult>(`/conversations/${encodeURIComponent(id)}`, { signal: abort.signal })
+      if (generation.current !== token || abort.signal.aborted) return false
+      if (result.conversation.questionId !== questionId) throw new ClyApiError('That conversation belongs to a different question. Open it from its own question.')
+      setData(result); setDraft(''); setSelection(null); voice.clearTurns()
+      stickToBottom.current = true; progressCallback.current?.(result.progress)
+      return true
+    } catch (error) {
+      if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error))
+      return false
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      if (generation.current === token) setLoading(false)
+    }
+  }
+
+  async function giveFeedback(message: Message, rating: 'up' | 'down') {
+    if (!data || busy || voiceActive || feedbackInFlight.current || message.role !== 'ASSISTANT') return
+    feedbackInFlight.current = true
+    const token = ++generation.current
+    const abort = new AbortController(); feedbackAbort.current = abort
+    setFeedbackPending(message.id); setError(null)
+    try {
+      const result = await api<{ messageId: string; feedback: 'up' | 'down' | null }>(`/conversations/${encodeURIComponent(data.conversation.id)}/feedback`, { method: 'POST', body: { messageId: message.id, rating: message.feedback === rating ? null : rating }, signal: abort.signal })
+      if (generation.current !== token || abort.signal.aborted) return
+      setData(current => current ? { ...current, messages: current.messages.map(item => item.id === result.messageId ? { ...item, feedback: result.feedback } : item) } : current)
+    } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
+    finally { if (generation.current === token) { feedbackInFlight.current = false; setFeedbackPending(null) } }
+  }
+
+  async function tryAgain(messageId: string) {
+    if (!data || busy || voiceActive || data.retryableMessageId !== messageId) return
+    const token = ++generation.current
+    const abort = new AbortController(); textAbort.current = abort
+    setSending(true); setRetryingId(messageId); setError(null); stickToBottom.current = true
+    try {
+      const result = await api<ConversationResult>(`/conversations/${encodeURIComponent(data.conversation.id)}/retry`, { method: 'POST', body: { messageId, clientTurnId: newTurnId(), language }, signal: abort.signal })
+      if (generation.current !== token || abort.signal.aborted) return
+      setData(result); voice.clearTurns(); progressCallback.current?.(result.progress)
+    } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
+    finally { if (generation.current === token) { setSending(false); setRetryingId(null) } }
   }
 
   async function mark(status: 'understood' | 'needs_review') {
@@ -225,36 +288,58 @@ export function ClyCompanion({
   const shownMessages = data?.messages.filter(message => !voiceActive || !liveIds.has(message.id)) ?? []
   const currentVoiceTurns = voiceActive ? voice.turns : []
   const controls = { disabled: !data || busy || voiceActive, voiceActive }
-  const hostFooter = renderFooterActions?.(controls)
+  const hostFooter = renderFooterActions ? renderFooterActions(controls) : <ClyUsageButton questionId={questionId} disabled={controls.disabled} />
+  const lastAssistant = shownMessages.reduce<Message | null>((latest, message) => message.role === 'ASSISTANT' ? message : latest, null)
+  const starters = turnMode === 'hint'
+    ? ['I don’t understand this question.', 'Give me a hint for the first step.', 'What information should I use first?']
+    : ['Take me through the solution step by step.', 'Is there a faster way to solve this?', 'What should I remember for questions like this?']
+  const followUps = lastAssistant?.mode === 'SUMMARY'
+    ? ['What should I focus on next?', 'How can I check my understanding?']
+    : turnMode === 'hint' ? ['Can you give me a smaller hint?', 'Can you explain the question more simply?']
+      : ['Can you explain that more simply?', 'What should I remember from this?']
   const visibleError = connectionError ?? error ?? voice.error
+  const compactHeader = docked && width === 'compact'
   if (!enabled) return null
   const panelBody = (
     <div className="relative flex h-full min-h-0 flex-col bg-paper">
-      <header className="relative flex min-h-[88px] items-center gap-3 pl-[92px] pr-4">
+      <header className={cn('relative grid min-h-[88px] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex sm:py-0 sm:pl-[92px]', compactHeader ? 'sm:gap-2' : 'sm:gap-3')}>
         {!docked && !voiceActive ? <button type="button" data-cly-inline-orb onClick={close} aria-label="Close Cly" className="absolute left-4 top-3 grid size-16 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2"><ClyOrb size={64} state="idle" /></button> : null}
-        <div className="min-w-0 flex-1"><p className="text-[15px] font-semibold leading-5 text-ink">Cly</p><p className="truncate text-xs leading-4 text-ink-muted">{questionLabel}</p></div>
-        {renderHeaderActions?.(controls)}
-        {showProgressControls ? <button type="button" onClick={() => void send('Summarize my progress so far.', 'summary')} disabled={!data || busy || voiceBusy} className="cly-icon-button" title="My progress" aria-label="My progress"><ChartNoAxesColumnIncreasing size={17} /></button> : null}
-        <button type="button" onClick={() => { voice.clearTurns(); void load(true) }} disabled={!data || busy || voiceActive || !data.messages.length} className="inline-flex items-center gap-1.5 rounded-full border border-line-2 bg-paper px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-paper-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:cursor-not-allowed disabled:opacity-40"><RotateCcw aria-hidden="true" className="size-3.5" />New chat</button>
-        <button type="button" onClick={close} className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo" aria-label="Close Cly"><X aria-hidden="true" className="size-4" /></button>
+        <div className="col-start-1 row-start-1 flex min-h-16 min-w-0 flex-1 flex-col justify-center pl-[76px] sm:min-h-0 sm:pl-0"><p className="text-[15px] font-semibold leading-5 text-ink">Cly</p><p className="truncate text-xs leading-4 text-ink-muted">{questionLabel}</p></div>
+        <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center justify-end gap-2 sm:contents">
+          {renderHeaderActions ? renderHeaderActions(controls) : <ClyPastChatsButton questionId={questionId} disabled={controls.disabled} compact={compactHeader} onSelect={restoreConversation} />}
+          {showProgressControls ? <button type="button" onClick={() => void send('Summarize my progress so far.', 'summary')} disabled={!data || busy || voiceBusy} className="cly-icon-button" title="My progress" aria-label="My progress"><ChartNoAxesColumnIncreasing size={17} /></button> : null}
+          <button type="button" onClick={() => { voice.clearTurns(); void load(true) }} disabled={!data || busy || voiceActive || !data.messages.length} className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line-2 bg-paper px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-paper-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:cursor-not-allowed disabled:opacity-40', compactHeader && '!px-2')}><RotateCcw aria-hidden="true" className="size-3.5" />New chat</button>
+        </div>
+        <button type="button" onClick={close} className="col-start-2 row-start-1 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo" aria-label="Close Cly"><X aria-hidden="true" className="size-4" /></button>
       </header>
       <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-1" style={{ overflowAnchor: 'none' }} role="log" aria-label="Conversation with Cly" aria-live="polite" aria-relevant="additions text">
-        <div ref={contentRef} className="space-y-4" style={voiceActive ? { paddingBottom: VOICE_ORB_RESERVE } : undefined}>
+        <div ref={contentRef} className="space-y-5" style={voiceActive ? { paddingBottom: VOICE_ORB_RESERVE } : undefined}>
           {loading || connectionState === 'connecting' ? <div role="status" aria-label="Opening Cly" className="space-y-3 px-1 pt-2" aria-busy="true"><div className="h-4 w-3/4 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><div className="h-4 w-1/2 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><span className="sr-only">Opening Cly…</span></div> : null}
           {!busy && !data && visibleError ? <button type="button" className="cly-chip" onClick={() => questionId ? void load() : onRetryConnection?.()}>Try opening Cly again</button> : null}
-          {data && !shownMessages.length && !pending && !currentVoiceTurns.length ? <div className="flex flex-col gap-4"><div><p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">Ask Cly</p><h2 className="mt-1 text-[15px] font-semibold text-ink">What would you like help with?</h2><p className="mt-1 text-sm leading-6 text-ink-2">Ask in your own words, in English or Hindi.{externalHandle ? ' You can also select text in the question and choose Ask Cly.' : ''}</p></div><div className="flex flex-wrap gap-2"><button className="cly-chip" onClick={() => void send('Explain this question step by step.', 'ask', 'explain')} disabled={busy || voiceBusy}>Explain this question</button><button className="cly-chip" onClick={() => void send('Give me one hint for the first step.', 'ask', 'hint')} disabled={busy || voiceBusy}>Give me a hint</button></div></div> : null}
-          {shownMessages.map(message => row(message.role, message.contentMarkdown, message.id, message.interrupted, false, message.math))}
+          {data && !shownMessages.length && !pending && !currentVoiceTurns.length ? <div className="flex flex-col gap-4"><div><p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">Ask Cly</p><h2 className="mt-1 text-[15px] font-semibold text-ink">What would you like help with?</h2><p className="mt-1 text-sm leading-6 text-ink-2">Ask in your own words, in English or Hindi.{externalHandle ? ' You can also select text in the question and choose Ask Cly.' : ''}</p></div><div className="flex flex-wrap gap-2">{starters.map(prompt => <button key={prompt} type="button" className="cly-chip" onClick={() => void send(prompt, 'ask', turnMode)} disabled={busy || voiceBusy}>{prompt.replace(/\.$/, '')}</button>)}</div></div> : null}
+          {shownMessages.map(message => <div key={message.id} data-cly-message={message.id} className="min-w-0 space-y-3" aria-busy={retryingId === message.id || undefined}>
+            {row(message.role, message.contentMarkdown, message.id, message.interrupted, false, message.math)}
+            {message.role === 'ASSISTANT' ? <>
+              <div className="flex flex-wrap items-center gap-0.5">
+                {message.feedback ? <span className="mr-1 text-xs text-ink-muted">Thanks for the feedback.</span> : null}
+                <button type="button" aria-label="This reply helped" aria-pressed={message.feedback === 'up'} disabled={busy || voiceActive} onClick={() => void giveFeedback(message, 'up')} className={cn('grid size-7 place-items-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40', message.feedback === 'up' && 'text-indigo')}><ThumbsUp aria-hidden="true" className="size-3.5" /></button>
+                <button type="button" aria-label="This reply did not help" aria-pressed={message.feedback === 'down'} disabled={busy || voiceActive} onClick={() => void giveFeedback(message, 'down')} className={cn('grid size-7 place-items-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40', message.feedback === 'down' && 'text-indigo')}><ThumbsDown aria-hidden="true" className="size-3.5" /></button>
+                {message.mode === 'TEXT' && data?.retryableMessageId === message.id ? <button type="button" disabled={busy || voiceActive} onClick={() => void tryAgain(message.id)} title="Ask again for a new reply." className="ml-1 inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40"><RotateCcw aria-hidden="true" className="size-3.5" />Try again</button> : null}
+              </div>
+              {lastAssistant?.id === message.id && !pending && !sending && !voiceActive ? <div className="flex flex-wrap gap-2">{followUps.map(prompt => <button key={prompt} type="button" onClick={() => void send(prompt, 'ask', turnMode)} disabled={busy} className="cly-chip">{prompt}</button>)}</div> : null}
+            </> : null}
+          </div>)}
           {currentVoiceTurns.map(turn => row(turn.role, turn.text, turn.id, turn.interrupted, true, turn.math))}
           {pending ? row('USER', pending, 'pending-user') : null}
           {sending ? <div className="flex items-center gap-2 pl-3" role="status"><ClyOrb size={28} state="thinking" glow={false} /><span className="sr-only">Cly is thinking</span></div> : null}
         </div>
       </div>
-      <footer ref={footerRef} className="space-y-3 border-t border-line bg-paper px-4 pb-4 pt-3">
+      <footer ref={footerRef} className="shrink-0 space-y-3 border-t border-line bg-paper px-4 pb-4 pt-3">
         {visibleError ? <p role="alert" className="rounded-xl bg-rose/50 px-3 py-2 text-[13px] leading-5 text-rose-ink">{visibleError}</p> : null}
         {showProgressControls ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-ink-muted">Your understanding:</span><button className={cn('cly-chip !py-1 !text-xs', status === 'understood' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'understood'} disabled={!data || busy || voiceActive} onClick={() => void mark('understood')}><Check size={13} />Understood</button><button className={cn('cly-chip !py-1 !text-xs', status === 'needs_review' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'needs_review'} disabled={!data || busy || voiceActive} onClick={() => void mark('needs_review')}>Needs review</button></div> : null}
         {selection ? <div className="flex items-start gap-2 rounded-xl border border-indigo/20 bg-indigo-tint px-3 py-2"><p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-5 text-ink-2"><span className="font-medium text-ink">Asking about: </span>{selection.quote}</p><button type="button" onClick={() => setSelection(null)} aria-label="Remove the selected text" className="grid size-6 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo"><X aria-hidden="true" className="size-3.5" /></button></div> : null}
         <div className="flex items-end gap-2 rounded-2xl border border-line-2 bg-paper py-1.5 pl-3.5 pr-1.5 focus-within:border-indigo/50 focus-within:ring-2 focus-within:ring-indigo/15">
-          <textarea ref={inputRef} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={keyboard} rows={1} maxLength={2000} disabled={!data || busy || voiceBusy} placeholder="Ask Cly about this question" aria-label="Message for Cly" className="max-h-40 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1.5 text-sm leading-6 text-ink shadow-none outline-none ring-0 placeholder:text-ink-muted focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:cursor-not-allowed" />
+          <textarea ref={inputRef} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={keyboard} rows={1} maxLength={2000} disabled={!data || busy || voiceBusy} placeholder="Ask Cly about this question" aria-label="Message for Cly" style={{ overflowY: draft ? 'auto' : 'hidden' }} className="max-h-40 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1.5 text-sm leading-6 text-ink shadow-none outline-none ring-0 placeholder:text-ink-muted focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:cursor-not-allowed" />
           {showSendButton ? <button type="button" onClick={() => void send(draft)} disabled={!data || busy || voiceBusy || !draft.trim()} aria-label="Send message" className="cly-icon-button"><ArrowUp size={18} /></button> : null}
           <button type="button" onClick={() => { if (voiceActive) voice.end(); else { setError(null); panel.markAsked(); stickToBottom.current = true; voice.start(voiceName, language) } }} disabled={voiceActive ? voice.state === 'ending' : !data || busy || !voiceAvailable || provider === 'mock'} title={provider === 'mock' ? 'Live voice is available in Gemini mode. The mock demo does not synthesize speech.' : !voiceAvailable ? 'Cly voice is not switched on here.' : undefined} aria-label={voiceActive ? 'End voice' : 'Talk to Cly'} aria-pressed={voiceActive} className="grid size-9 shrink-0 place-items-center rounded-full bg-indigo text-paper transition-colors hover:bg-indigo-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40">{voiceActive ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <AudioLines aria-hidden="true" className="size-4" />}</button>
         </div>

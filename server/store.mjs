@@ -82,6 +82,13 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       PRIMARY KEY(user_id,conversation_id,client_turn_id),
       FOREIGN KEY(conversation_id,user_id) REFERENCES cly_conversations(id,user_id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS cly_reply_retries (
+      user_id TEXT NOT NULL, conversation_id TEXT NOT NULL, client_turn_id TEXT NOT NULL,
+      message_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+      PRIMARY KEY(user_id,conversation_id,client_turn_id),
+      FOREIGN KEY(conversation_id,user_id) REFERENCES cly_conversations(id,user_id) ON DELETE CASCADE,
+      FOREIGN KEY(message_id) REFERENCES cly_messages(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS cly_sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, scope_json TEXT,
       FOREIGN KEY(user_id) REFERENCES cly_users(id) ON DELETE CASCADE
@@ -105,6 +112,9 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
   }
   if (!db.prepare('PRAGMA table_info(cly_messages)').all().some((column) => column.name === 'math_json')) {
     db.exec("ALTER TABLE cly_messages ADD COLUMN math_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!db.prepare('PRAGMA table_info(cly_messages)').all().some((column) => column.name === 'feedback')) {
+    db.exec("ALTER TABLE cly_messages ADD COLUMN feedback TEXT CHECK(feedback IN ('up','down'))");
   }
 
   const query = (sql, ...params) => db.prepare(sql).get(...params);
@@ -146,6 +156,7 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       ...(row.interrupted ? { interrupted: true } : {}),
       ...(row.hint_only ? { hintOnly: true } : {}),
       ...(math.length ? { math } : {}),
+      ...(row.feedback ? { feedback: row.feedback } : {}),
     };
   }
   function purgeExpired() {
@@ -184,10 +195,17 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
     getQuestion: ownQuestion,
     openConversation(userId, questionId, { newChat = false } = {}) {
       input(typeof newChat === 'boolean');
-      if (!ownQuestion(userId, questionId)) throw new StoreError();
+      const question = ownQuestion(userId, questionId);
+      if (!question) throw new StoreError();
       return transaction(() => {
         if (!newChat) {
-          const current = query('SELECT id,question_id FROM cly_conversations WHERE user_id=? AND question_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1', userId, questionId);
+          // Continuing a restored chat makes it the active conversation again.
+          // A newly opened empty chat still wins over older saved activity.
+          const current = query(`SELECT c.id,c.question_id FROM cly_conversations c
+            WHERE c.user_id=? AND c.question_id=?
+            ORDER BY MAX(c.created_at,COALESCE((SELECT MAX(m.created_at) FROM cly_messages m
+              WHERE m.user_id=c.user_id AND m.conversation_id=c.id AND (?=0 OR m.hint_only=1)),c.created_at)) DESC,c.rowid DESC LIMIT 1`,
+            userId, questionId, question.mode === 'hint' ? 1 : 0);
           if (current) return { id: current.id, questionId: current.question_id };
         }
         const id = randomUUID();
@@ -196,9 +214,78 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       });
     },
     getConversation: ownConversation,
+    /** Only this question's visible, nonempty chats; no cross-question search. */
+    listConversations(userId, questionId) {
+      const question = ownQuestion(userId, questionId);
+      if (!question) throw new StoreError();
+      const hint = question.mode === 'hint' ? 1 : 0;
+      return all(`SELECT c.id,c.question_id,c.created_at,MAX(m.created_at) AS updated_at,COUNT(m.id) AS message_count,
+        (SELECT content_markdown FROM cly_messages preview
+          WHERE preview.user_id=c.user_id AND preview.conversation_id=c.id
+          AND (?=0 OR preview.hint_only=1) ORDER BY preview.sequence LIMIT 1) AS preview
+        FROM cly_conversations c JOIN cly_messages m ON m.conversation_id=c.id AND m.user_id=c.user_id
+        WHERE c.user_id=? AND c.question_id=? AND (?=0 OR m.hint_only=1)
+        GROUP BY c.id ORDER BY updated_at DESC,c.rowid DESC LIMIT 40`, hint, userId, questionId, hint)
+        .map(row => ({ id: row.id, questionId: row.question_id, createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+          preview: row.preview.replace(/\s+/gu, ' ').slice(0, 160), messageCount: row.message_count }));
+    },
+    getUsage(userId, questionId) {
+      const question = ownQuestion(userId, questionId);
+      if (!question) throw new StoreError();
+      const counts = query(`SELECT COUNT(DISTINCT c.id) AS conversations,
+        COALESCE(SUM(m.role='USER'),0) AS learnerMessages,COALESCE(SUM(m.role='ASSISTANT'),0) AS tutorMessages,
+        COALESCE(SUM(m.role='ASSISTANT' AND m.mode='TEXT'),0) AS textReplies,
+        COALESCE(SUM(m.role='ASSISTANT' AND m.mode='VOICE'),0) AS voiceReplies
+        FROM cly_conversations c JOIN cly_messages m ON m.conversation_id=c.id AND m.user_id=c.user_id
+        WHERE c.user_id=? AND c.question_id=? AND (?=0 OR m.hint_only=1)`, userId, questionId, question.mode === 'hint' ? 1 : 0);
+      return { scope: 'question', questionId, ...counts };
+    },
     listMessages(userId, conversationId) {
       requireConversation(userId, conversationId);
       return all('SELECT * FROM cly_messages WHERE user_id=? AND conversation_id=? ORDER BY sequence', userId, conversationId).map(message);
+    },
+    visibleMessages(userId, conversationId) {
+      const conversation = requireConversation(userId, conversationId);
+      const question = ownQuestion(userId, conversation.questionId);
+      return store.listMessages(userId, conversationId).filter(item => question.mode !== 'hint' || item.hintOnly);
+    },
+    setMessageFeedback(userId, conversationId, messageId, rating) {
+      const conversation = requireConversation(userId, conversationId); itemId(messageId);
+      input(rating === null || rating === 'up' || rating === 'down', 'Choose helpful, not helpful, or clear feedback.');
+      const question = ownQuestion(userId, conversation.questionId);
+      const target = query("SELECT id,hint_only FROM cly_messages WHERE user_id=? AND conversation_id=? AND id=? AND role='ASSISTANT'", userId, conversationId, messageId);
+      if (!target || (question.mode === 'hint' && !target.hint_only)) throw new StoreError();
+      run('UPDATE cly_messages SET feedback=? WHERE user_id=? AND conversation_id=? AND id=?', rating, userId, conversationId, messageId);
+      return { messageId, feedback: rating };
+    },
+    /** A retry is safe only for the final complete, paired text exchange. */
+    getRetryTarget(userId, conversationId) {
+      const conversation = requireConversation(userId, conversationId);
+      const question = ownQuestion(userId, conversation.questionId);
+      const [answer, request] = all('SELECT * FROM cly_messages WHERE user_id=? AND conversation_id=? ORDER BY sequence DESC LIMIT 2', userId, conversationId);
+      if (!answer || !request || answer.role !== 'ASSISTANT' || request.role !== 'USER'
+        || answer.mode !== 'TEXT' || request.mode !== 'TEXT' || answer.interrupted || request.interrupted
+        || answer.hint_only !== request.hint_only || (question.mode === 'hint' && !answer.hint_only)) return null;
+      return { messageId: answer.id, userMessageId: request.id, message: request.content_markdown, mode: answer.hint_only ? 'hint' : 'explain' };
+    },
+    getReplyRetry(userId, conversationId, clientTurnId) {
+      requireConversation(userId, conversationId); itemId(clientTurnId);
+      return query('SELECT message_id AS messageId FROM cly_reply_retries WHERE user_id=? AND conversation_id=? AND client_turn_id=?', userId, conversationId, clientTurnId) ?? null;
+    },
+    /** Replace only after successful generation; retain the original request and counts. */
+    commitReplyRetry(userId, conversationId, clientTurnId, messageId, assistantText) {
+      requireConversation(userId, conversationId); itemId(clientTurnId); itemId(messageId);
+      input(typeof assistantText === 'string' && assistantText.trim().length > 0 && assistantText.length <= 24_000
+        && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(assistantText), 'Invalid message.');
+      return transaction(() => {
+        const replay = store.getReplyRetry(userId, conversationId, clientTurnId);
+        if (replay) { input(replay.messageId === messageId, 'Retry identifier already used for another reply.'); return; }
+        const target = store.getRetryTarget(userId, conversationId);
+        if (!target || target.messageId !== messageId) throw new StoreError('Only the latest completed text reply can be tried again.', { status: 409, code: 'RETRY_UNAVAILABLE' });
+        const time = now();
+        run("UPDATE cly_messages SET content_markdown=?,math_json='[]',feedback=NULL,created_at=? WHERE user_id=? AND conversation_id=? AND id=?", assistantText.trim(), time, userId, conversationId, messageId);
+        run('INSERT INTO cly_reply_retries(user_id,conversation_id,client_turn_id,message_id,created_at) VALUES(?,?,?,?,?)', userId, conversationId, clientTurnId, messageId, time);
+      });
     },
     appendMessage(userId, conversationId, { role, contentMarkdown, mode = 'TEXT', interrupted = false, countDoubt = mode !== 'SUMMARY', hintOnly = false, math = [] }) {
       const conversation = requireConversation(userId, conversationId);

@@ -1,25 +1,40 @@
-# Cly voice tutor 1.2.0 — verification report
+# Cly voice tutor 1.3.0 — verification report
 
-Reviewed on 1 December 2026. Automated provider responses were simulated. These checks establish application behavior; they do not grade Gemini's real teaching quality or establish a deployment on clymber.in.
+Reviewed on 1 December 2026. The current release aligns Cly with the three supplied website screenshots. Automated provider responses and the interactive browser preview used explicit mock mode. No real Gemini request, physical microphone session or deployment to clymber.in was performed.
 
-## Results
+## Current release results
 
 | Check | Result | What it establishes |
 | --- | --- | --- |
-| Unit and HTTP integration suite | **174 passed, 0 failed** | Existing coverage plus full-paper completeness, source checksum, context/option delivery, review-status handling, source access and old-session preservation. No external inference. |
-| Frontend typecheck and production build | Passed | The standalone app compiles and builds. `npm run build` also checks the integration files. |
-| Next.js integration contract typecheck | Passed | Actual bridge, resolver, wrapper and client connection files compile against explicit host contracts taken from the partial original export; `skipLibCheck` is false. This is not a full website build. |
-| Chromium browser suite | **11 passed, 0 failed** | Existing launcher/voice checks plus full-paper selection, 24/22/22 section filters, VARC passage/review notices, DILR tables, mobile symbolic QA, paper-switch microphone cleanup and separate old history. Provider/audio responses are simulated. |
-| Standalone acceptance runner | **12 checks passed** | The actual `server/index.mjs --mock` entry point supports both test sets (15 + 68), all sections, source-review status, saved exchanges, progress, profile isolation and origin checks. A temporary local database was used. |
-| Desktop/mobile screenshots | Inspected | Formula layout, fractions, aligned steps, inline notation, restored composer and launcher checked at 1440 × 1000 and 390 × 844. |
-| Real Gemini text or voice | **Not run** | No user's key or physical microphone was used. Model access, pronunciation, recognition accuracy and latency still need the live local acceptance test. |
-| Complete Clymber website build/deployment | **Not run** | The supplied source is a partial export. The live website, authentication stack and CMS were not deployed or tested here. |
-| Separate website notes/CMS connection | **Not available in supplied source** | The explicit server hook is tested; an actual authenticated notes loader must be bound in the full website. Question-bank hints, solutions and CAT option explanations are wired. |
-| Windows launchers | Not executed on Windows | This revision was verified on Linux with Node.js 24.22.3. |
+| Unit and HTTP integration suite | **186 passed, 0 failed** | Existing coverage plus conversation lists, per-reply feedback, safe retries, activity counts, restored-chat resume order, hint visibility, ownership, migration and preview configuration. No external inference. |
+| Frontend, integration typechecks and production build | **Passed** | `npm run build` checks the standalone TypeScript and the actual integration files, then produces the production bundle. This does not compile the full Clymber website. |
+| Interactive desktop browser checks | **Passed in mock mode** | Closed orb, empty starter view, a mathematical reply, feedback, retry, Usage, New chat, saved-chat restoration, continued replies and close/reopen persistence. |
+| Responsive browser checks | **Passed** | A 448 px compact panel, the 576 px panel at a 1440 × 800 CSS frame, and inline panels at 390 × 844 and 320 × 740. The small-phone page has no horizontal overflow. |
+| Dialog and preview lifecycle checks | **Passed** | Mobile Past chats fits; Escape dismisses its dialog while leaving Cly open. Collapsing the test preview removes the iframe source; reopening reloads a working tutor. This verifies document teardown, not physical audio hardware. |
+| Console inspection | **No application errors observed** | The inspected preview log contained browser-extension metadata errors only; these were distinguished from app errors. |
+| Visual comparison | **Passed for scoped Cly UI** | Source and implementation panel crops were compared at normalized scale. Original rail/orb geometry, Montserrat, colors, header, starters, message actions and composer were reviewed. See [design-qa.md](design-qa.md). |
+| Playwright browser suite | **Updated; not rerun for 1.3.0** | The checked-in suite now includes the new controls. The prior release's 11/11 result is historical, not a current-release pass. Current interactive checks used the cloud browser. |
+| Standalone acceptance runner | **Not rerun for 1.3.0** | The prior release recorded 12/12 checks. Its entry-point/data coverage is retained, while the current HTTP suite covers the new service routes. |
+| Real Gemini teaching and voice | **Not run** | Recognition, pronunciation, response quality, interruption on physical hardware, model access and latency need the local live-key assessment. |
+| Full Clymber deployment and notes/CMS connection | **Not run** | The partial site export does not contain the full authentication, theme or notes/CMS stack. The host contracts compile, but the complete site still needs integration. |
+| Windows launchers | **Not executed on Windows** | This release was checked on Linux with Node.js 24.22.3. |
 
-The browser suite uses Playwright 1.65.1 and Chromium 158.0.8127.0 with a fake microphone, simulated Gemini events and generated PCM audio. A successful simulated voice test does not imply natural speech quality or real API access.
+## Changes verified in 1.3.0
 
-## Coverage added in this revision
+- Past chats returns only the current learner's visible, nonempty conversations for the authorized question. Restoring a chat permits a follow-up. Continuing older chat A after creating chat B now makes A the resumed chat; a subsequently created empty chat still takes precedence.
+- Helpful/not-helpful feedback persists per assistant message, can be switched or cleared, and does not mark a question understood.
+- Retry applies only to the latest completed paired text exchange. Successful generation replaces the assistant reply, clears its old feedback and math, and preserves the original learner message and progress count. Failure preserves the old answer. Idempotency and competing operations are covered.
+- Usage counts saved conversations and learner/text/voice messages for the question. In the browser check, a retry kept one learner message and one text reply. These are not API billing or quota measurements.
+- Hint-only access filters historical explanation bodies, previews, usage, feedback and retry eligibility. The Next.js bridge now propagates mode to the UI, and an older bridge missing it defaults the client to hint prompts.
+- Question/profile abort guards prevent an older request or post-voice reload from overwriting newer state. The existing host header/footer slots remain overrides for the new defaults.
+- SQLite adds a nullable feedback column and retry markers without resetting prior data. Account erasure includes the new markers. A durable existing database is covered by the tests.
+- The local test host starts with the screenshot-style panel. Progress, preference and extra send controls require **Show testing controls** or `?controls=test`.
+- Montserrat is bundled locally with its OFL license. No font CDN request is needed at runtime. The test host's previous 320 px body minimum was removed so a vertical scrollbar cannot cause horizontal overflow at 320 px.
+- The managed visual preview explicitly uses a separate mock database and no API key. Preview origins are allowed only under the dedicated mock/development flags; normal production origin checks remain intact.
+
+The 186 tests consist of the previous 174 plus ten saved-chat/control regressions, one connection-mode fallback check and one managed-preview configuration check. The updated browser test file is available for the developer's full local/CI run; no pass count is claimed for that unrun suite.
+
+## Retained coverage from 1.1.0 and 1.2.0
 
 ### Direct website content and access
 
@@ -45,7 +60,7 @@ The browser suite uses Playwright 1.65.1 and Chromium 158.0.8127.0 with a fake m
 
 - The panel starts closed and opens through the existing orb entry.
 - The open mobile panel hides the edge rail and keeps its idle orb in the header. During voice, transcript space and auto-follow keep the latest equation above the orb and composer.
-- The original selected-text handoff is retained. Site defaults use the compact composer; the standalone test shell opts into extra progress and preference controls.
+- The original selected-text handoff is retained. Site defaults use the compact composer; the standalone test shell can opt into extra progress and preference controls.
 - The host remains the owner of dashboard panel spacing and feature availability.
 - Question connection exchanges are serialized so a delayed previous response cannot replace the current question's cookie. Logout invalidates queued opens.
 - Browser checks cover text/math persistence, profile changes, question changes during voice, microphone cleanup on failure and a manual checklist that starts entirely untested.
@@ -91,7 +106,7 @@ The runner writes test activity to the two demo profiles. In Gemini mode it skip
 
 ## Manual acceptance before integration
 
-Open `http://localhost:8787/test-cly.html`. Its twelve rows start as **Not tested** and remain under human control. Select a demo profile in the tutor and open the **Chat with Cly** orb.
+Open `http://localhost:8787/test-cly.html`. Its twelve rows start as **Not tested** and remain under human control. Select a demo profile in the tutor and open the **Chat with Cly** orb. Expand the responsive preview to check desktop/laptop/390 px/320 px layouts. Enable **Show testing controls** outside the panel for explicit understanding marks or language/voice choices.
 
 In the Original 15-question trial, question 1 has reference answer 18. Ask why the repeated difference can be replaced by one variable. For the uploaded full paper, use QA Q47 (99), DILR Q25 (B, 70%) and VARC Q10 (D). Request a precise explanation, then repeat in voice. Verify symbolic expressions, natural speech and persistence. Try an English/Hindi/Hinglish follow-up and interruption. Check that Q6/Q14/Q16 acknowledge their source ambiguity.
 

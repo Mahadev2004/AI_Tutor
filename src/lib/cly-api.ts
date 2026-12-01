@@ -6,14 +6,17 @@ export type PaperSection = 'QA' | 'VARC' | 'DILR'
 export type TestBank = { id: string; title: string; description: string; sections: PaperSection[]; questionCount: number; reviewNeeded: number; sourceDocumentId?: string; sourcePageCount?: number }
 export type Question = {
   id: string; topic: string; stem: string; displayNumber?: number; slot?: number
+  mode?: 'hint' | 'explain'
   bankId?: string; section?: PaperSection; questionType?: 'MCQ' | 'TITA'
   context?: string; contextTitle?: string; options?: Array<{ label: string; text: string }>
   sourceDocumentId?: string; sourcePages?: number[]; referenceStatus?: 'reviewed' | 'key_only' | 'needs_review'
 }
-export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean; math?: MathSnippet[] }
+export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean; math?: MathSnippet[]; feedback?: 'up' | 'down' | null }
 export type ProgressStatus = 'not_started' | 'in_progress' | 'understood' | 'needs_review'
 export type Progress = { totalQuestions: number; discussed: number; understood: number; needsReview: number; doubtsAsked: number; items: Array<{ questionId: string; topic: string; status: ProgressStatus; doubtsAsked: number; lastActivityAt: string | null }>; summary: string }
-export type ConversationResult = { conversation: { id: string; questionId: string }; messages: Message[]; progress: Progress }
+export type ConversationResult = { conversation: { id: string; questionId: string }; messages: Message[]; progress: Progress; retryableMessageId?: string | null }
+export type PastConversation = { id: string; questionId: string; createdAt: string; updatedAt: string; preview: string; messageCount: number }
+export type QuestionUsage = { scope: 'question'; questionId: string; conversations: number; learnerMessages: number; tutorMessages: number; textReplies: number; voiceReplies: number }
 export class ClyApiError extends Error {
   code: string
   status: number

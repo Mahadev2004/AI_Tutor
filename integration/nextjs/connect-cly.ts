@@ -18,7 +18,11 @@ export function connectClyForQuestion(question: ClyQuestionRequest, { signal }: 
       headers: { 'content-type': 'application/json' }, body: JSON.stringify(question),
     })
     if (!issued.ok) throw new Error('Cly could not verify this question and profile.')
-    const { token, questionId } = await issued.json() as { token: string; questionId: string }
+    const { token, questionId, mode: issuedMode } = await issued.json() as { token: string; questionId: string; mode?: unknown }
+    // The bridge supplies the mode for matching starter copy. The signed
+    // server context remains authoritative for answer access. An older bridge
+    // that omits mode gets the conservative hint interface.
+    const mode: 'hint' | 'explain' = issuedMode === 'explain' ? 'explain' : 'hint'
     checkCurrent()
     // Once this cookie-changing request starts, let its response settle before
     // the next exchange. Aborting only the caller must not reorder cookies.
@@ -29,7 +33,7 @@ export function connectClyForQuestion(question: ClyQuestionRequest, { signal }: 
     if (!session.ok) throw new Error('Cly could not start the signed-in session.')
     const result = await session.json()
     checkCurrent()
-    return { questionId, session: result }
+    return { questionId, mode, session: result }
   })
   pendingExchange = exchange.then(() => undefined, () => undefined)
   return exchange

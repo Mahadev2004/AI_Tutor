@@ -1,28 +1,57 @@
-# How Cly appears on the real website
+# How Cly appears on the real website · 1.3.0
 
-Cly remains a companion beside the question the learner has opened. The standalone paper-testing page is a separate local host for trying the same tutor component before integration.
+Cly remains a companion beside the question the learner has opened. The three supplied screenshots—closed edge orb, empty panel and conversation—now guide the component's presentation. The standalone paper-testing page runs that component before integration; it is not a replacement for the full Clymber dashboard.
 
-## On Clymber
+## What matches the screenshots
 
-- The learner opens a question in the existing practice or review page. Cly starts closed, with the original orb at the page edge.
-- Clicking the orb opens the existing Cly panel. On desktop it docks beside the question; on a narrow screen it opens inline in the page.
-- The panel contains the question label, conversation, compact composer and voice control. Typed explanations render equations symbolically. Voice can show an equation card while explaining it aloud.
-- The existing selected-text **Ask Cly** action can open the same panel with the selected quote attached.
-- The host supplies the signed-in learner and the current authorized question. Learners do not choose a demo profile or upload the question into the conversation.
-- Closing Cly, changing question or leaving the relevant view stops active voice. Saved tutor conversations belong to the verified learner.
+| Part | Version 1.3.0 behavior |
+| --- | --- |
+| Typography and color | Montserrat, the bright `#5036ff` violet, a white panel and pale learner-message bubbles. The standalone font is served locally. |
+| Closed entry | The original orb asset and curved edge rail. The existing “Need help?” nudge appears after three minutes on a question, while closed and before the learner has asked. |
+| Panel geometry | Existing panel widths, responsive breakpoints, desktop offsets, orb size, padding and compact composer. The screenshot's enlarged display scale is not used to inflate the component. |
+| Header | Cly, a compact question label, Past chats, New chat and Close. The local demo uses `Question N`; the website supplies its own question label. |
+| Empty explanation view | “What would you like help with?” and the three screenshot-aligned prompts listed below. |
+| Conversation | Right-aligned learner bubbles, readable tutor text and symbolic equations, feedback, eligible Try again and follow-up chips. |
+| Composer/footer | One compact text input, Enter-to-send, the violet voice button, the existing accuracy reminder and Usage. |
 
-The host's current theme and panel spacing remain authoritative. The open mobile panel keeps its idle orb in the header and reserves room for the voice orb, so these controls do not cover the explanation.
+In explanation mode the three starters are **Take me through the solution step by step**, **Is there a faster way to solve this?**, and **What should I remember for questions like this?** Hint mode uses question-understanding and first-step hints instead. The bridge propagates the authorized mode; the website wrapper defaults to hint prompts before connection or when an older bridge omits the mode. The server still enforces which solution material is available.
 
-## What is only on the local test page
+The original desktop dock and inline mobile placement remain. On a narrow screen, the open panel hides the floating edge rail and keeps the idle orb in its header or the existing voice slot during voice. Compact headers keep the controls usable at small widths. Final rendering also depends on the complete host's theme and layout; the screenshots and partial source export do not establish a pixel-identical full-site deployment.
 
-The **Try your tutor** heading, Aditi/Rohan profiles, **Test paper** selector, section filter, original 15-question trial, and uploaded CAT full-paper bank are the standalone testing environment. They are not a replacement page to embed into the real website.
+## Controls that use saved data
 
-The full-paper test bank lets you inspect passages, data tables, answer choices and the original PDF, then ask Cly for an explanation. Its saved reference material gives the model context for that question; it does not retrain Gemini's model weights. Questions with a source/key ambiguity are labelled for review rather than treated as a single verified answer.
+- **Past chats** lists the current learner's nonempty tutor conversations for this question. Selecting one restores it in the panel so the learner can continue.
+- **Helpful / not helpful** feedback is saved per reply, can be changed or cleared, and is separate from marking a question understood.
+- **Try again** appears only for the latest eligible completed text reply. A successful retry replaces that answer and clears its feedback without increasing the learner-message or doubt count. A failed retry leaves the existing reply intact. This control does not regenerate voice replies.
+- **Usage** displays saved activity for the current question: conversations, learner/tutor messages and text/voice replies. It does not estimate API tokens, charges, remaining quota or full-site usage.
 
-`/?preview=site` hides the standalone-only controls inside the Cly panel, such as its extra progress and preference controls. The surrounding test host still remains a test host; this URL is not a preview of the complete deployed Clymber website.
+The host can replace the default Past chats and Usage controls through `renderHeaderActions` and `renderFooterActions`. Existing Clymber history and billing records are not automatically migrated or combined with the tutor service's records.
 
-## Matching the deployed screenshot
+## How it fits the website
 
-The next website screenshot will let us compare the actual orb position, panel dimensions, typography, spacing and visible controls against the integration. No new screenshot has been supplied for that comparison yet, so pixel-for-pixel alignment is not claimed.
+The learner opens an existing practice or review question, then clicks the closed Cly orb. The current selected-text **Ask Cly** action opens the same panel with the quote attached. The host supplies the signed-in learner, authorized question and allowed material; the learner does not select a demo profile or upload the question into chat.
 
-The complete host still needs the integration described in [the integration guide](../integration/README.md), including its real authentication, notes loader and any existing history/usage controls. Updating this repository does not by itself deploy the tutor on clymber.in. The uploaded VARC/DILR test questions also do not automatically broaden the currently reviewed production website adapter, whose supported host contexts remain QA practice and submitted CAT QA review.
+The wrapper keeps the host's availability/entitlement checks, dashboard panel state and slots. Closing Cly, changing question or leaving the relevant view stops active voice. Saved tutor records remain scoped to the verified learner. Written mathematics uses the existing conversation, and real Gemini voice can call `show_math` to display exact symbolic equations while explaining them.
+
+## Try it locally at desktop and mobile sizes
+
+Start the service and open **http://localhost:8787/test-cly.html**. Expand **Preview the website-style Cly panel at desktop and mobile sizes** and choose a **Preview size**:
+
+| Preset | Viewport |
+| --- | --- |
+| Desktop | 1440 × 800 |
+| Laptop | 1366 × 900 |
+| Phone | 390 × 844 |
+| Small phone | 320 × 740 |
+
+Choose Aditi or Rohan inside the frame and open the orb. Test the empty panel, a reply with equations, feedback, New chat/Past chats, retry and Usage. The frame uses the same tutor service and saved demo profiles as the main tab; it scales to fit the test page while retaining the selected viewport. Mock mode checks layout and saved interactions without a key. Real microphone recognition, playback and teaching quality need a separate Gemini session.
+
+The panel is clean by default. Select **Show testing controls** outside Cly, or open `/?controls=test`, to add progress marks, language/voice selectors and the extra Send button. The older `/?preview=site` URL still starts clean. You can ask “How am I doing?” without enabling extra controls.
+
+The **Try your tutor** heading, demo profiles, **Test paper** selector, section filter, original 15 questions and uploaded 68-question paper belong only to this test host. Their passages, tables and references supply question context; they do not train model weights. These controls and banks are not the page to embed on the real website.
+
+## Integration still required
+
+Follow [the integration guide](../integration/README.md) in the complete website, including its real authentication, question loaders, notes source and proxy. Preserve the host's compatible Montserrat/theme tokens and copy Cly's scoped styles rather than replacing the entire site stylesheet.
+
+Updating this repository does not deploy the tutor on clymber.in. The uploaded VARC/DILR test questions do not broaden the reviewed production adapter automatically; its supported host contexts remain QA practice and submitted CAT QA review. See [TEST_REPORT.md](../TEST_REPORT.md) for the checks actually recorded, separate from the manual checks suggested here.

@@ -19,7 +19,7 @@ test('a delayed old session cannot overwrite the newest question session', async
     if (path === '/api/cly-bridge') {
       const body = JSON.parse(String(init?.body))
       calls.push(`bridge-${body.questionIndex}`)
-      return json({ token: `signed-${body.questionIndex}`, questionId: `question-${body.questionIndex}` })
+      return json({ token: `signed-${body.questionIndex}`, questionId: `question-${body.questionIndex}`, mode: body.questionIndex === 1 ? 'hint' : 'explain' })
     }
     calls.push(`session-${++sessions}`)
     if (sessions === 1) return new Promise<Response>(resolve => { resolveFirst = resolve })
@@ -36,8 +36,22 @@ test('a delayed old session cannot overwrite the newest question session', async
     assert.deepEqual(calls, ['bridge-1', 'session-1'])
     resolveFirst(json({ authenticated: true }))
     assert.equal((await firstResult).name, 'AbortError')
-    assert.equal((await second).questionId, 'question-2')
+    const connected = await second
+    assert.equal(connected.questionId, 'question-2')
+    assert.equal(connected.mode, 'explain')
     assert.deepEqual(calls, ['bridge-1', 'session-1', 'bridge-2', 'session-2'])
+  } finally { globalThis.fetch = original }
+})
+
+test('an older bridge without a mode keeps the starter interface hint-only', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = (async path => path === '/api/cly-bridge'
+    ? json({ token: 'signed-old-bridge', questionId: 'question-3' })
+    : json({ authenticated: true })) as typeof fetch
+  try {
+    const connected = await connectClyForQuestion(question(3))
+    assert.equal(connected.mode, 'hint')
+    assert.equal(connected.questionId, 'question-3')
   } finally { globalThis.fetch = original }
 })
 

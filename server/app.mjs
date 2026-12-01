@@ -111,7 +111,9 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
     if (!question) throw new AppError(404, 'NOT_FOUND', 'That question is not available for this profile.')
     return { value, question }
   }
-  function view(userId, value) { return { conversation: value, messages: store.listMessages(userId, value.id), progress: store.getProgress(userId) } }
+  function view(userId, value) {
+    return { conversation: value, messages: store.visibleMessages(userId, value.id), progress: store.getProgress(userId), retryableMessageId: store.getRetryTarget(userId, value.id)?.messageId ?? null }
+  }
   function available(userId) { if (active.has(userId)) throw new AppError(409, 'BUSY', 'End the current voice session or wait for the reply before starting another.') }
 
   async function handleApi(req, res, url) {
@@ -160,6 +162,14 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       return json(res, 200, { ok: true })
     }
     if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion), banks: curriculum.banks })
+    if (method === 'GET' && (path === '/conversations' || path === '/usage')) {
+      if (url.searchParams.getAll('questionId').length !== 1 || [...url.searchParams.keys()].some(key => key !== 'questionId')) throw new AppError(400, 'INVALID_INPUT', 'Choose the current question.')
+      const questionId = string(url.searchParams.get('questionId'), 256, 'Question')
+      questionAccess(session, questionId)
+      return json(res, 200, path === '/conversations'
+        ? { conversations: store.listConversations(session.userId, questionId) }
+        : { usage: store.getUsage(session.userId, questionId) })
+    }
     const paperMatch = path.match(/^\/papers\/([a-z0-9-]{1,80})\/source$/)
     if (method === 'GET' && paperMatch) {
       const file = config.mode === 'demo' && curriculum.sources.get(paperMatch[1])
@@ -189,13 +199,52 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       const value = store.openConversation(session.userId, body.questionId, { newChat: body.newChat || false })
       return json(res, 200, view(session.userId, value))
     }
-    const match = /^\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(turns|voice-ticket))?$/.exec(path)
+    const match = /^\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(turns|voice-ticket|feedback|retry))?$/.exec(path)
     if (!match) throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
     const { value, question } = conversation(session.userId, match[1])
     questionAccess(session, value.questionId)
     if (method === 'GET' && !match[2]) return json(res, 200, view(session.userId, value))
     if (method !== 'POST') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
     const body = await readJson(req)
+    if (match[2] === 'feedback') {
+      keys(body, ['messageId', 'rating'])
+      const messageId = string(body.messageId, 128, 'Message identifier')
+      available(session.userId); rate(`feedback:${session.userId}`, 60)
+      return json(res, 200, store.setMessageFeedback(session.userId, value.id, messageId, body.rating))
+    }
+    if (match[2] === 'retry') {
+      keys(body, ['messageId', 'clientTurnId', 'language'])
+      const messageId = string(body.messageId, 128, 'Message identifier')
+      const clientTurnId = string(body.clientTurnId, 100, 'Retry identifier')
+      if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid retry identifier.')
+      const selectedLanguage = language(body.language)
+      const replay = store.getReplyRetry(session.userId, value.id, clientTurnId)
+      if (replay) {
+        if (replay.messageId !== messageId) throw new AppError(400, 'INVALID_INPUT', 'Retry identifier already used for another reply.')
+        if (!store.visibleMessages(session.userId, value.id).some(item => item.id === messageId)) throw new AppError(404, 'NOT_FOUND', 'That reply is not available in this question mode.')
+        return json(res, 200, view(session.userId, value))
+      }
+      const target = store.getRetryTarget(session.userId, value.id)
+      if (!target || target.messageId !== messageId) throw new AppError(409, 'RETRY_UNAVAILABLE', 'Only the latest completed text reply can be tried again.')
+      available(session.userId); rate(`turn:${session.userId}`, 30)
+      const controller = new AbortController()
+      const operation = { sessionToken: session.token, cancel: () => controller.abort() }
+      active.set(session.userId, operation)
+      const onClose = () => { if (!res.writableEnded) controller.abort() }
+      res.on('close', onClose)
+      try {
+        // The browser supplies an owned message ID, never a replacement prompt
+        // or answer-access mode. Exclude both original exchange messages.
+        const history = store.listMessages(session.userId, value.id).slice(0, -2).filter(item => target.mode !== 'hint' || item.hintOnly)
+        const answer = await textProvider(config, { question, message: target.message, history, mode: target.mode, language: selectedLanguage, signal: controller.signal })
+        if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
+        store.commitReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
+        return json(res, 200, view(session.userId, value))
+      } finally {
+        res.off('close', onClose)
+        if (active.get(session.userId) === operation) active.delete(session.userId)
+      }
+    }
     if (match[2] === 'turns') {
       keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent'])
       const message = string(body.message, 2000, 'Message')
@@ -217,8 +266,8 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
           mode: requestedMode, language: selectedLanguage, signal: controller.signal,
         })
         if (controller.signal.aborted) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
-        const result = store.commitTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT', hintOnly: effectiveMode(question, requestedMode) === 'hint' })
-        return json(res, 200, result)
+        store.commitTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT', hintOnly: effectiveMode(question, requestedMode) === 'hint' })
+        return json(res, 200, view(session.userId, value))
       } finally {
         res.off('close', onClose)
         if (active.get(session.userId) === operation) active.delete(session.userId)

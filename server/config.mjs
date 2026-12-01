@@ -4,7 +4,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const VERSION = '1.2.0'
+export const VERSION = '1.3.0'
 export const VOICES = Object.freeze(['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr'])
 
 export function loadLocalEnv(root = ROOT) {
@@ -56,6 +56,10 @@ export function loadConfig(env = process.env, root = ROOT) {
   if (mode === 'demo') {
     for (const name of ['localhost', '127.0.0.1', '[::1]']) allowedOrigins.add(`http://${name}:${port}`)
     if (env.CLY_DEV === '1') for (const name of ['localhost', '127.0.0.1']) allowedOrigins.add(`http://${name}:5173`)
+    // Exact managed development origin, with mock data and loopback API only.
+    if (env.CLY_DEV === '1' && env.CLY_UI_PREVIEW === '1' && provider === 'mock') {
+      for (const name of ['localhost', '127.0.0.1', 'terminal.local']) allowedOrigins.add(`http://${name}:4173`)
+    }
   }
   return Object.freeze({
     root, mode, provider, port, host, publicOrigin, allowedOrigins, apiKey, textModel, liveModel, voiceName,

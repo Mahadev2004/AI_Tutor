@@ -7,7 +7,10 @@ import { ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-pan
 
 /** A test host around the production Cly component, not a replacement website UI. */
 function TestHost() {
-  const previewSiteShell = new URLSearchParams(window.location.search).get('preview') === 'site'
+  const [showTestingControls, setShowTestingControls] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('controls') === 'test' && params.get('preview') !== 'site'
+  })
   const [health, setHealth] = useState<Health | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [questions, setQuestions] = useState<Question[]>([])
@@ -75,6 +78,13 @@ function TestHost() {
     if (next === 'ALL') url.searchParams.delete('section'); else url.searchParams.set('section', next)
     window.history.replaceState(null, '', url)
   }
+  function chooseTestingControls(enabled: boolean) {
+    setShowTestingControls(enabled)
+    const url = new URL(window.location.href)
+    if (enabled) { url.searchParams.set('controls', 'test'); url.searchParams.delete('preview') }
+    else url.searchParams.delete('controls')
+    window.history.replaceState(null, '', url)
+  }
   const status = progress?.items.find(item => item.questionId === questionId)?.status
   return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${selected && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
     <div className="mx-auto max-w-4xl">
@@ -89,6 +99,7 @@ function TestHost() {
         <p className="mt-3 text-xs leading-5 text-ink-2">{selectedBank?.description} Your original conversations remain saved.</p>
         {selectedBank?.sourceDocumentId ? <p className="mt-2 text-xs leading-5 text-ink-muted">Paper loaded as question and teaching reference material. {selectedBank.reviewNeeded > 0 ? `${selectedBank.reviewNeeded} questions have source or answer-key issues flagged for review. ` : ''}<a className="font-medium text-indigo underline" href={`/api/cly/papers/${selectedBank.sourceDocumentId}/source`} target="_blank" rel="noreferrer">Open uploaded PDF</a></p> : null}
       </section> : null}
+      {session?.authenticated && health?.mode === 'demo' ? <label className="mb-5 flex items-start gap-2 text-xs leading-5 text-ink-2"><input type="checkbox" checked={showTestingControls} onChange={event => chooseTestingControls(event.target.checked)} className="mt-1 size-4 shrink-0 accent-indigo" /><span><span className="font-medium text-ink">Show testing controls</span><br />Add progress, language and voice choices inside Cly for this local test.</span></label> : null}
       {error ? <div role="alert" className="mb-5 rounded-xl border border-rose bg-rose/40 p-4"><p className="text-sm text-rose-ink">{error}</p><button type="button" className="cly-chip mt-2" disabled={busy} onClick={() => void init()}>Retry connection</button></div> : null}
       {busy ? <p role="status" className="py-6 text-sm text-ink-muted">Loading your test session…</p> : null}
       {!busy && !session?.authenticated ? <section className="rounded-2xl border border-line bg-paper p-6"><h2 className="font-semibold">{health?.mode === 'site' ? 'Open Cly from your signed-in website.' : 'Choose a demo profile to start.'}</h2><p className="mt-2 text-sm leading-6 text-ink-2">{health?.mode === 'site' ? 'The host website must create a verified session before Cly can access the current question and your progress.' : 'Ask a question, mark your understanding, and switch profiles to check that progress stays separate.'}</p></section> : null}
@@ -104,8 +115,8 @@ function TestHost() {
           {selected.sourceDocumentId && selected.sourcePages?.length ? <a className="mt-4 inline-block text-xs font-medium text-indigo underline" href={`/api/cly/papers/${selected.sourceDocumentId}/source#page=${selected.sourcePages[0]}`} target="_blank" rel="noreferrer">Source: uploaded PDF, {selected.sourcePages.length === 1 ? 'page' : 'pages'} {selected.sourcePages.join(', ')}</a> : null}
           <div className="mt-7 flex justify-between border-t border-line pt-4"><button type="button" className="cly-chip" disabled={index === 0} onClick={() => setQuestionId(visibleQuestions[index - 1]!.id)}><ChevronLeft size={15} />Previous</button><button type="button" className="cly-chip" disabled={index === visibleQuestions.length - 1} onClick={() => setQuestionId(visibleQuestions[index + 1]!.id)}>Next question<ChevronRight size={15} /></button></div>
         </section>
-        <p className="mt-4 text-xs leading-5 text-ink-muted">In Cly, choose “My progress” or ask “How am I doing?” The summary covers recorded activity across your test sets. Understanding is your assessment.</p>
-        <ClyCompanion key={`${session.profile?.id}:${selected.id}`} handle={companion} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1} · ${selected.topic}`} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} onProgress={setProgress} showProgressControls={health?.mode === 'demo' && !previewSiteShell} showPreferences={health?.mode === 'demo' && !previewSiteShell} showSendButton={health?.mode === 'demo' && !previewSiteShell} />
+        <p className="mt-4 text-xs leading-5 text-ink-muted">Ask Cly “How am I doing?” for recorded activity across your test sets. Enable testing controls to mark your understanding or use “My progress”. Understanding is your assessment.</p>
+        <ClyCompanion key={`${session.profile?.id}:${selected.id}`} handle={companion} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1}`} turnMode={selected.mode} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} onProgress={setProgress} showProgressControls={health?.mode === 'demo' && showTestingControls} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
       </> : null}
       {session?.authenticated && !busy && !questions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">This session has no authorized questions. Open a question from the host website first.</p> : null}
       {session?.authenticated && !busy && questions.length > 0 && !visibleQuestions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">No questions in this section. Choose another section or paper.</p> : null}

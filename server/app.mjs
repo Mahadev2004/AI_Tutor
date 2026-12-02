@@ -14,6 +14,7 @@ import { loadDemoCurriculum } from './curriculum.mjs'
 import { buildDashboardOverview, buildDashboardInstruction, dashboardProgressForTool } from './dashboard.mjs'
 import { normalizeTeachingStyle, defaultVoiceForStyle } from './teaching-style.mjs'
 import { assessTutorMessage } from './conduct.mjs'
+import { latestExplanationFeedback } from './personalization.mjs'
 
 const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
@@ -34,8 +35,27 @@ function teachingStyle(value, config) {
   try { return normalizeTeachingStyle(value, config.teachingStyle ?? 'moderate') }
   catch { throw new AppError(400, 'INVALID_TEACHING_STYLE', 'Choose strict, moderate or soft teaching style.') }
 }
-function selectedVoice(body, config, style) {
-  return body.voice || (body.teachingStyle === undefined ? config.voiceName : defaultVoiceForStyle(style))
+function preferenceInputs(body) {
+  return Object.fromEntries(['language', 'teachingStyle', 'voice', 'fallbackTeachingStyle', 'fallbackVoice']
+    .filter(key => body[key] !== undefined).map(key => [key, body[key]]))
+}
+function resolvePreferences(body, config, profile) {
+  // Validate even an unused fallback. Browser data may only select fixed enums;
+  // it cannot supply another learner's identity or a free-text memory prompt.
+  language(body.language)
+  teachingStyle(body.teachingStyle, config)
+  teachingStyle(body.fallbackTeachingStyle, config)
+  for (const value of [body.voice, body.fallbackVoice]) if (value !== undefined && !VOICES.includes(value)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
+  const saved = profile?.enabled ? profile.preferences : {}
+  const savedStyle = saved?.teachingStyle && saved.teachingStyle !== 'auto' ? saved.teachingStyle : undefined
+  const savedVoice = saved?.voice && saved.voice !== 'auto' ? saved.voice : undefined
+  const style = teachingStyle(body.teachingStyle ?? savedStyle ?? body.fallbackTeachingStyle, config)
+  const selectedLanguage = language(body.language ?? saved?.language)
+  const voice = body.voice ?? (body.teachingStyle !== undefined ? defaultVoiceForStyle(style) : undefined)
+    ?? savedVoice ?? (savedStyle ? defaultVoiceForStyle(style) : undefined)
+    ?? body.fallbackVoice ?? (body.fallbackTeachingStyle !== undefined ? defaultVoiceForStyle(style) : undefined)
+    ?? config.voiceName ?? defaultVoiceForStyle(style)
+  return { selectedLanguage, style, voice }
 }
 function json(res, status, data) {
   if (res.destroyed || res.writableEnded) return
@@ -165,11 +185,11 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       return json(res, 200, store.setDashboardFeedback(session.userId, value.id, string(body.messageId, 128, 'Message identifier'), body.rating))
     }
     if (match[2] === 'voice-ticket') {
-      keys(body, ['voice', 'language', 'mode', 'teachingStyle'])
+      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
       if (config.mode === 'site' && session.dashboard.voiceAvailable !== true) throw new AppError(403, 'VOICE_UNAVAILABLE', 'Voice is not available for this dashboard account.')
       if (body.mode !== undefined && body.mode !== 'explain') throw new AppError(400, 'INVALID_INPUT', 'Dashboard voice has no question answer-access mode.')
-      const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
-      const voice = selectedVoice(body, config, style)
+      const learnerProfile = store.getLearningProfile(session.userId)
+      const { selectedLanguage, style, voice } = resolvePreferences(body, config, learnerProfile)
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved records. Connect Gemini to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY on the server and restart Cly before starting voice.')
@@ -177,15 +197,16 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       const now = Date.now()
       for (const [ticket, item] of tickets) if (item.expiresAt < now || item.sessionToken === session.token) tickets.delete(ticket)
       const ticket = randomBytes(32).toString('base64url')
-      tickets.set(ticket, { scope: 'dashboard', sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, teachingStyle: style })
+      tickets.set(ticket, { scope: 'dashboard', sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, teachingStyle: style, preferenceInputs: preferenceInputs(body) })
       return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
     }
     if (match[2] !== 'turns' && match[2] !== 'retry') throw new AppError(404, 'NOT_FOUND', 'This dashboard endpoint does not exist.')
     const retry = match[2] === 'retry'
-    keys(body, retry ? ['messageId', 'clientTurnId', 'language', 'teachingStyle'] : ['message', 'clientTurnId', 'language', 'intent', 'mode', 'teachingStyle'])
+    keys(body, retry ? ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'] : ['message', 'clientTurnId', 'language', 'intent', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
     const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
     if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
-    const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
+    const learnerProfile = store.getLearningProfile(session.userId)
+    const { selectedLanguage, style } = resolvePreferences(body, config, learnerProfile)
     let message; let messageId; let summary = false
     if (retry) {
       messageId = string(body.messageId, 128, 'Message identifier')
@@ -215,7 +236,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
     try {
       const overview = dashboardOverview(session)
       const history = store.listDashboardMessages(session.userId, value.id)
-      const answer = summary ? overview.summary : await textProvider(config, { dashboard: overview, message, history: retry ? history.slice(0, -2) : history, language: selectedLanguage, teachingStyle: style, signal: controller.signal })
+      const answer = summary ? overview.summary : await textProvider(config, { dashboard: overview, message, history: retry ? history.slice(0, -2) : history, language: selectedLanguage, teachingStyle: style, learnerProfile, signal: controller.signal })
       if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
       if (retry) store.commitDashboardReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
       else store.commitDashboardTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT' })
@@ -271,6 +292,17 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       res.setHeader('set-cookie', sessionCookie('', { secure: config.secureCookie, maxAge: 0 }))
       return json(res, 200, { ok: true })
     }
+    if (path === '/learning-profile' || path === '/learning-profile/reset') {
+      if ([...url.searchParams.keys()].length) throw new AppError(400, 'INVALID_INPUT', 'Learning preferences use only your signed-in account.')
+      if (method === 'GET' && path === '/learning-profile') return json(res, 200, { profile: store.getLearningProfile(session.userId) })
+      if (method !== 'POST') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+      const body = await readJson(req)
+      keys(body, path.endsWith('/reset') ? [] : ['enabled', 'preferences'])
+      available(session.userId); rate(`learning:${session.userId}`, 40)
+      const profile = path.endsWith('/reset') ? store.resetLearningProfile(session.userId) : store.updateLearningPreferences(session.userId, body)
+      // An unused voice ticket must reload memory on connection after a change.
+      return json(res, 200, { profile })
+    }
     if (path === '/dashboard' || path.startsWith('/dashboard/')) return handleDashboardApi(req, res, url, session)
     if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion), banks: curriculum.banks })
     if (method === 'GET' && (path === '/conversations' || path === '/usage')) {
@@ -312,13 +344,21 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       const value = store.openConversation(session.userId, body.questionId, { newChat: body.newChat || false, resumeLastDoubt: body.resumeLastDoubt || false })
       return json(res, 200, view(session.userId, value))
     }
-    const match = /^\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(turns|voice-ticket|feedback|retry))?$/.exec(path)
+    const match = /^\/conversations\/([A-Za-z0-9_-]{1,128})(?:\/(turns|voice-ticket|feedback|learning-feedback|retry))?$/.exec(path)
     if (!match) throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
     const { value, question } = conversation(session.userId, match[1])
     questionAccess(session, value.questionId)
     if (method === 'GET' && !match[2]) return json(res, 200, view(session.userId, value))
     if (method !== 'POST') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
     const body = await readJson(req)
+    if (match[2] === 'learning-feedback') {
+      if ([...url.searchParams.keys()].length) throw new AppError(400, 'INVALID_INPUT', 'Explanation feedback uses only your signed-in account.')
+      keys(body, ['messageId', 'feedback'])
+      const messageId = string(body.messageId, 128, 'Message identifier')
+      available(session.userId); rate(`learning:${session.userId}`, 40)
+      const result = store.setLearningFeedback(session.userId, value.id, messageId, body.feedback)
+      return json(res, 200, { ...result, profile: store.getLearningProfile(session.userId) })
+    }
     if (match[2] === 'feedback') {
       keys(body, ['messageId', 'rating'])
       const messageId = string(body.messageId, 128, 'Message identifier')
@@ -326,11 +366,12 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       return json(res, 200, store.setMessageFeedback(session.userId, value.id, messageId, body.rating))
     }
     if (match[2] === 'retry') {
-      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle'])
+      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
       const messageId = string(body.messageId, 128, 'Message identifier')
       const clientTurnId = string(body.clientTurnId, 100, 'Retry identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid retry identifier.')
-      const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
+      const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
+      const { selectedLanguage, style } = resolvePreferences(body, config, learnerProfile)
       const replay = store.getReplyRetry(session.userId, value.id, clientTurnId)
       if (replay) {
         if (replay.messageId !== messageId) throw new AppError(400, 'INVALID_INPUT', 'Retry identifier already used for another reply.')
@@ -350,8 +391,10 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       try {
         // The browser supplies an owned message ID, never a replacement prompt
         // or answer-access mode. Exclude both original exchange messages.
-        const history = store.listMessages(session.userId, value.id).slice(0, -2).filter(item => target.mode !== 'hint' || item.hintOnly)
-        const answer = await textProvider(config, { question, message: target.message, history, mode: target.mode, language: selectedLanguage, teachingStyle: style, signal: controller.signal })
+        const originalHistory = store.listMessages(session.userId, value.id)
+        const history = originalHistory.slice(0, -2).filter(item => target.mode !== 'hint' || item.hintOnly)
+        const explanationFeedback = latestExplanationFeedback(originalHistory, { hint: effectiveMode(question, target.mode) === 'hint' })
+        const answer = await textProvider(config, { question, message: target.message, history, mode: target.mode, language: selectedLanguage, teachingStyle: style, learnerProfile, explanationFeedback, signal: controller.signal })
         if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
         return json(res, 200, view(session.userId, value))
@@ -361,11 +404,13 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       }
     }
     if (match[2] === 'turns') {
-      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle'])
+      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
       const message = string(body.message, 2000, 'Message')
       const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
-      const requestedMode = mode(body.mode); const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
+      const requestedMode = mode(body.mode)
+      const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
+      const { selectedLanguage, style } = resolvePreferences(body, config, learnerProfile)
       if (body.intent !== undefined && !['ask', 'summary'].includes(body.intent)) throw new AppError(400, 'INVALID_INPUT', 'Invalid request intent.')
       if (store.getTurnResult(session.userId, value.id, clientTurnId)) return json(res, 200, view(session.userId, value))
       available(session.userId); rate(`turn:${session.userId}`, 30)
@@ -380,7 +425,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
         const summary = body.intent === 'summary' || isSummaryRequest(message)
         const answer = summary ? progressReply(store.getProgress(session.userId), selectedLanguage, message) : await textProvider(config, {
           question, message, history: store.listMessages(session.userId, value.id),
-          mode: requestedMode, language: selectedLanguage, teachingStyle: style, signal: controller.signal,
+          mode: requestedMode, language: selectedLanguage, teachingStyle: style, learnerProfile, signal: controller.signal,
         })
         if (controller.signal.aborted) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT', hintOnly: effectiveMode(question, requestedMode) === 'hint' })
@@ -391,9 +436,10 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       }
     }
     if (match[2] === 'voice-ticket') {
-      keys(body, ['voice', 'language', 'mode', 'teachingStyle'])
-      const selectedLanguage = language(body.language); const selectedMode = mode(body.mode); const style = teachingStyle(body.teachingStyle, config)
-      const voice = selectedVoice(body, config, style)
+      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
+      const selectedMode = mode(body.mode)
+      const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
+      const { selectedLanguage, style, voice } = resolvePreferences(body, config, learnerProfile)
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved references. Set CLY_PROVIDER=gemini and a Gemini API key to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY on the server and restart Cly before starting voice.')
@@ -403,7 +449,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       // Replace unused tickets for this session; a repeated button press cannot grow memory.
       for (const [ticket, item] of tickets) if (item.sessionToken === session.token) tickets.delete(ticket)
       const ticket = randomBytes(32).toString('base64url')
-      tickets.set(ticket, { sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style })
+      tickets.set(ticket, { sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style, preferenceInputs: preferenceInputs(body) })
       return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
     }
     throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
@@ -464,13 +510,15 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       if (!item || item.expiresAt < Date.now() || item.sessionToken !== session.token || item.userId !== session.userId) throw new AppError(401, 'INVALID_TICKET', 'Voice ticket expired. Start voice again.')
       tickets.delete(ticket)
       available(session.userId)
-      let liveContext
+      let liveContext; let settings
       if (item.scope === 'dashboard') {
         dashboardAccess(session)
         if (config.mode === 'site' && session.dashboard.voiceAvailable !== true) throw new AppError(403, 'VOICE_UNAVAILABLE', 'Voice is not available for this dashboard account.')
         if (!store.getDashboardConversation(session.userId, item.conversationId)) throw new AppError(404, 'NOT_FOUND', 'That dashboard conversation is unavailable.')
+        const learnerProfile = store.getLearningProfile(session.userId)
+        settings = resolvePreferences(item.preferenceInputs || {}, config, learnerProfile)
         liveContext = {
-          systemInstruction: buildDashboardInstruction(dashboardOverview(session), { language: item.language, voice: true, teachingStyle: item.teachingStyle }),
+          systemInstruction: buildDashboardInstruction(dashboardOverview(session), { language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile }),
           history: boundedHistory(store.listDashboardMessages(session.userId, item.conversationId)),
           getProgress: () => dashboardProgressForTool(dashboardOverview(session)),
           onTranscript: record => store.appendDashboardMessage(session.userId, item.conversationId, {
@@ -480,9 +528,12 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       } else {
         const { question } = conversation(session.userId, item.conversationId)
         questionAccess(session, question.id)
+        const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
+        settings = resolvePreferences(item.preferenceInputs || {}, config, learnerProfile)
+        const messages = store.listMessages(session.userId, item.conversationId)
         liveContext = {
-          systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: item.language, voice: true, teachingStyle: item.teachingStyle }),
-          history: boundedHistory(store.listMessages(session.userId, item.conversationId), { hint: effectiveMode(question, item.mode) === 'hint' }),
+          systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }),
+          history: boundedHistory(messages, { hint: effectiveMode(question, item.mode) === 'hint' }),
           getProgress: () => store.getProgress(session.userId),
           onTranscript: record => store.appendMessage(session.userId, item.conversationId, {
             role: record.role, contentMarkdown: record.text, mode: record.role === 'USER' && isSummaryRequest(record.text) ? 'SUMMARY' : 'VOICE', interrupted: record.interrupted,
@@ -499,8 +550,8 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
         try {
           started = true
           const handle = liveFactory(client, {
-            apiKey: config.apiKey, model: config.liveModel, voice: item.voice,
-            language: item.language, scope: item.scope === 'dashboard' ? 'dashboard' : 'question',
+            apiKey: config.apiKey, model: config.liveModel, voice: settings.voice,
+            language: settings.selectedLanguage, scope: item.scope === 'dashboard' ? 'dashboard' : 'question',
             ...liveContext,
             onDone: release,
             maxSessionMs: Math.max(1, Math.min(config.voiceMaxMs, session.expiresAt - Date.now())),

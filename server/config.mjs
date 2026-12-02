@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { TEACHING_STYLES, normalizeTeachingStyle, defaultVoiceForStyle } from './teaching-style.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const VERSION = '1.5.0'
+export const VERSION = '1.6.0'
 export const VOICES = Object.freeze(['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr', 'Achernar'])
 
 export function loadLocalEnv(root = ROOT) {

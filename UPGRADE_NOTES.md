@@ -1,4 +1,16 @@
-# Upgrade to Cly tutor 1.5.0
+# Upgrade to Cly tutor 1.6.0
+
+## New in 1.6.0: account-based explanation preferences
+
+This release adds **Personalise** in the Cly footer and optional method-specific **Explanation feedback** below complete question answers. Saved preferences and recent feedback guide future text replies, retries and new voice sessions. Account identity comes only from the authenticated session. The model is not retrained and no automatic mastery/ability profile is created.
+
+The database adds `cly_learning_profiles` and `cly_learning_feedback` without resetting existing chats, progress or ordinary thumbs. The new feedback is separate: the learner labels the presentation method and helpful/unclear/possible-error outcome. Changes replace a single vote; retries remove the superseded answer's label. Pausing excludes the saved memory from generation and blocks new method ratings. Reset clears preferences and these ratings, keeps chats/progress and preserves a paused state.
+
+Stop the old process. Extract `cly-charon-test-1.6.0` into a new folder and copy your working `.env`. Copy the old `runtime` directory while both servers are stopped if you want to retain the same local accounts and history, and use the same launcher as before. For a source update, run `npm ci` and `npm run build`. Restart, reload with Ctrl+Shift+R and confirm **1.6.0** on `/test-cly.html`. There is no new API key or model requirement.
+
+Update the full companion subtree, shared API types/audio hook and Node service together. A new `ClyLearningPreferences.tsx` is included in that subtree. Frontend controls now omit unselected session overrides so saved defaults can work; host defaults use validated `fallbackTeachingStyle`/`fallbackVoice` fields. An older frontend that always sends Charon/moderate still overrides the account settings. The host must refresh its existing Cly bridge when identity changes. Cross-device persistence requires the same backend database and stable authenticated user ID; this ZIP does not install a native app integration.
+
+See [PERSONALISATION.md](docs/PERSONALISATION.md) for the exact evidence threshold and limits. Personalisation changes how a reply is requested; actual teaching gains and Gemini adherence still require student testing.
 
 ## New in 1.5.0: conduct boundaries and teaching styles
 

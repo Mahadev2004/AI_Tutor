@@ -1,6 +1,6 @@
-# Test Cly voices and teaching styles · 1.5.0
+# Test Cly voices and personal teaching · 1.6.0
 
-This package runs the latest Cly homepage and question tutor on your computer. **Moderate/Charon remains the default.** Version 1.5.0 adds Strict/Kore, Soft/Achernar and respectful conduct boundaries. The dedicated Charon launcher, working model configuration and equation-display fixes are retained. Select Soft in the optional testing controls to compare the soft female Achernar voice.
+This package runs the latest Cly homepage and question tutor on your computer. **Moderate/Charon remains the default for a fresh account.** Version 1.6.0 adds saved teaching preferences and method-specific feedback. Existing Strict/Kore, Soft/Achernar, conduct boundaries and equation fixes remain. The dedicated Charon launcher still supplies a Charon default; a learner's saved choice or explicit selection can override it.
 
 The ZIP includes a freshly built interface, the complete integration source, the original 15 questions, the uploaded 68-question paper and a separate assessment page. It does not contain an API key or previous learner records. Node dependencies are installed on first launch, so internet access is required. Gemini inference also runs online; this is not an offline model download.
 
@@ -9,10 +9,10 @@ The ZIP includes a freshly built interface, the complete integration source, the
 For the 1.4.3 equation regression, open **Practice → CAT 2025 Slot I full paper → DILR → Question 26, Train reservations and occupancy**. Start voice and ask why 80 reservations on D–E start before C. When Cly uses the reported calculation, it should show `AE + BE = (4/7) × 140 = 80` as a formatted fraction/equation, with no `show_math`, `caption:` or `latex:` wrapper. End voice and reopen the same chat to check it again. Older saved replies with that wrapper should also display correctly after the upgrade. This checks display behavior; assess the explanation and voice yourself.
 
 1. Install **Node.js 24** from [nodejs.org](https://nodejs.org/), including npm. Reopen your terminal afterward. Supported versions are `>=24 <27`.
-2. **Extract the entire ZIP into a new folder.** Stop any older Cly server with Ctrl+C. Open the extracted `cly-charon-test-1.5.0` folder, not the ZIP viewer.
+2. **Extract the entire ZIP into a new folder.** Stop any older Cly server with Ctrl+C. Open the extracted `cly-charon-test-1.6.0` folder, not the ZIP viewer.
 3. Double-click **`setup.bat`**. Paste your Google AI Studio Gemini Developer API key into its hidden prompt and press Enter. If you already copied a working `.env` into this new folder, pressing Enter preserves its key. Setup saves configuration locally and makes no API request.
 4. Double-click **`start-charon-test.bat`**. Allow the first dependency installation to finish and keep the terminal open. The launcher uses your configured key and model names, chooses **Charon**, and starts a local demo with its own test database.
-5. Open **http://localhost:8787/test-cly.html**. If your `.env` uses another port, use the address printed by the terminal. Reload with Ctrl+Shift+R and click **Check connection**: it should show version **1.5.0**, provider **gemini**, and default voice **Charon**. This confirms configuration, not account access.
+5. Open **http://localhost:8787/test-cly.html**. If your `.env` uses another port, use the address printed by the terminal. Reload with Ctrl+Shift+R and click **Check connection**: it should show version **1.6.0**, provider **gemini**, and server default voice **Charon**. A learner's saved preferences can override this server default. This confirms configuration, not account access.
 6. Choose **Open Charon question test**, select **Aditi**, open the Cly orb and check **Gemini voice → Charon**. Click the voice button, allow microphone access, then ask your doubt. Use **End voice** when finished.
 
 For macOS/Linux:
@@ -38,7 +38,13 @@ Use the Original 15-question trial, question 1, **Linear equations**. Its refere
 | Continue | Choose Continue last doubt. | The correct question and saved conversation return. |
 | Separation | Switch from Aditi to Rohan. | The other profile does not show Aditi's chats or progress. |
 
-The test page also provides fourteen assessment items, desktop/mobile previews and **Download test notes**. Record your own pronunciation, clarity and response-delay judgment. The software tests do not certify that an explanation is satisfactory.
+The test page also provides seventeen assessment items, desktop/mobile previews and **Download test notes**. Record your own pronunciation, clarity and response-delay judgment. The software tests do not certify that an explanation is satisfactory.
+
+## Test personalisation across sign-ins
+
+Open **Personalise** in Cly's footer. Save an approach, language, pace, teaching style and voice for Aditi. End voice before editing settings. Sign out and back in to confirm retention, then switch to Rohan and check separation. Below a completed question reply, expand **Explanation feedback** and label the method you are rating plus its outcome. Ordinary thumbs remain separate. A possible-error label asks the next explanation to recheck its working; it is not counted as evidence for a style.
+
+For automatic adaptation, set approach to **Adapt from my feedback** and rate three distinct genuine replies using the method that helped. Inspect the recommendation and evidence in Personalise, then compare the next real Gemini response. Repeatedly rating the same answer must not add votes. Pause, ask another doubt and check normal tutoring; reset should erase the teaching profile/evidence while retaining pause, chats and progress. See [PERSONALISATION.md](docs/PERSONALISATION.md). No automated test establishes that this preference rule improves learning outcomes.
 
 ## Compare Soft, Moderate and Strict
 

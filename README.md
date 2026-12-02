@@ -1,8 +1,16 @@
-# Cly tutor · voice pilot 1.5.0
+# Cly tutor · voice pilot 1.6.0
 
 Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
+
+## Personal teaching memory in 1.6.0
+
+**Personalise** in Cly's footer opens account-based teaching preferences: explanation approach, reply language, pace, teaching style and voice. They are saved on the server for the authenticated learner and reused after sign-in. A current request or explicit session choice takes priority. The same profile guides question text, retries, homepage conversations and a new voice session; the underlying Gemini model is not retrained.
+
+Below a completed question answer, **Explanation feedback** lets the learner label the method they are rating and whether it helped, remained unclear or may contain a mistake. A recent unclear/error label guides the next explanation. Over time, a conservative rule chooses between small steps, example first, concept first and concise working using up to 60 recent method-specific ratings. A saved approach always wins over that recommendation. Ordinary thumbs, chat volume and an incorrect-answer report are not treated as proof of mastery or positive evidence for a teaching method.
+
+Students can inspect the recommendation and its evidence count, pause personalisation, or reset this memory while keeping chats and progress. Pausing remains in effect after a reset. No free-text personality profile is inferred from the conversation. See [PERSONALISATION.md](docs/PERSONALISATION.md) for the learning rule, account/device scope, limits and manual tests. The clean orb/panel is retained with a compact footer control and optional feedback expander.
 
 ## Respectful teaching styles and soft voice in 1.5.0
 

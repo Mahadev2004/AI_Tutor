@@ -1,6 +1,6 @@
-# Start here · Cly voice tutor 1.5.0
+# Start here · Cly voice tutor 1.6.0
 
-Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.5.0 adds respectful conduct rules and three teaching styles: Strict/Kore, Moderate/Charon and Soft/Achernar. It retains the working Gemini model configuration, equation fixes, **Charon testing launcher** and voice diagnostics. The homepage progress overview and last-doubt continuation remain behind the same **Need help?** orb. For the quickest voice test, follow **[CHARON_TESTING.md](CHARON_TESTING.md)**. The website integration files load authorized Clymber data after they are installed in the complete host app.
+Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.6.0 adds account-based teaching preferences and learning from explicit explanation feedback. It retains the three voices/styles, conduct rules, working Gemini models, equation fixes, **Charon testing launcher** and voice diagnostics. The homepage overview and last-doubt continuation remain behind the same **Need help?** orb. Follow **[CHARON_TESTING.md](CHARON_TESTING.md)** for a local run and [PERSONALISATION.md](docs/PERSONALISATION.md) for the memory test. The website integration files load authorized Clymber data after they are installed in the complete host app.
 
 ## Windows: first run
 
@@ -26,6 +26,8 @@ No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini c
 Use [docs/VOICE_DIAGNOSTICS.md](docs/VOICE_DIAGNOSTICS.md). Earlier Cly versions also used that message for a generic session rejection, so it does not establish that Charon or your key caused the problem. From this folder, `npm run check:voice -- --connect --compare-voices` compares two setup-only Live connections without sending audio or learner records. Share the safe output, not your `.env` or key. Preserve your older working `.env` locally when testing a new extracted folder.
 
 ## First useful test
+
+To test account memory, open Cly as **Aditi**, choose **Personalise** in its footer, save **Example first**, **Hindi / Hinglish**, **Slower pace**, and **Soft** with voice following the style. Ask a real Gemini doubt. End voice, sign out and back into Aditi: the choices should remain. Switch to **Rohan**: Aditi's preferences and method ratings must not appear. Below a completed question answer, expand **Explanation feedback** to rate the presentation separately from ordinary thumbs or an understanding mark. Set the saved approach to **Adapt from my feedback** to test automatic recommendations. Mock replies remain fixed references, so they test storage and controls, not adapted teaching quality.
 
 Open **http://localhost:8787/test-cly.html** with the service running.
 

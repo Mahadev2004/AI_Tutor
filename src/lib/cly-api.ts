@@ -7,6 +7,28 @@ export const TEACHING_STYLE_PRESETS: readonly TeachingStylePreset[] = Object.fre
   { id: 'moderate', label: 'Moderate', voice: 'Charon', description: 'Balanced, concise explanations and natural follow-ups.' },
   { id: 'soft', label: 'Soft', voice: 'Achernar', description: 'Gentle, patient explanations with a calm delivery.' },
 ])
+export type ExplanationApproach = 'step_by_step' | 'example_first' | 'concept_first' | 'concise'
+export const EXPLANATION_APPROACHES: readonly { id: ExplanationApproach; label: string }[] = Object.freeze([
+  { id: 'step_by_step', label: 'Small steps' },
+  { id: 'example_first', label: 'Example first' },
+  { id: 'concept_first', label: 'Concept first' },
+  { id: 'concise', label: 'Concise explanation' },
+])
+export type LearningFeedback = { approach: ExplanationApproach; outcome: 'helpful' | 'not_helpful' | 'incorrect' }
+export type LearningPreferences = {
+  approach: 'auto' | ExplanationApproach
+  language: 'auto' | 'en' | 'hi'
+  pace: 'normal' | 'slow'
+  teachingStyle: 'auto' | TeachingStyle
+  voice: string
+}
+export type LearningProfile = {
+  enabled: boolean
+  preferences: LearningPreferences
+  recommendation: { approach: ExplanationApproach; source: 'default' | 'feedback' | 'preference'; evidenceCount: number }
+  evidence: { ratedReplies: number; helpful: number; notHelpful: number; incorrect: number; approaches: Array<{ approach: ExplanationApproach; helpful: number; notHelpful: number }>; scope: 'account' | 'topic' }
+  updatedAt: string | null
+}
 export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string; teachingStyle?: TeachingStyle; teachingStyles?: TeachingStylePreset[] }
 export type Session = { authenticated: boolean; mode: 'demo' | 'site'; provider: Provider; profile?: { id: string; displayName: string } }
 export type PaperSection = 'QA' | 'VARC' | 'DILR'
@@ -18,7 +40,7 @@ export type Question = {
   context?: string; contextTitle?: string; options?: Array<{ label: string; text: string }>
   sourceDocumentId?: string; sourcePages?: number[]; referenceStatus?: 'reviewed' | 'key_only' | 'needs_review'
 }
-export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean; math?: MathSnippet[]; feedback?: 'up' | 'down' | null }
+export type Message = { id: string; role: 'USER' | 'ASSISTANT'; contentMarkdown: string; mode: 'TEXT' | 'VOICE' | 'SUMMARY'; createdAt: string; interrupted?: boolean; math?: MathSnippet[]; feedback?: 'up' | 'down' | null; learningFeedback?: LearningFeedback | null }
 export type ProgressStatus = 'not_started' | 'in_progress' | 'understood' | 'needs_review'
 export type Progress = { totalQuestions: number; discussed: number; understood: number; needsReview: number; doubtsAsked: number; items: Array<{ questionId: string; topic: string; status: ProgressStatus; doubtsAsked: number; lastActivityAt: string | null }>; summary: string }
 export type DashboardResumeTarget = { kind: 'demo'; questionId: string } | { kind: 'site'; request: { domain: 'QA'; track: string; topicSlug: string; questionIndex: number } | { domain: 'CAT'; mockId: string; questionNumber: number } }

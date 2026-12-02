@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, ArrowUp, AudioLines, ChartNoAxesColumnIncreasing, Check, RotateCcw, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react'
-import { api, ClyApiError, errorMessage, newTurnId, TEACHING_STYLE_PRESETS, type TeachingStyle, type TeachingStylePreset, type ConversationResult, type DashboardResumeTarget, type Message, type Progress, type Provider } from '@/lib/cly-api'
+import { api, ClyApiError, errorMessage, newTurnId, TEACHING_STYLE_PRESETS, type TeachingStyle, type TeachingStylePreset, type LearningFeedback, type LearningProfile, type ConversationResult, type DashboardResumeTarget, type Message, type Progress, type Provider } from '@/lib/cly-api'
 import { cn } from '@/lib/utils'
 import { ClyLauncher, VOICE_ORB_RESERVE } from './ClyLauncher'
 import { ClyOrb } from './ClyOrb'
 import { ClyMarkdown } from './ClyMarkdown'
 import { ClyPastChatsButton, ClyUsageButton } from './ClyHistoryControls'
 import { ClyDashboardOverview } from './ClyDashboardOverview'
+import { ClyExplanationFeedback, ClyLearningPreferencesButton, displayedTeachingChoices, useLearningProfile, type TeachingOverrides } from './ClyLearningPreferences'
 import { CLY_PANEL_WIDTHS, resolveClyPanelWidth, useClyPanel, useClyPanelRoom } from './cly-panel'
 import { CLY_SELECTION_PROMPT, selectedQuestionMessage, type ClyCompanionHandle, type ClySelection } from './cly-companion-contract'
 import { useClyVoice } from './use-cly-voice'
@@ -62,7 +63,7 @@ export type ClyCompanionProps = {
 /** Cookie-authenticated tutor in the deployed Cly launcher and panel layout. */
 export function ClyCompanion({
   questionId, questionLabel, provider, handle: externalHandle, enabled = true,
-  voiceAvailable = true, voices = ['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr', 'Achernar'], defaultVoice, defaultTeachingStyle = 'moderate', teachingStyles = TEACHING_STYLE_PRESETS, onProgress,
+  voiceAvailable = true, voices = ['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr', 'Achernar'], defaultVoice, defaultTeachingStyle, teachingStyles = TEACHING_STYLE_PRESETS, onProgress,
   renderHeaderActions, renderFooterActions, showProgressControls = false,
   showPreferences = false, showSendButton = false, connectionState = 'idle',
   connectionError = null, onRetryConnection, privacyPolicyHref, turnMode = 'explain',
@@ -86,9 +87,14 @@ export function ClyCompanion({
   const [retryingId, setRetryingId] = useState<string | null>(null)
   const [resuming, setResuming] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
-  const [language, setLanguage] = useState('auto')
-  const [teachingStyle, setTeachingStyle] = useState<TeachingStyle>(defaultTeachingStyle)
-  const [voiceName, setVoiceName] = useState(defaultVoice ?? teachingStyles.find(item => item.id === defaultTeachingStyle)?.voice ?? 'Charon')
+  const [teachingOverrides, setTeachingOverrides] = useState<TeachingOverrides>({})
+  const learningScope = mode + ':' + (questionId ?? '')
+  const learning = useLearningProfile(learningScope, open && enabled && canLoad)
+  const teachingFallbacks = { fallbackTeachingStyle: defaultTeachingStyle, fallbackVoice: defaultVoice }
+  const displayedChoices = displayedTeachingChoices(learning.profile, teachingOverrides, teachingFallbacks)
+  const language = displayedChoices.language
+  const teachingStyle = displayedChoices.teachingStyle
+  const voiceName = displayedChoices.voice
   const [composerTop, setComposerTop] = useState<number | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
@@ -121,7 +127,7 @@ export function ClyCompanion({
   endVoice.current = voice.end
   const voiceActive = voice.state !== 'idle'
   const voiceBusy = voice.state === 'starting' || voice.state === 'ending'
-  const busy = loading || sending || resuming || feedbackPending !== null || connectionState === 'connecting'
+  const busy = loading || sending || resuming || feedbackPending !== null || learning.mutating || connectionState === 'connecting'
   const status = data?.progress.items.find(item => item.questionId === questionId)?.status ?? 'not_started'
 
   useEffect(() => {
@@ -160,13 +166,14 @@ export function ClyCompanion({
     ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); endVoice.current()
     feedbackInFlight.current = false; resumeInFlight.current = false
     resumedContext.current = null
+    setTeachingOverrides({})
     dashboardInteracted.current = false
     setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); setSending(false); setFeedbackPending(null); setRetryingId(null); setResuming(false)
     return () => { ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort() }
   }, [questionId, mode])
   useEffect(() => {
     if (open && enabled && canLoad) void load()
-    if (!open || !enabled || !canLoad) { endVoice.current(); ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); feedbackInFlight.current = false; resumeInFlight.current = false; setLoading(false); setSending(false); setPending(null); setFeedbackPending(null); setRetryingId(null); setResuming(false); if (!canLoad) setData(null) }
+    if (!open || !enabled || !canLoad) { setTeachingOverrides({}); endVoice.current(); ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); feedbackInFlight.current = false; resumeInFlight.current = false; setLoading(false); setSending(false); setPending(null); setFeedbackPending(null); setRetryingId(null); setResuming(false); if (!canLoad) setData(null) }
   }, [open, enabled, canLoad, load])
   useEffect(() => {
     const previous = wasOpen.current; wasOpen.current = open
@@ -232,7 +239,7 @@ export function ClyCompanion({
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setPending(content)
     try {
-      const result = await api<Pick<ConversationResult, 'messages' | 'progress' | 'retryableMessageId' | 'overview'>>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, language, teachingStyle, ...(mode && !dashboard ? { mode } : {}) }, signal: abort.signal })
+      const result = await api<Pick<ConversationResult, 'messages' | 'progress' | 'retryableMessageId' | 'overview'>>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, language: teachingOverrides.language, teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...(mode && !dashboard ? { mode } : {}) }, signal: abort.signal })
       if (generation.current !== token) return
       setData(current => current ? { ...current, ...result } : current)
       progressCallback.current?.(result.progress)
@@ -281,15 +288,33 @@ export function ClyCompanion({
     finally { if (generation.current === token) { feedbackInFlight.current = false; setFeedbackPending(null) } }
   }
 
+  async function giveLearningFeedback(message: Message, feedback: LearningFeedback | null): Promise<boolean> {
+    if (dashboard || !data || busy || voiceActive || feedbackInFlight.current || message.role !== 'ASSISTANT' || message.mode === 'SUMMARY' || message.interrupted) return false
+    feedbackInFlight.current = true
+    const token = ++generation.current
+    const abort = new AbortController(); feedbackAbort.current = abort
+    setFeedbackPending(message.id); setError(null)
+    try {
+      const result = await api<{ messageId: string; learningFeedback: LearningFeedback | null; profile: LearningProfile }>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/learning-feedback`, { method: 'POST', body: { messageId: message.id, feedback }, signal: abort.signal })
+      if (generation.current !== token || abort.signal.aborted) return false
+      setData(current => current ? { ...current, messages: current.messages.map(item => item.id === result.messageId ? { ...item, learningFeedback: result.learningFeedback } : item) } : current)
+      learning.accept(result.profile)
+      return true
+    } catch (reason) {
+      if (generation.current === token && !abort.signal.aborted) setError(errorMessage(reason))
+      return false
+    } finally { if (generation.current === token) { feedbackInFlight.current = false; setFeedbackPending(null) } }
+  }
+
   async function tryAgain(messageId: string) {
     if (!data || busy || voiceActive || data.retryableMessageId !== messageId) return
     const token = ++generation.current
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setRetryingId(messageId); setError(null); dashboardInteracted.current = true; stickToBottom.current = true
     try {
-      const result = await api<ConversationResult>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/retry`, { method: 'POST', body: { messageId, clientTurnId: newTurnId(), language, teachingStyle }, signal: abort.signal })
+      const result = await api<ConversationResult>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/retry`, { method: 'POST', body: { messageId, clientTurnId: newTurnId(), language: teachingOverrides.language, teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks }, signal: abort.signal })
       if (generation.current !== token || abort.signal.aborted) return
-      setData(result); voice.clearTurns(); progressCallback.current?.(result.progress)
+      setData(result); voice.clearTurns(); learning.reload(); progressCallback.current?.(result.progress)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
     finally { if (generation.current === token) { setSending(false); setRetryingId(null) } }
   }
@@ -367,6 +392,7 @@ export function ClyCompanion({
                 <button type="button" aria-label="This reply did not help" aria-pressed={message.feedback === 'down'} disabled={busy || voiceActive} onClick={() => void giveFeedback(message, 'down')} className={cn('grid size-7 place-items-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40', message.feedback === 'down' && 'text-indigo')}><ThumbsDown aria-hidden="true" className="size-3.5" /></button>
                 {message.mode === 'TEXT' && data?.retryableMessageId === message.id ? <button type="button" disabled={busy || voiceActive} onClick={() => void tryAgain(message.id)} title="Ask again for a new reply." className="ml-1 inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40"><RotateCcw aria-hidden="true" className="size-3.5" />Try again</button> : null}
               </div>
+              {!dashboard && message.mode !== 'SUMMARY' && !message.interrupted ? <ClyExplanationFeedback feedback={message.learningFeedback} enabled={learning.profile?.enabled === true} disabled={busy || voiceActive} onSave={feedback => giveLearningFeedback(message, feedback)} /> : null}
               {lastAssistant?.id === message.id && !pending && !sending && !voiceActive ? <div className="flex flex-wrap gap-2">{followUps.map(prompt => <button key={prompt} type="button" onClick={() => void send(prompt, 'ask', turnMode)} disabled={busy} className="cly-chip">{prompt}</button>)}</div> : null}
             </> : null}
           </div>)}
@@ -382,12 +408,13 @@ export function ClyCompanion({
         <div className="flex items-end gap-2 rounded-2xl border border-line-2 bg-paper py-1.5 pl-3.5 pr-1.5 focus-within:border-indigo/50 focus-within:ring-2 focus-within:ring-indigo/15">
           <textarea ref={inputRef} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={keyboard} rows={1} maxLength={2000} disabled={!data || busy || voiceBusy} placeholder={dashboard ? "Ask Cly about your progress" : "Ask Cly about this question"} aria-label="Message for Cly" style={{ overflowY: draft ? 'auto' : 'hidden' }} className="max-h-40 min-h-[36px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-0 py-1.5 text-sm leading-6 text-ink shadow-none outline-none ring-0 placeholder:text-ink-muted focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:cursor-not-allowed" />
           {showSendButton ? <button type="button" onClick={() => void send(draft)} disabled={!data || busy || voiceBusy || !draft.trim()} aria-label="Send message" className="cly-icon-button"><ArrowUp size={18} /></button> : null}
-          <button type="button" onClick={() => { if (voiceActive) voice.end(); else { setError(null); panel.markAsked(); dashboardInteracted.current = true; stickToBottom.current = true; voice.start(voiceName, language, teachingStyle) } }} disabled={voiceActive ? voice.state === 'ending' : !data || busy || !voiceAvailable || provider === 'mock'} title={provider === 'mock' ? 'Live voice is available in Gemini mode. The mock demo does not synthesize speech.' : !voiceAvailable ? 'Cly voice is not switched on here.' : undefined} aria-label={voiceActive ? 'End voice' : 'Talk to Cly'} aria-pressed={voiceActive} className="grid size-9 shrink-0 place-items-center rounded-full bg-indigo text-paper transition-colors hover:bg-indigo-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40">{voiceActive ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <AudioLines aria-hidden="true" className="size-4" />}</button>
+          <button type="button" onClick={() => { if (voiceActive) voice.end(); else { setError(null); panel.markAsked(); dashboardInteracted.current = true; stickToBottom.current = true; voice.start(teachingOverrides.voice, teachingOverrides.language, teachingOverrides.teachingStyle, teachingFallbacks) } }} disabled={voiceActive ? voice.state === 'ending' : !data || busy || !voiceAvailable || provider === 'mock'} title={provider === 'mock' ? 'Live voice is available in Gemini mode. The mock demo does not synthesize speech.' : !voiceAvailable ? 'Cly voice is not switched on here.' : undefined} aria-label={voiceActive ? 'End voice' : 'Talk to Cly'} aria-pressed={voiceActive} className="grid size-9 shrink-0 place-items-center rounded-full bg-indigo text-paper transition-colors hover:bg-indigo-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40">{voiceActive ? <Square aria-hidden="true" className="size-3.5 fill-current" /> : <AudioLines aria-hidden="true" className="size-4" />}</button>
         </div>
         {voiceActive ? <p role="status" aria-live="polite" className="flex items-center justify-center gap-2 text-center text-xs text-ink-muted">{voice.state === 'ending' ? 'Microphone closed. Saving the conversation…' : voice.state === 'starting' ? 'Connecting voice…' : voice.state === 'speaking' ? 'Cly is speaking. Speak to interrupt.' : voice.state === 'thinking' ? 'Cly is thinking…' : 'Listening. Ask your question.'}</p> : null}
         {voiceActive ? <p className="text-center text-[11px] leading-4 text-ink-muted">Your voice is sent to Google to run this conversation. Clymber saves the text of what was said.{privacyPolicyHref ? <> <a href={privacyPolicyHref} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo underline-offset-2 hover:underline">Privacy policy</a></> : null}</p> : null}
-        {!voiceActive && showPreferences ? <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"><label>Teaching style <select aria-label="Teaching style" value={teachingStyle} onChange={event => { const next = teachingStyles.find(item => item.id === event.target.value); if (next) { setTeachingStyle(next.id); if (voices.includes(next.voice)) setVoiceName(next.voice) } }} disabled={busy} className="max-w-[120px] rounded border border-line bg-paper px-1 py-1 text-ink">{teachingStyles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label>Reply language <select aria-label="Reply language" value={language} onChange={event => setLanguage(event.target.value)} disabled={busy} className="max-w-[130px] rounded border border-line bg-paper px-1 py-1 text-ink"><option value="auto">Match me</option><option value="en">English</option><option value="hi">Hindi / Hinglish</option></select></label>{provider === 'gemini' ? <label>Voice <select aria-label="Gemini voice" value={voiceName} onChange={event => setVoiceName(event.target.value)} disabled={busy} className="max-w-[140px] rounded border border-line bg-paper px-1 py-1 text-ink">{voices.map(name => <option key={name} value={name}>{name === 'Achernar' ? 'Achernar · soft' : name}</option>)}</select></label> : <span>Demo: live voice unavailable</span>}</div> : null}
-        <div className="flex items-center justify-center gap-3 text-[11px] leading-4 text-ink-muted"><p className="min-w-0">Cly can make mistakes. Check important steps.</p>{hostFooter ? <><span aria-hidden="true" className="h-3 w-px shrink-0 bg-line-2" />{hostFooter}</> : null}</div>
+        {!voiceActive && showPreferences ? <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"><label>Teaching style <select aria-label="Teaching style" value={teachingStyle} onChange={event => { const next = teachingStyles.find(item => item.id === event.target.value); if (next) { setTeachingOverrides(current => ({ ...current, teachingStyle: next.id, voice: voices.includes(next.voice) ? next.voice : undefined })) } }} disabled={busy} className="max-w-[120px] rounded border border-line bg-paper px-1 py-1 text-ink">{teachingStyles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label>Reply language <select aria-label="Reply language" value={language} onChange={event => setTeachingOverrides(current => ({ ...current, language: event.target.value as TeachingOverrides['language'] }))} disabled={busy} className="max-w-[130px] rounded border border-line bg-paper px-1 py-1 text-ink"><option value="auto">Match me</option><option value="en">English</option><option value="hi">Hindi / Hinglish</option></select></label>{provider === 'gemini' ? <label>Voice <select aria-label="Gemini voice" value={voiceName} onChange={event => setTeachingOverrides(current => ({ ...current, voice: event.target.value }))} disabled={busy} className="max-w-[140px] rounded border border-line bg-paper px-1 py-1 text-ink">{voices.map(name => <option key={name} value={name}>{name === 'Achernar' ? 'Achernar · soft' : name}</option>)}</select></label> : <span>Demo: live voice unavailable</span>}</div> : null}
+        {!voiceActive && showPreferences && Object.keys(teachingOverrides).length ? <button type="button" onClick={() => setTeachingOverrides({})} disabled={busy} className="text-xs font-medium text-indigo underline-offset-2 hover:underline">Use saved defaults</button> : null}
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] leading-4 text-ink-muted"><p className="min-w-0">Cly can make mistakes. Check important steps.</p>{hostFooter ? <><span aria-hidden="true" className="h-3 w-px shrink-0 bg-line-2" />{hostFooter}</> : null}<span aria-hidden="true" className="h-3 w-px shrink-0 bg-line-2" /><ClyLearningPreferencesButton resource={learning} scope={learningScope} disabled={busy || voiceActive || !canLoad} voiceActive={voiceActive} voices={voices} onChanged={reset => { setTeachingOverrides({}); if (reset) { setData(current => current ? { ...current, messages: current.messages.map(item => ({ ...item, learningFeedback: null })) } : current); void reload() } }} /></div>
       </footer>
     </div>
   )

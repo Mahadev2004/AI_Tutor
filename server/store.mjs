@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { normalizeQuestion, safeId } from './auth.mjs';
 import { normalizeMath } from './math.mjs';
 import { normalizeDashboardContext, normalizeResumeRequest } from './dashboard.mjs';
+import { buildLearningProfile, DEFAULT_LEARNING_PREFERENCES, LEARNING_FEEDBACK_LIMIT, validateLearningFeedback, validateLearningPreferencesPatch } from './learner-memory.mjs';
 
 export class StoreError extends Error {
   constructor(message = 'That item was not found.', { status = 404, code = 'NOT_FOUND' } = {}) {
@@ -123,6 +124,22 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
     );
     CREATE INDEX IF NOT EXISTS cly_sessions_expiry ON cly_sessions(expires_at);
     CREATE TABLE IF NOT EXISTS cly_used_nonces (nonce_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS cly_learning_profiles (
+      user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+      preferences_json TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES cly_users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS cly_learning_feedback (
+      user_id TEXT NOT NULL, message_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      approach TEXT NOT NULL CHECK(approach IN ('step_by_step','example_first','concept_first','concise')),
+      outcome TEXT NOT NULL CHECK(outcome IN ('helpful','not_helpful','incorrect')),
+      updated_at INTEGER NOT NULL, PRIMARY KEY(user_id,message_id),
+      FOREIGN KEY(user_id) REFERENCES cly_users(id) ON DELETE CASCADE,
+      FOREIGN KEY(message_id) REFERENCES cly_messages(id) ON DELETE CASCADE,
+      FOREIGN KEY(conversation_id,user_id) REFERENCES cly_conversations(id,user_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS cly_learning_feedback_recent ON cly_learning_feedback(user_id,updated_at DESC);
   `);
 
   // Additive migration for a pilot database created before scoped sessions.
@@ -198,6 +215,7 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       ...(row.hint_only ? { hintOnly: true } : {}),
       ...(math.length ? { math } : {}),
       ...(row.feedback ? { feedback: row.feedback } : {}),
+      ...(row.learning_approach ? { learningFeedback: { approach: row.learning_approach, outcome: row.learning_outcome } } : {}),
     };
   }
   function purgeExpired() {
@@ -220,6 +238,64 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
       identity(userId);
       const row = query('SELECT id,display_name FROM cly_users WHERE id=?', userId);
       return row ? { id: row.id, displayName: row.display_name } : null;
+    },
+    /** Account-scoped, structured memory. Reading an untouched profile writes nothing. */
+    getLearningProfile(userId, { topic } = {}) {
+      requireUser(userId);
+      input(topic === undefined || (typeof topic === 'string' && topic.length > 0 && topic.length <= 200), 'Invalid learning topic.');
+      const row = query('SELECT enabled,preferences_json,updated_at FROM cly_learning_profiles WHERE user_id=?', userId);
+      const feedback = all('SELECT approach,outcome,topic FROM cly_learning_feedback WHERE user_id=? ORDER BY updated_at DESC,rowid DESC LIMIT ?', userId, LEARNING_FEEDBACK_LIMIT);
+      return buildLearningProfile({ enabled: row ? row.enabled === 1 : true, preferences: row ? JSON.parse(row.preferences_json) : {}, feedback, topic, updatedAt: iso(row?.updated_at) });
+    },
+    updateLearningPreferences(userId, patch) {
+      requireUser(userId);
+      let checked;
+      try { checked = validateLearningPreferencesPatch(patch); }
+      catch (error) { throw new StoreError(error.message, { status: 400, code: 'INVALID_INPUT' }); }
+      return transaction(() => {
+        const previous = store.getLearningProfile(userId);
+        const enabled = checked.enabled ?? previous.enabled;
+        const preferences = { ...previous.preferences, ...checked.preferences };
+        run(`INSERT INTO cly_learning_profiles(user_id,enabled,preferences_json,updated_at) VALUES(?,?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,preferences_json=excluded.preferences_json,updated_at=excluded.updated_at`,
+          userId, enabled ? 1 : 0, JSON.stringify(preferences), now());
+        return store.getLearningProfile(userId);
+      });
+    },
+    resetLearningProfile(userId) {
+      requireUser(userId);
+      return transaction(() => {
+        const paused = query('SELECT enabled FROM cly_learning_profiles WHERE user_id=?', userId)?.enabled === 0;
+        run('DELETE FROM cly_learning_feedback WHERE user_id=?', userId);
+        run('DELETE FROM cly_learning_profiles WHERE user_id=?', userId);
+        // Forgetting saved teaching information must not undo an opt-out.
+        if (paused) run('INSERT INTO cly_learning_profiles(user_id,enabled,preferences_json,updated_at) VALUES(?,0,?,?)', userId, JSON.stringify(DEFAULT_LEARNING_PREFERENCES), now());
+        return store.getLearningProfile(userId);
+      });
+    },
+    /** One explicit presentation label per owned answer; never a mastery update. */
+    setLearningFeedback(userId, conversationId, messageId, value) {
+      const conversation = requireConversation(userId, conversationId); itemId(messageId);
+      let checked;
+      try { checked = validateLearningFeedback(value); }
+      catch (error) { throw new StoreError(error.message, { status: 400, code: 'INVALID_INPUT' }); }
+      const question = ownQuestion(userId, conversation.questionId);
+      const target = query("SELECT id,hint_only FROM cly_messages WHERE user_id=? AND conversation_id=? AND id=? AND role='ASSISTANT' AND mode IN ('TEXT','VOICE') AND interrupted=0", userId, conversationId, messageId);
+      if (!target || (question.mode === 'hint' && !target.hint_only)) throw new StoreError();
+      return transaction(() => {
+        const profile = store.getLearningProfile(userId);
+        if (checked && !profile.enabled) throw new StoreError('Learning memory is paused. Enable it before adding explanation feedback.', { status: 409, code: 'LEARNING_PAUSED' });
+        const existing = query('SELECT approach,outcome FROM cly_learning_feedback WHERE user_id=? AND message_id=?', userId, messageId);
+        if ((checked === null && !existing) || (checked && existing?.approach === checked.approach && existing?.outcome === checked.outcome)) return { messageId, learningFeedback: checked };
+        if (checked) {
+          run(`INSERT INTO cly_learning_feedback(user_id,message_id,conversation_id,topic,approach,outcome,updated_at) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(user_id,message_id) DO UPDATE SET topic=excluded.topic,approach=excluded.approach,outcome=excluded.outcome,updated_at=excluded.updated_at`,
+            userId, messageId, conversationId, question.topic, checked.approach, checked.outcome, now());
+        } else run('DELETE FROM cly_learning_feedback WHERE user_id=? AND message_id=?', userId, messageId);
+        run(`INSERT INTO cly_learning_profiles(user_id,enabled,preferences_json,updated_at) VALUES(?,?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET updated_at=excluded.updated_at`, userId, profile.enabled ? 1 : 0, JSON.stringify(profile.preferences ?? DEFAULT_LEARNING_PREFERENCES), now());
+        return { messageId, learningFeedback: checked };
+      });
     },
     saveQuestion(userId, reference) {
       requireUser(userId);
@@ -292,7 +368,9 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
     },
     listMessages(userId, conversationId) {
       requireConversation(userId, conversationId);
-      return all('SELECT * FROM cly_messages WHERE user_id=? AND conversation_id=? ORDER BY sequence', userId, conversationId).map(message);
+      return all(`SELECT m.*,f.approach AS learning_approach,f.outcome AS learning_outcome FROM cly_messages m
+        LEFT JOIN cly_learning_feedback f ON f.user_id=m.user_id AND f.message_id=m.id
+        WHERE m.user_id=? AND m.conversation_id=? ORDER BY m.sequence`, userId, conversationId).map(message);
     },
     visibleMessages(userId, conversationId) {
       const conversation = requireConversation(userId, conversationId);
@@ -334,6 +412,8 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
         if (!target || target.messageId !== messageId) throw new StoreError('Only the latest completed text reply can be tried again.', { status: 409, code: 'RETRY_UNAVAILABLE' });
         const time = now();
         run("UPDATE cly_messages SET content_markdown=?,math_json='[]',feedback=NULL,created_at=? WHERE user_id=? AND conversation_id=? AND id=?", assistantText.trim(), time, userId, conversationId, messageId);
+        const removedFeedback = run('DELETE FROM cly_learning_feedback WHERE user_id=? AND message_id=?', userId, messageId).changes;
+        if (removedFeedback) run('UPDATE cly_learning_profiles SET updated_at=? WHERE user_id=?', time, userId);
         run('INSERT INTO cly_reply_retries(user_id,conversation_id,client_turn_id,message_id,created_at) VALUES(?,?,?,?,?)', userId, conversationId, clientTurnId, messageId, time);
       });
     },

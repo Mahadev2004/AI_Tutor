@@ -1,4 +1,47 @@
-# Cly tutor verification · 1.5.0
+# Cly tutor verification · 1.6.0
+
+Verified 2 December 2026 on Linux / Node.js 24. This release adds durable, account-specific teaching preferences and learner-labelled explanation feedback. The application adapts its context/instructions; the underlying Gemini model is not retrained. No real API key, provider generation or microphone was used for these checks.
+
+| Check | Result | Scope |
+| --- | --- | --- |
+| Complete unit and HTTP integration suite | **340 passed, 0 failed, 0 skipped** | 44 new cases since 1.5.0, plus retained maths, voice, conduct, profile, dashboard, access and packaging checks. |
+| Learner-memory store | **15 new tests passed** | Additive migration/reopen, account isolation, validation, recent-60 evidence, threshold/topic fallback, label replacement/clear/idempotence, accuracy flags, pause/reset, retry timestamp and account erasure. Included in the full suite. |
+| Learning-profile HTTP integration | **9 new tests passed** | Authentication, origin/input checks, rejected forged account selectors, session persistence, saved versus current choices, feedback reaching generation without progress changes, busy-write guard and signed hint reauthorization. Included in the full suite. |
+| Fixed memory/feedback prompt composition | **8 new tests passed** | No raw memory-text interpolation; distinct approach guidance; bounded evidence; current request priority; permitted hint context; most recent eligible explanation labels; paused memory exclusion. Included in the full suite. |
+| Account-aware Live setup | **6 new tests passed** | Actual local HTTP ticket and authenticated socket flow reaches a simulated Gemini setup with saved settings; updating/pausing memory after ticket creation changes the connection-time snapshot. Question and dashboard scopes are covered. Included in the full suite. |
+| Frontend preference behavior | **6 new tests passed** | Rendering and pure default/override behavior, fixed feedback labels, isolated controls and cautious evidence wording. No browser interaction or visual certification is implied. Included in the full suite. |
+| Frontend and Next integration typechecks | **Passed** | The supplied adapters compile. The complete Clymber host still needs its own signed-in integration test. |
+| Production build | **Passed** | No dependency version changes. Existing bundle-size advisory remains non-blocking. |
+| Testing page | **JavaScript syntax passed** | Seventeen manual assessment items include persistence, feedback adaptation, pause/reset and separate accounts. |
+| Extracted candidate ZIP | **Passed** | 224 entries; all 223 manifest file sizes/hashes verified with a standard ZIP reader. New runtime modules, UI component and guide present; private environment, runtime records and dependencies excluded. |
+| Rebuild from extracted source | **Passed** | Both typechecks/build succeeded and every distribution hash matched. Reused the unchanged installed dependency set. |
+| Extracted startup and local acceptance | **16 checks passed** | Ten existing demo/profile/progress/origin checks plus six memory checks: save, separate accounts, re-login, pause, reset retaining progress/pause, and process-restart persistence. No provider inference. |
+| Real explanation quality, learning gain and speech quality | **Not measured** | Requires real Gemini interactions, learner feedback and independent check/transfer questions. Mock replies are fixed references. |
+| Native Windows, fresh browser interaction and full-site deployment | **Not run** | Local Chromium remains unavailable; cloud access to the local preview was previously rejected by automatic approval review. No alternate browser route was attempted. |
+
+## Account and state review
+
+Memory reads/writes use only the authenticated session user. Preference inputs are fixed enums; the browser cannot submit another student ID or a free-text profile. Generation receives bounded method guidance and counts, not a summary of private chats. Access/hint restrictions are applied independently and are never relaxed by a preference.
+
+Profile controls wait for the authorized companion connection. Requests have abort/generation guards. During reauthorization the profile snapshot is hidden, transient teaching overrides clear, and form drafts are tied to the exact current profile object. A previous account's draft cannot appear while the next profile loads. Successful retry refreshes cached evidence after removing its old method label.
+
+The complete host must still change its existing `refreshKey` or unmount Cly when the authenticated identity changes. The local demo already clears/key-switches companions by profile ID. This source package cannot detect an identity change that the host never communicates.
+
+## What the adaptation establishes
+
+Explicit saved preferences win over an automatically recommended approach. Automatic recommendations use only recent, explicit presentation ratings, with the documented conservative threshold; ordinary thumbs, conversation length and possible-error labels are not positive style evidence. Current instructions take priority over remembered defaults. A recent unclear label asks for a different representation; a possible-error label asks for verification, without treating the report as a proven wrong answer.
+
+Helpful feedback does not mark mastery or correctness. Pausing excludes saved memory and recent-label guidance from the prompt while retaining inspectable records; reset removes these records but preserves pause, chats and progress. Text requests load current account memory; voice takes a fresh snapshot at connection and remains on that snapshot until ended. Arbitrary spoken preferences are not silently persisted.
+
+Software checks prove data flow and state behavior, not that the model always follows its instructions or that students learn better. See [PERSONALISATION.md](docs/PERSONALISATION.md) for manual scenarios and the proposed correctness, clarity and transfer-question measures.
+
+## Release provenance
+
+The tested candidate source matches the final source except for this verification report. The final package records the published GitHub commit/tree, then receives a fresh archive hash/manifest check and source-blob comparison. Use [START_HERE.md](START_HERE.md) and [CHARON_TESTING.md](CHARON_TESTING.md) to test from an extracted folder while preserving your working environment and runtime database.
+
+---
+
+# Historical verification · 1.5.0
 
 Verified 2 December 2026 on Linux / Node.js 24. This release adds conservative typed-conduct checks, common respectful teaching instructions and three teaching-style/voice presets. The Gemini endpoint and configured model names are retained. No real API key, live provider inference or microphone was used for these checks.
 

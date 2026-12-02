@@ -142,3 +142,33 @@ for (const scope of ['question', 'dashboard']) test(`${scope} voice style and vo
   assert.equal(unsupported.data.error.code, 'INVALID_VOICE')
   assert.equal(f.upstreams.length, 0)
 })
+
+for (const scope of ['question', 'dashboard']) {
+  for (const state of ['saved', 'changed-after-ticket', 'paused-after-ticket']) test(`${scope} Live setup uses current account memory: ${state}`, { timeout: 5000 }, async t => {
+    const f = await fixture(t, scope)
+    const saved = await f.request('/learning-profile', { preferences: { teachingStyle: 'soft', language: 'hi', pace: 'slow', approach: 'example_first' } })
+    assert.equal(saved.status, 200)
+    const ticket = await f.request(f.ticketPath, { fallbackTeachingStyle: 'moderate', fallbackVoice: 'Charon' })
+    assert.equal(ticket.status, 200)
+    if (state === 'changed-after-ticket') assert.equal((await f.request('/learning-profile', { preferences: { teachingStyle: 'strict', language: 'en', approach: 'concise' } })).status, 200)
+    if (state === 'paused-after-ticket') assert.equal((await f.request('/learning-profile', { enabled: false })).status, 200)
+    const expected = state === 'saved' ? 'Achernar' : state === 'changed-after-ticket' ? 'Kore' : 'Charon'
+    const client = new WebSocket(f.base.replace('http:', 'ws:') + ticket.data.wsPath, { headers: { cookie: f.cookie, origin: f.config.publicOrigin } })
+    t.after(() => client.terminate())
+    const [raw] = await once(client, 'message', { signal: AbortSignal.timeout(4000) })
+    assert.equal(JSON.parse(raw).voice, expected)
+    const setup = f.upstreams[0].sent.find(value => value.setup).setup
+    assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, expected)
+    const prompt = setup.systemInstruction.parts[0].text
+    if (state === 'paused-after-ticket') {
+      assert.doesNotMatch(prompt, /ACCOUNT TEACHING MEMORY|shorter spoken chunks/)
+      assert.match(prompt, /TEACHING STYLE: moderate/)
+    } else {
+      assert.match(prompt, /ACCOUNT TEACHING MEMORY/)
+      assert.match(prompt, /shorter spoken chunks/)
+      assert.match(prompt, state === 'saved' ? /Language preference: Hindi/ : /Language preference: English/)
+      assert.match(prompt, state === 'saved' ? /TEACHING STYLE: soft/ : /TEACHING STYLE: strict/)
+    }
+    const closed = once(client, 'close'); client.close(); await closed
+  })
+}

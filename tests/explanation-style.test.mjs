@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildTutorInstruction } from '../server/policy.mjs'
+import { buildLiveSetup } from '../server/live.mjs'
 import { teachingStyleInstruction, TEACHING_STYLES } from '../server/teaching-style.mjs'
 
 const question = { id: 'q-pace', topic: 'Progressions', stem: 'Find k.', answer: '29', solution_steps: ['Sum both sides.'] }
@@ -29,6 +30,8 @@ test('spoken replies keep the slower teaching pace and give a full solution in o
   assert.match(voice, /Slow down further for numbers, fractions, equations and the final answer/)
   assert.match(voice, /speak all of its steps in this reply without pausing to ask whether to continue/)
   assert.doesNotMatch(buildTutorInstruction(question, { voice: false }), /SPOKEN REPLY/)
+  const { setup } = buildLiveSetup({ model: 'gemini-3.8-live', voice: 'Charon', systemInstruction: voice })
+  assert.equal(setup.generationConfig.maxOutputTokens, 3072)
 })
 
 test('every teaching style asks for an unhurried pace', () => {

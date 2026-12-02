@@ -60,7 +60,7 @@ export function parseClientMessage(raw, isBinary = false) {
   if (value.type === 'stop' && exactKeys(value, ['type'])) return { type: 'stop' };
   if (value.type === 'text' && exactKeys(value, ['type', 'text']) && typeof value.text === 'string') {
     const text = value.text.trim();
-    if (text && text.length <= 2000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) return { type: 'text', text };
+    if (text && text.length <= 2000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) return { type: 'text', text };
   }
   if (value.type === 'audio' && exactKeys(value, ['type', 'data', 'sampleRate']) && value.sampleRate === 16000) {
     const audio = decodeAudio(value.data, 16000);
@@ -70,6 +70,7 @@ export function parseClientMessage(raw, isBinary = false) {
 }
 
 const LIVE_ERROR_MESSAGES = Object.freeze({
+  LIVE_REGION_UNAVAILABLE: 'Gemini voice is not available from the server region that handled this session. The site owner must route Gemini traffic through a supported region.',
   LIVE_ACCESS_DENIED: 'Gemini voice access was denied. Check the server API key, API restrictions and access to the configured Live model.',
   LIVE_RATE_LIMITED: 'Gemini voice quota or rate limit was reached. Check your project limits, then try again later.',
   LIVE_CONFIG_REJECTED: 'Gemini rejected the configured voice model or session format. Check CLY_LIVE_MODEL and the server setup.',
@@ -121,6 +122,7 @@ function liveFailureFacts(error = {}) {
 export function safeLiveError(error = {}) {
   const authored = code => ({ code, message: LIVE_ERROR_MESSAGES[code] });
   const facts = liveFailureFacts(error);
+  if (facts.category === 'unsupported_location') return authored('LIVE_REGION_UNAVAILABLE');
   if (facts.category === 'billing_or_tier' || facts.category === 'authentication' || facts.category === 'permission') return authored('LIVE_ACCESS_DENIED');
   if (facts.category === 'quota') return authored('LIVE_RATE_LIMITED');
   // A symbolic status must not hide a usable numeric code in the same payload.
@@ -181,7 +183,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [] }
     model: `models/${id}`,
     generationConfig: {
       responseModalities: ['AUDIO'],
-      maxOutputTokens: 1536,
+      maxOutputTokens: 3072,
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
     },
     systemInstruction: { parts: [{ text: `${systemInstruction}\n\nFor a request about the learner's progress, call get_progress_summary and use only its returned facts. Do not infer mastery from a conversation. The tool has no user identifier: it is already scoped to the signed-in learner. Never claim to have updated progress; this tool is read-only.` }] },

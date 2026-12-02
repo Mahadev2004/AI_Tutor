@@ -28,7 +28,14 @@ class SimulatedGemini extends EventEmitter {
     if (event.clientContent) {
       this.event({ serverContent: { interrupted: true, turnComplete: true } })
       const text = event.clientContent.turns[0].parts[0].text
-      if (/progress/i.test(text)) this.event({ toolCall: { functionCalls: [{ id: 'progress-lookup', name: 'get_progress_summary', args: {} }] } }, 10)
+      if (/show the train reservation equation/i.test(text)) {
+        // Reproduce the reported provider mistake, including a wrapper split
+        // over separate transcript events. This is intentionally not a toolCall.
+        this.event({ serverContent: { outputTranscription: { text: 'The total reservations on segment D to E must be 140, and exactly 80 of those start before station C.\n\n\\show_' } } }, 15)
+        this.event({ serverContent: { outputTranscription: { text: 'math{caption: "Calculating tickets starting before Station C", latex: "AE + BE = \\frac{4}{7}' } } }, 120)
+        this.event({ serverContent: { outputTranscription: { text: ' \\times 140 = 80"}\n\nSince 30 tickets were booked from B to E, subtracting this gives 50 tickets booked from A to E.' }, turnComplete: true } }, 240)
+      }
+      else if (/progress/i.test(text)) this.event({ toolCall: { functionCalls: [{ id: 'progress-lookup', name: 'get_progress_summary', args: {} }] } }, 10)
       else this.response('For that follow-up, use the repeated difference rather than finding both variables separately.')
     }
     if (event.toolResponse) {

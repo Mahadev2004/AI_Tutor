@@ -23,7 +23,7 @@ const CURRICULUM_FILES = [
   'data/papers/CAT_2025_Slot_I_Full_Paper.pdf',
 ]
 const SOURCE_EXTENSIONS = new Set([
-  '.mjs', '.js', '.cjs', '.ts', '.tsx', '.jsx', '.css', '.html', '.json', '.md', '.txt',
+  '.mjs', '.js', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx', '.css', '.html', '.json', '.md', '.txt',
   '.bat', '.sh', '.yaml', '.yml', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico',
   '.woff', '.woff2', '.ttf', '.otf', '.pdf',
 ])
@@ -39,6 +39,7 @@ const DOS_DATE = 33 // 1980-01-01; do not copy machine-dependent file timestamps
 export const REQUIRED_FILES = Object.freeze([
   'package.json', 'package-lock.json', '.env.example', 'README.md', 'START_HERE.md',
   'CHARON_TESTING.md', 'server/index.mjs', 'server/config.mjs', 'src/main.tsx',
+  'src/lib/math-transcript.mjs', 'src/lib/math-transcript.d.mts',
   'scripts/setup.mjs', 'scripts/check-voice.mjs', 'docs/VOICE_DIAGNOSTICS.md', 'start-cly.bat', 'start-cly.sh', 'start-mock.bat',
   'start-charon-test.bat', 'start-charon-test.sh', 'setup.bat', 'setup.sh', 'test-cly.mjs',
   'integration/README.md', 'public/test-cly.html', 'public/audio/pcm16-worklet.js',

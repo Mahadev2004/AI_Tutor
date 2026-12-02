@@ -189,6 +189,8 @@ During Gemini Live voice, `show_math` lets the model send exact LaTeX and an opt
 
 Transcript records carry the displayed equations as `math` snippets. SQLite stores them in `cly_messages.math_json`; an older database gets that column when the store opens. Restored conversations show the same equation cards. Tool cancellations remove pending cards, and interrupted turns remain marked as interrupted. Equation display does not certify that the response is mathematically correct or fully heard.
 
+From 1.4.3, include `src/lib/math-transcript.mjs` and its `math-transcript.d.mts` declaration when copying the tutor components. This shared normalizer recovers explicit function-like equation payloads accidentally emitted as transcript text before Markdown splits the response. The Live service uses it for assistant transcript updates and persistence; the UI also repairs the display of older saved replies. It validates a small known format without evaluating code, bounds the expression size, and leaves ordinary prose/code intact. Rebuild the host as well as the tutor service when applying this fix.
+
 Version 1.3.0 also adds `cly_messages.feedback` if missing and creates `cly_reply_retries` when opening the store. This is an additive migration: existing conversations, math and progress remain. Stop the service and back up its SQLite database before upgrading. No database reset or old host-history import is required for the new default controls.
 
 ## 7. Validate the complete host before release

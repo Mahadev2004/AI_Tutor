@@ -11,6 +11,7 @@ import { createStore } from '../server/store.mjs';
 import { normalizeMath } from '../server/math.mjs';
 import { updateTranscript, updateMathTranscript, cancelPendingMath } from '../src/audio/pcm.ts';
 import { readMathSnippets } from '../src/lib/math-types.ts';
+import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
 
 const question = { id: 'site-question', topic: 'Work rates', stem: 'A takes 6 hours and B takes 3 hours.', mode: 'explain', answer: '2', solution_steps: ['Add the fractions completed in an hour.'], teaching_materials: [
   { id: 'question:first-hint', title: 'Clymber authored hint', content: 'Compare work completed in the same unit of time.', access: 'hint' },
@@ -51,6 +52,8 @@ test('text asks for symbolic equations while spoken instructions use a separate 
   const voice = buildTutorInstruction(question, { voice: true });
   assert.match(voice, /call show_math/);
   assert.match(voice, /do not read Markdown, LaTeX, JSON or tool names aloud/);
+  assert.match(voice, /real function call/);
+  assert.match(voice, /Never write or speak a show_math invocation/);
 });
 
 test('symbolic display accepts scientific notation but refuses unsafe and oversized TeX', () => {
@@ -90,6 +93,29 @@ test('resumed history includes displayed equations and still excludes interrupte
   assert.match(boundedHistory([message])[0].text, /\\frac\{1\}\{6\}/);
   assert.deepEqual(boundedHistory([{ ...message, interrupted: true }]), []);
   assert.deepEqual(boundedHistory([{ ...message, hintOnly: false }], { hint: true }), []);
+});
+
+test('recovered math transcript persists across reopen and historical wrappers are not reseeded', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cly-recovered-math-'));
+  const filename = join(dir, 'chat.sqlite');
+  const source = String.raw`Use the given ratio. \show_math{caption: "Tickets before C", latex: "AE + BE = \frac{4}{7} \times 140 = 80"}`;
+  const contentMarkdown = normalizeMathTranscript(source).trim();
+  let store = createStore(filename);
+  try {
+    store.upsertUser({ id: 'a', displayName: 'A' });
+    store.saveQuestion('a', question);
+    const conversation = store.openConversation('a', question.id);
+    store.appendMessage('a', conversation.id, { role: 'ASSISTANT', contentMarkdown, mode: 'VOICE' });
+    store.close(); store = createStore(filename);
+    assert.equal(store.listMessages('a', conversation.id)[0].contentMarkdown, contentMarkdown);
+    const history = boundedHistory([
+      { role: 'USER', contentMarkdown: source },
+      { role: 'ASSISTANT', contentMarkdown: source },
+    ]);
+    assert.equal(history[0].text, source);
+    assert.equal(history[1].text.trim(), contentMarkdown);
+    assert.doesNotMatch(history[1].text, /show_math|latex:/);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a voice equation arriving before its caption stays attached through partial and final updates', () => {

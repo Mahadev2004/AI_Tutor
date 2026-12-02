@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
 import katex from 'katex'
+import { normalizeMathTranscript } from '../../lib/math-transcript.mjs'
 import { mathSegments, normalizeLatex, rawMath } from './cly-math-segments'
 
 function equation(value: string, fallback: string, display: boolean, key: string | number) {
@@ -14,9 +15,10 @@ function equation(value: string, fallback: string, display: boolean, key: string
 }
 
 /** Symbolic equations with escaped prose and a conservative legacy-text fallback. */
-export function ClyMathText({ text, preserveWhitespace = true, lenientMath = false }: { text: string; preserveWhitespace?: boolean; lenientMath?: boolean }) {
-  const nodes: ReactNode[] = mathSegments(text, true).map((token, index) => {
-    if (token.kind === 'strong') return <strong key={index}><ClyMathText text={token.value} preserveWhitespace={preserveWhitespace} lenientMath={lenientMath} /></strong>
+export function ClyMathText({ text, preserveWhitespace = true, lenientMath = false, final = true }: { text: string; preserveWhitespace?: boolean; lenientMath?: boolean; final?: boolean }) {
+  const normalized = lenientMath ? normalizeMathTranscript(text, { final }) : text
+  const nodes: ReactNode[] = mathSegments(normalized, true).map((token, index) => {
+    if (token.kind === 'strong') return <strong key={index}><ClyMathText text={token.value} preserveWhitespace={preserveWhitespace} lenientMath={lenientMath} final={final} /></strong>
     if (token.kind === 'math') return equation(token.value, token.raw, Boolean(token.display), index)
     if (token.kind === 'code') {
       const math = lenientMath && !token.raw.startsWith('```') ? rawMath(token.value) : null

@@ -1,6 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import { normalizeMathTranscript } from '../../lib/math-transcript.mjs'
 
 import { ClyMathText as MathText } from './ClyMathText'
 import { protectMath } from './cly-math-segments'
@@ -28,8 +29,8 @@ function tableCells(value: string) {
   return value.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim())
 }
 
-export function ClyMarkdown({ content, className }: { content: string; className?: string }) {
-  const protectedMath = protectMath(content)
+export function ClyMarkdown({ content, className, final = true, knownMath }: { content: string; className?: string; final?: boolean; knownMath?: readonly { latex: string }[] }) {
+  const protectedMath = protectMath(normalizeMathTranscript(content, { final, knownMath }))
   const lines = protectedMath.text.split('\n')
   const restore = protectedMath.restore
   const blocks: ReactNode[] = []

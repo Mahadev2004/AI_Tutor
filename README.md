@@ -1,8 +1,14 @@
-# Cly tutor · voice pilot 1.4.2
+# Cly tutor · voice pilot 1.4.3
 
 Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
+
+## Equation display fix in 1.4.3
+
+Some voice replies wrote a literal `show_math` invocation into the transcript instead of sending a structured equation event. Cly now recovers recognized, valid equation payloads into symbolic mathematics, holds unfinished invocation fragments while streaming, and applies the same display recovery to previously saved replies. Ordinary prose and actual tool events keep their existing paths. The recovery never executes a function from transcript text.
+
+The working Gemini model and Charon configuration are retained. Follow [UPGRADE_NOTES.md](UPGRADE_NOTES.md) to update without resetting your saved conversations, then reproduce the reported train-reservation question using [CHARON_TESTING.md](CHARON_TESTING.md). See [TEST_REPORT.md](TEST_REPORT.md) for what was verified.
 
 ## Voice connection diagnostics in 1.4.2
 

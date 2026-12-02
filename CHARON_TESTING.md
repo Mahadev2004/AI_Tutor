@@ -1,16 +1,18 @@
-# Test Cly with Charon · 1.4.2
+# Test Cly with Charon · 1.4.3
 
-This package runs the latest Cly homepage and question tutor on your computer. **Charon is already the application's default Gemini voice.** This release makes it explicit in a dedicated testing launcher and verifies that both tutor modes send it to the Live API.
+This package runs the latest Cly homepage and question tutor on your computer. **Charon is already the application's default Gemini voice.** Version 1.4.3 fixes literal equation-display instructions appearing in voice transcripts, including older saved replies. The dedicated Charon launcher and working model configuration are retained.
 
 The ZIP includes a freshly built interface, the complete integration source, the original 15 questions, the uploaded 68-question paper and a separate assessment page. It does not contain an API key or previous learner records. Node dependencies are installed on first launch, so internet access is required. Gemini inference also runs online; this is not an offline model download.
 
 ## Windows: quickest test
 
+For the 1.4.3 equation regression, open **Practice → CAT 2025 Slot I full paper → DILR → Question 26, Train reservations and occupancy**. Start voice and ask why 80 reservations on D–E start before C. When Cly uses the reported calculation, it should show `AE + BE = (4/7) × 140 = 80` as a formatted fraction/equation, with no `show_math`, `caption:` or `latex:` wrapper. End voice and reopen the same chat to check it again. Older saved replies with that wrapper should also display correctly after the upgrade. This checks display behavior; assess the explanation and voice yourself.
+
 1. Install **Node.js 24** from [nodejs.org](https://nodejs.org/), including npm. Reopen your terminal afterward. Supported versions are `>=24 <27`.
-2. **Extract the entire ZIP into a new folder.** Stop any older Cly server with Ctrl+C. Open the extracted `cly-charon-test-1.4.2` folder, not the ZIP viewer.
+2. **Extract the entire ZIP into a new folder.** Stop any older Cly server with Ctrl+C. Open the extracted `cly-charon-test-1.4.3` folder, not the ZIP viewer.
 3. Double-click **`setup.bat`**. Paste your Google AI Studio Gemini Developer API key into its hidden prompt and press Enter. If you already copied a working `.env` into this new folder, pressing Enter preserves its key. Setup saves configuration locally and makes no API request.
 4. Double-click **`start-charon-test.bat`**. Allow the first dependency installation to finish and keep the terminal open. The launcher uses your configured key and model names, chooses **Charon**, and starts a local demo with its own test database.
-5. Open **http://localhost:8787/test-cly.html**. If your `.env` uses another port, use the address printed by the terminal. Click **Check connection**: it should show version **1.4.2**, provider **gemini**, and default voice **Charon**. This confirms configuration, not account access.
+5. Open **http://localhost:8787/test-cly.html**. If your `.env` uses another port, use the address printed by the terminal. Reload with Ctrl+Shift+R and click **Check connection**: it should show version **1.4.3**, provider **gemini**, and default voice **Charon**. This confirms configuration, not account access.
 6. Choose **Open Charon question test**, select **Aditi**, open the Cly orb and check **Gemini voice → Charon**. Click the voice button, allow microphone access, then ask your doubt. Use **End voice** when finished.
 
 For macOS/Linux:

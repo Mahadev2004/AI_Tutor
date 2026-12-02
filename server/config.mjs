@@ -4,7 +4,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const VERSION = '1.4.2'
+export const VERSION = '1.4.3'
 export const VOICES = Object.freeze(['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr'])
 
 export function loadLocalEnv(root = ROOT) {

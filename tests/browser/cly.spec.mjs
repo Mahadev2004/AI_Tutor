@@ -195,6 +195,50 @@ test('question switch stops live microphone and cannot display old question tran
   expect(await page.evaluate(() => window.__micTracks.every(track => track.readyState === 'ended'))).toBe(true)
 })
 
+test('leaked voice math invocation renders the reported train equation and survives reload on a phone', async ({ page }) => {
+  const errors = []; page.on('pageerror', error => errors.push(error.message))
+  await trackMicrophone(page)
+  await login(page, 'Rohan', { path: '/?bank=cat2025-slot1-full&controls=test', open: false })
+  await page.getByRole('combobox', { name: 'Current question', exact: true }).selectOption('cat2025-slot1-q26')
+  await openCly(page)
+  await newChat(page)
+  await page.getByRole('button', { name: 'Talk to Cly', exact: true }).click()
+  const log = page.getByRole('log')
+  await expect(log).toContainText('Both equations use b and c through their difference')
+  // Watch intermediate paints as well as the finished response: protocol
+  // fragments must not flash while the model is still streaming the equation.
+  await log.evaluate(node => {
+    window.__mathProtocolLeaks = []
+    window.__mathObserver = new MutationObserver(() => {
+      const text = node.innerText
+      if (/show_|caption:|latex:/.test(text)) window.__mathProtocolLeaks.push(text)
+    })
+    window.__mathObserver.observe(node, { childList: true, characterData: true, subtree: true })
+  })
+  await page.getByRole('textbox', { name: 'Message for Cly' }).fill('Show the train reservation equation.')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(log).toContainText('50 tickets booked from A to E')
+  await expect(log).toContainText('Calculating tickets starting before Station C')
+  await expect(log.locator('mfrac')).toHaveCount(1)
+  await expect(log.locator('.cly-math-fallback')).toHaveCount(0)
+  await expect(log).not.toContainText('show_math')
+  expect(await page.evaluate(() => window.__mathProtocolLeaks)).toEqual([])
+  await screenshot(page, 'test-results/cly-math-recovery-desktop.png')
+  await page.getByRole('button', { name: 'End voice', exact: true }).click()
+  expect(await page.evaluate(() => window.__micTracks.every(track => track.readyState === 'ended'))).toBe(true)
+  await page.reload()
+  await page.getByRole('combobox', { name: 'Current question', exact: true }).selectOption('cat2025-slot1-q26')
+  await openCly(page)
+  await expect(page.getByRole('log').locator('mfrac')).toHaveCount(1)
+  await expect(page.getByRole('log')).toContainText('50 tickets booked from A to E')
+  await expect(page.getByRole('log')).not.toContainText('show_math')
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+  await expect(page.getByRole('log').locator('.cly-math-fallback')).toHaveCount(0)
+  await screenshot(page, 'test-results/cly-math-recovery-mobile.png')
+  expect(errors).toEqual([])
+})
+
 test('safe key error is visible and closes an already opened microphone', async ({ page }) => {
   await trackMicrophone(page)
   await login(page)

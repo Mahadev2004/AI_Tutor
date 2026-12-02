@@ -1,4 +1,36 @@
-# Cly voice tutor 1.4.2 — verification report
+# Cly tutor verification · 1.4.3
+
+Verified 2026-12-02. This release repairs literal equation-display invocations in assistant transcripts, including the reported train-reservation reply. It retains the working model/voice configuration and existing Cly interface.
+
+| Check | Result | Scope |
+| --- | --- | --- |
+| Complete unit and HTTP integration suite | **264 passed, 0 failed, 0 skipped** | Existing tutor, profile, dashboard, transport and packaging coverage plus the math-recovery regressions. |
+| Exact screenshot and renderer regression tests | **22 passed** | Correct fraction/multiplication, caption, every streaming split, escaped and raw TeX, saved replies, ordinary code/currency, malformed input, cancelled/duplicate equations. These are included in the 264 total. |
+| Targeted voice/policy regression group | **63 passed** | Real function events still work; textual recovery never executes tools; cumulative captions, persistence, interruptions, reconnect history, duplicate arrival order and cancellation were exercised with a simulated provider. Included in the full suite. |
+| Independent edge-case review | **10 focused assertions passed** | Streaming code fences, interrupted names, more than four known/cancelled signatures, idempotence and unsafe input. |
+| Frontend and integration typechecks | **Passed** | Complete host integration still requires the actual website project. |
+| Production build | **Passed** | No dependency change; a fresh distribution is included in the ZIP. |
+| Extracted candidate archive | **Passed** | 209 ZIP entries and all 208 file hashes verified using a standard ZIP reader. Shared `.mjs` and `.d.mts` files are present; no API key, runtime records or dependencies included. |
+| Extracted rebuild | **Passed** | Every distribution hash matched a fresh build from the extracted source. Reused the unchanged installed dependencies. |
+| Extracted local startup and acceptance | **10 checks passed** | Version 1.4.3/demo/gemini/Charon; both question banks, demo accounts, saved progress/history, profile separation and origin checks. No provider calls or real key. |
+| Fresh visual browser run | **Not completed** | Local Chromium was unavailable and its download was network-blocked. Cloud browser automatic approval review rejected local-preview access. No new visual-browser pass is claimed. |
+| Browser regression source | **Added; syntax checked, not executed here** | Simulated streamed screenshot payload, no intermediate protocol text, fraction rendering, saved-chat reopening and phone viewport. |
+| Native Windows / real Gemini audio | **Not run here** | Use the updated Charon checklist on the user's working installation. No actual API credentials were used. |
+
+## What changed
+
+- A shared bounded parser recognizes the specific display-call syntax when a model accidentally emits it as text. It validates the contained LaTeX and replaces the wrapper with its caption and a symbolic display expression. It never evaluates JavaScript or invokes a tool.
+- The raw cumulative voice transcript is retained internally so a TeX command split across events is handled correctly. Partial wrappers are hidden while streaming; invalid or interrupted final wrappers receive a readable fallback.
+- The same recovery runs before Markdown layout for saved replies. It repairs their display without rewriting the old database. Matching actual or cancelled equation cards suppress repeated textual copies.
+- Reconnect history receives the normalized assistant representation. Learner text, audio forwarding, account permissions and question context remain on their existing paths.
+- Voice instructions require an actual function call and prohibit speaking or writing the invocation syntax. Display recovery cannot change audio that Gemini has already generated, and rendering alone does not establish mathematical correctness.
+
+The source files used for the extracted candidate verification match the final release, apart from this verification report. The release process records the published source tree/commit in `PACKAGE_MANIFEST.json` and verifies every final archive hash again. See [CHARON_TESTING.md](CHARON_TESTING.md) for Question 26 and saved-history checks, and [UPGRADE_NOTES.md](UPGRADE_NOTES.md) for preserving the existing `.env` and runtime folder.
+
+---
+
+# Historical verification · 1.4.2
+
 
 Reviewed on **2 December 2026**, Linux / Node.js 24.22.3. This release fixes misleading Live error classification and adds an opt-in local setup diagnostic. It does not establish why a particular user's account failed or prove that their live audio connection is restored. No actual Gemini key, live provider request or microphone session was used for this release's checks.
 

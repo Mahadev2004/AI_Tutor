@@ -1,6 +1,6 @@
-# Start here · Cly voice tutor 1.4.2
+# Start here · Cly voice tutor 1.4.3
 
-Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.4.2 adds accurate voice failure categories and an optional Live connection diagnostic, retaining the dedicated **Charon testing launcher** and reproducible testing ZIP. The homepage progress overview and last-doubt continuation remain behind the same **Need help?** orb. For the quickest voice test, follow **[CHARON_TESTING.md](CHARON_TESTING.md)**. The website integration files load authorized Clymber data after they are installed in the complete host app.
+Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.4.3 fixes equation-display instructions appearing as raw text in voice replies and older saved chats. It retains the working Gemini/Charon configuration, **Charon testing launcher** and voice diagnostics. The homepage progress overview and last-doubt continuation remain behind the same **Need help?** orb. For the quickest voice test, follow **[CHARON_TESTING.md](CHARON_TESTING.md)**. The website integration files load authorized Clymber data after they are installed in the complete host app.
 
 ## Windows: first run
 

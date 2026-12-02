@@ -1,6 +1,16 @@
-# Upgrade to Cly tutor 1.4.2
+# Upgrade to Cly tutor 1.4.3
 
-## New in 1.4.2: accurate Live failure reporting
+## New in 1.4.3: recover equations in voice transcripts
+
+The reported `\\show_math{caption: ..., latex: ...}` text is a display-protocol leak. The model sometimes places a function-like payload in its transcript instead of calling the declared tool. This release recognizes complete, bounded equation payloads, validates their LaTeX, and renders the caption and symbolic expression. Partial invocation fragments remain hidden while streaming; a final invalid or unfinished payload receives a short equation-unavailable message. It does not infer formulas from ordinary speech or execute transcript content as a function.
+
+Saved replies receive the same correction when displayed, so the original records do not need a destructive rewrite. The voice instructions also explicitly distinguish real function calls from transcript text. Existing structured equation events, hint permissions and interruption handling remain in place.
+
+Stop the old process with Ctrl+C. For an existing source checkout, preserve your private `.env` and `runtime` directory, update the source, run `npm ci` and `npm run build`, then restart the same launcher. For the testing ZIP, extract the entire release into a new folder and copy your working `.env` there. To reopen the same local history, copy the old `runtime` folder while both servers are stopped; use the same launcher as before so it selects the same database. No database reset or migration is required for this fix. Reload the browser with Ctrl+Shift+R and check that `/test-cly.html` reports **1.4.3**.
+
+Keep your working Gemini key, model names and Charon voice. A code update cannot change audio the provider has already generated, but it corrects the displayed and saved equation payload and improves future response instructions.
+
+## Previous upgrade: 1.4.2 accurate Live failure reporting
 
 This corrects diagnostic bugs, not an established account-access cause. Bare WebSocket 1008 is reported as an unspecified session rejection instead of automatically blaming the key. Numeric and symbolic provider status values are recognized, and a received structured provider error is preserved if the transport closes immediately afterward. Browser messages remain authored and contain no raw provider data.
 

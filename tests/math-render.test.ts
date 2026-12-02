@@ -100,3 +100,36 @@ test('invalid and incomplete equations remain readable rather than crashing', ()
   assert.equal(equations(macro), 0)
   assert.match(macro, /cly-math-fallback/)
 })
+
+test('reported literal voice math call renders a symbolic fraction in saved and live replies', () => {
+  const source = String.raw`The total reservations are 140.
+\show_math{caption: "Calculating tickets starting before Station C", latex: "AE + BE = \frac{4}{7} \times 140 = 80"}
+Since 30 tickets were booked from B to E, 50 were booked from A to E.`
+  for (const html of [markdown(source), inline(source, true)]) {
+    assert.equal(equations(html), 1)
+    assert.match(html, /<mfrac>/)
+    assert.match(html, /Calculating tickets starting before Station C/)
+    assert.match(html, /50 were booked from A to E/)
+    assert.doesNotMatch(html, /show_math|caption:|latex:|cly-math-fallback/)
+  }
+})
+
+test('multiline function-shaped JSON retains math before Markdown splits its lines', () => {
+  const content = `Before.\nshow_math({\n"caption": "Combined rates",\n"latex": "\\\\frac{1}{6}+\\\\frac{1}{3}=\\\\frac{1}{2}"\n})\nAfter.`
+  const html = markdown(content)
+  assert.equal(equations(html), 1)
+  assert.equal((html.match(/<mfrac>/g) ?? []).length, 3)
+  assert.match(html, /Before/)
+  assert.match(html, /After/)
+  assert.doesNotMatch(html, /show_math|cly-math-fallback/)
+})
+
+test('pending tool-shaped transcript and structured-card duplicates do not leak into the UI', () => {
+  const partial = renderToStaticMarkup(createElement(ClyMarkdown, { content: String.raw`Before \show_math{latex:"x`, final: false }))
+  assert.match(partial, /Before/)
+  assert.doesNotMatch(partial, /show_math|latex:|could not be displayed/)
+  const html = renderToStaticMarkup(createElement(ClyMarkdown, { content: 'show_math{latex:"x=1"}\nExplanation.', knownMath: [{ latex: 'x=1' }] }))
+  assert.equal(equations(html), 0)
+  assert.match(html, /Explanation/)
+  assert.doesNotMatch(html, /show_math/)
+})

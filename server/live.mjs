@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 import { normalizeMath, MATH_LIMITS } from './math.mjs';
 import { normalizeDashboardToolFacts } from './dashboard.mjs';
+import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -144,7 +145,9 @@ function normalizeHistory(history = []) {
   let remaining = 18000;
   for (const item of history.slice(-20).reverse()) {
     if (!plainObject(item) || !['user', 'model'].includes(item.role) || typeof item.text !== 'string') continue;
-    const text = item.text.trim().slice(0, Math.min(4000, remaining));
+    const limit = Math.min(4000, remaining);
+    const source = item.text.trim().slice(0, limit);
+    const text = (item.role === 'model' ? normalizeMathTranscript(source) : source).slice(0, limit);
     if (!text) continue;
     turns.unshift({ role: item.role, parts: [{ text }] });
     remaining -= text.length;
@@ -181,7 +184,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [] }
       parameters: { type: 'OBJECT', properties: {} },
     }, {
       name: MATH_TOOL_NAME,
-      description: 'Display the exact symbolic equation you are explaining in the current Cly conversation. Use LaTeX without dollar or bracket delimiters, with a short optional caption. Respect hint-only access. Do not read the LaTeX source or tool name aloud.',
+      description: 'Display the exact symbolic equation you are explaining in the current Cly conversation. Invoke this as a real function call, never as text in your spoken answer or transcript. Use LaTeX without dollar or bracket delimiters, with a short optional caption. Respect hint-only access. Do not read the LaTeX source, arguments or tool name aloud.',
       behavior: 'BLOCKING',
       parameters: { type: 'OBJECT', properties: {
         latex: { type: 'STRING', description: 'Valid LaTeX math without delimiters; use aligned for related steps. At most 2000 characters.' },
@@ -253,8 +256,11 @@ export function attachLiveSession(client, options) {
   let inputPackets = 0;
   let inputWindowAt = Date.now();
   let userText = '';
-  let assistantText = '';
+  // Keep provider deltas verbatim until the full turn can be normalized. A
+  // display call can arrive across several captions, including inside a TeX command.
+  let assistantRawText = '';
   let assistantMath = [];
+  let cancelledAssistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
   let setupTimer;
@@ -297,19 +303,20 @@ export function attachLiveSession(client, options) {
     } catch { /* The close reason must never expose the key-bearing URL. */ }
   }
 
-  async function persist(role, text, interrupted, math = []) {
-    if (!text.trim() && !math.length) return;
+  async function persist(role, text, interrupted, math = [], cancelledMath = []) {
+    const displayText = (role === 'ASSISTANT' ? normalizeMathTranscript(text, { knownMath: [...math, ...cancelledMath] }) : text).trim();
+    if (!displayText && !math.length) return;
     const extra = math.length ? { math } : {};
-    const record = await withDeadline(() => onTranscript({ role, text: text.trim(), interrupted, ...extra }));
-    sendClient({ type: 'transcript', role, text: text.trim(), final: true, ...(record?.id ? { id: record.id } : {}), ...(interrupted ? { interrupted: true } : {}), ...extra });
+    const record = await withDeadline(() => onTranscript({ role, text: displayText, interrupted, ...extra }));
+    sendClient({ type: 'transcript', role, text: displayText, final: true, ...(record?.id ? { id: record.id } : {}), ...(interrupted ? { interrupted: true } : {}), ...extra });
   }
 
   async function flushTranscripts(interrupted = false) {
-    const user = userText; const assistant = assistantText; const math = assistantMath;
-    userText = ''; assistantText = ''; assistantMath = [];
+    const user = userText; const assistant = assistantRawText; const math = assistantMath; const cancelledMath = cancelledAssistantMath;
+    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = [];
     // Save the learner before the answer even when captions arrived out of order.
     if (user) await persist('USER', user, false);
-    if (assistant || math.length) await persist('ASSISTANT', assistant, interrupted, math);
+    if (assistant || math.length) await persist('ASSISTANT', assistant, interrupted, math, cancelledMath);
   }
 
   async function publishProgress() {
@@ -345,16 +352,23 @@ export function attachLiveSession(client, options) {
     return finishPromise;
   }
 
+  function publishAssistantTranscript() {
+    const text = normalizeMathTranscript(assistantRawText, { final: false, knownMath: [...assistantMath, ...cancelledAssistantMath] });
+    if (text || assistantMath.length) sendClient({ type: 'transcript', role: 'ASSISTANT', text, final: false, ...(assistantMath.length ? { math: assistantMath } : {}) });
+  }
+
   function appendTranscript(role, value) {
     if (typeof value !== 'string' || !value) return;
-    const prior = role === 'USER' ? userText : assistantText;
+    const prior = role === 'USER' ? userText : assistantRawText;
     if (prior.length + value.length > MAX_TRANSCRIPT) {
       void finish('transcript_limit', { code: 'LIVE_RESPONSE_TOO_LONG', message: 'This voice turn became too long. Your saved conversation is available; ask a shorter follow-up.' });
       return;
     }
     const next = prior + value;
-    if (role === 'USER') userText = next; else assistantText = next;
-    sendClient({ type: 'transcript', role, text: next, final: false, ...(role === 'ASSISTANT' && assistantMath.length ? { math: assistantMath } : {}) });
+    if (role === 'USER') userText = next; else assistantRawText = next;
+    // The display-only recovery cannot call a tool or change the learner's words.
+    if (role === 'ASSISTANT') publishAssistantTranscript();
+    else sendClient({ type: 'transcript', role, text: next, final: false });
   }
 
   async function handleTools(toolCall) {
@@ -389,6 +403,8 @@ export function attachLiveSession(client, options) {
           assistantMath = next;
           outputActive = true;
           sendClient({ type: 'math', ...next.at(-1) });
+          // Replace any recovered copy now that the actual display tool owns it.
+          if (assistantRawText) publishAssistantTranscript();
           response = { id: call.id, name: MATH_TOOL_NAME, response: { displayed: true } };
         } catch {
           response = { id: call.id, name: MATH_TOOL_NAME, response: { error: 'The equation was not displayed. Use a short valid LaTeX expression without delimiters or custom commands, at most four equations per turn. Do not claim it was shown.' } };
@@ -427,8 +443,11 @@ export function attachLiveSession(client, options) {
       const ids = event.toolCallCancellation.ids.filter(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(id)).slice(0, 48);
       if (cancelledTools.size + ids.length > 96) { void finish('tool_limit', safeLiveError()); return; }
       for (const id of ids) cancelledTools.add(id);
+      cancelledAssistantMath.push(...assistantMath.filter(item => cancelledTools.has(item.id)));
       assistantMath = assistantMath.filter(item => !cancelledTools.has(item.id));
       if (ids.length) sendClient({ type: 'math_cancelled', ids });
+      // A textual echo must not bring a cancelled equation back into this turn.
+      if (assistantRawText) publishAssistantTranscript();
     }
     if (Object.hasOwn(event, 'setupComplete')) {
       if (ready) { void finish('duplicate_setup', safeLiveError()); return; }
@@ -514,7 +533,7 @@ export function attachLiveSession(client, options) {
         // chunks until the provider acknowledges that turn's interruption.
         sendClient({ type: 'interrupted' });
         if (outputActive) discardAssistant = true;
-        if (assistantText || assistantMath.length) {
+        if (assistantRawText || assistantMath.length) {
           await flushTranscripts(true);
         } else if (userText) await flushTranscripts(false);
         await persist('USER', input.text, false);

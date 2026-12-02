@@ -71,6 +71,110 @@ test('voice equations display before speech and persist with the corresponding t
   await f.session.close();
 });
 
+test('a leaked display invocation is recovered across caption chunks and saved as symbolic text', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ serverContent: { outputTranscription: { text: String.raw`The total reservations must be 140. \sho` } } });
+  await tick();
+  assert.equal(f.client.sent.filter(event => event.type === 'transcript').at(-1).text.trim(), 'The total reservations must be 140.');
+  f.upstream.receive({ serverContent: { outputTranscription: { text: String.raw`w_math{caption: "Calculating tickets starting before Station C", latex: "AE + BE = \fr` } } });
+  await tick();
+  assert.doesNotMatch(JSON.stringify(f.client.sent.filter(event => event.type === 'transcript')), /show_math|latex:|Calculating tickets/);
+  f.upstream.receive({ serverContent: { outputTranscription: { text: String.raw`ac{4}{7} \times 140 = 80"}` } } });
+  await tick();
+  const rendered = f.client.sent.filter(event => event.type === 'transcript').at(-1).text;
+  assert.match(rendered, /Calculating tickets starting before Station C/);
+  assert.ok(rendered.includes(String.raw`\[AE + BE = \frac{4}{7} \times 140 = 80\]`));
+  f.upstream.receive({ serverContent: { outputTranscription: { text: '\nSince 30 tickets were booked from B to E, 50 were booked from A to E.' }, turnComplete: true } });
+  await tick();
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.saved[0].role, 'ASSISTANT');
+  assert.ok(f.saved[0].text.startsWith(rendered.trim()));
+  assert.match(f.saved[0].text, /50 were booked from A to E/);
+  assert.doesNotMatch(f.saved[0].text, /show_math|latex:/);
+  assert.equal(f.upstream.sent.some(event => event.toolResponse), false, 'Text recovery must not execute a function');
+  assert.equal(f.client.sent.some(event => event.type === 'error'), false);
+  const resumed = buildLiveSetup({ ...options, history: [{ role: 'model', text: f.saved[0].text }] });
+  assert.equal(resumed.turns[0].parts[0].text, f.saved[0].text);
+  await f.session.close();
+});
+
+test('unfinished display syntax is not exposed when voice is stopped or interrupted', async () => {
+  for (const reason of ['stop', 'interrupt']) {
+    const f = fixture(); await ready(f);
+    f.upstream.receive({ serverContent: { outputTranscription: { text: String.raw`Use the same unit. \show_math{caption: "Rate", latex: "\frac{1}{` } } });
+    await tick();
+    const pending = f.client.sent.filter(event => event.type === 'transcript').at(-1).text;
+    assert.equal(pending.trim(), 'Use the same unit.');
+    if (reason === 'stop') await f.session.close('user_stop');
+    else {
+      f.upstream.receive({ serverContent: { interrupted: true } });
+      await tick();
+    }
+    assert.equal(f.saved.length, 1);
+    assert.equal(f.saved[0].interrupted, true);
+    assert.match(f.saved[0].text, /Use the same unit/);
+    assert.doesNotMatch(f.saved[0].text, /show_math|latex:|caption:|\\frac|\\\[/);
+    assert.equal(f.upstream.sent.some(event => event.toolResponse), false);
+    await f.session.close();
+  }
+});
+
+test('display recovery does not alter learner captions or treat text as a tool call', async () => {
+  const f = fixture(); await ready(f);
+  const quoted = String.raw`Why did it print \show_math{latex: "x=2"}?`;
+  f.upstream.receive({ serverContent: { inputTranscription: { text: quoted }, outputTranscription: { text: 'That is a display formatting issue.' }, turnComplete: true } });
+  await tick();
+  assert.equal(f.saved[0].text, quoted);
+  assert.equal(f.saved[1].text, 'That is a display formatting issue.');
+  const recoveredHistory = buildLiveSetup({ ...options, history: [
+    { role: 'user', text: quoted },
+    { role: 'model', text: String.raw`\show_math{latex: "x=2"}` },
+  ] });
+  assert.equal(recoveredHistory.turns[0].parts[0].text, quoted);
+  assert.ok(recoveredHistory.turns[1].parts[0].text.includes(String.raw`\[x=2\]`));
+  assert.doesNotMatch(recoveredHistory.turns[1].parts[0].text, /show_math/);
+  await f.session.close();
+});
+
+test('a real display call and its textual echo persist as one equation in either order', async () => {
+  for (const toolFirst of [true, false]) {
+    const f = fixture(); await ready(f);
+    const tool = { toolCall: { functionCalls: [{ id: 'shown-equation', name: 'show_math', args: { latex: String.raw`AE + BE = \frac{4}{7} \times 140 = 80`, caption: 'Tickets before C' } }] } };
+    const caption = { serverContent: { outputTranscription: { text: String.raw`Use the given ratio. \show_math{caption: "Tickets before C", latex: "AE + BE = \frac{4}{7} \times 140 = 80"}` } } };
+    f.upstream.receive(toolFirst ? tool : caption);
+    await tick();
+    f.upstream.receive(toolFirst ? caption : tool);
+    await tick();
+    const last = f.client.sent.filter(event => event.type === 'transcript').at(-1);
+    assert.equal(last.text.trim(), 'Use the given ratio.');
+    assert.equal(last.math.length, 1);
+    f.upstream.receive({ serverContent: { turnComplete: true } });
+    await tick();
+    assert.equal(f.saved.length, 1);
+    assert.equal(f.saved[0].text, 'Use the given ratio.');
+    assert.equal(f.saved[0].math.length, 1);
+    assert.equal(f.client.sent.filter(event => event.type === 'math').length, 1);
+    await f.session.close();
+  }
+});
+
+test('cancelled equations cannot reappear through a textual echo but later turns can show them', async () => {
+  const f = fixture(); await ready(f);
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'cancel-equation', name: 'show_math', args: { latex: 'x=2' } }] } });
+  f.upstream.receive({ serverContent: { outputTranscription: { text: String.raw`Check the value. \show_math{latex: "x=2"}` } } });
+  f.upstream.receive({ toolCallCancellation: { ids: ['cancel-equation'] } });
+  f.upstream.receive({ serverContent: { turnComplete: true } });
+  await tick();
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.saved[0].text, 'Check the value.');
+  assert.equal(f.saved[0].math, undefined);
+  f.upstream.receive({ serverContent: { outputTranscription: { text: String.raw`Now show it. \show_math{latex: "x=2"}` }, turnComplete: true } });
+  await tick();
+  assert.equal(f.saved.length, 2);
+  assert.ok(f.saved[1].text.includes(String.raw`\[x=2\]`));
+  await f.session.close();
+});
+
 test('invalid equations do not display or interrupt the ongoing voice connection', async () => {
   const f = fixture(); await ready(f);
   for (const [index, latex] of [String.raw`\href{javascript:alert(1)}{x}`, 'x'.repeat(2001), String.raw`\frac{1}{`].entries()) {

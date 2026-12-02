@@ -83,13 +83,15 @@ test('release allowlist includes runnable source and curriculum while excluding 
     'tests/test-results/trace.json', 'personal-notes.md',
   ]) write(root, path, 'must not be packaged')
   for (const path of [
-    'src/App.tsx', 'scripts/local-test-profile.mjs', 'tests/example.test.mjs',
+    'src/App.tsx', 'src/lib/math-transcript.mjs', 'src/lib/math-transcript.d.mts', 'scripts/local-test-profile.mjs', 'tests/example.test.mjs',
     'docs/WEBSITE_DISPLAY.md', 'public/fonts/font.woff2', 'dist/assets/app.js',
   ]) write(root, path, 'reviewed release content')
   const files = collectPackageFiles(root)
   const names = files.map(file => file.path)
   for (const path of REQUIRED_FILES) assert.ok(names.includes(path), path)
   assert.ok(names.includes('scripts/local-test-profile.mjs'))
+  assert.ok(names.includes('src/lib/math-transcript.mjs'))
+  assert.ok(names.includes('src/lib/math-transcript.d.mts'))
   assert.ok(names.includes('dist/assets/app.js'))
   assert.deepEqual(names, [...names].sort())
   assert.ok(files.every(file => file.bytes.toString() !== 'must not be packaged'))

@@ -1,4 +1,39 @@
-# Cly tutor verification · 1.4.3
+# Cly tutor verification · 1.5.0
+
+Verified 2 December 2026 on Linux / Node.js 24. This release adds conservative typed-conduct checks, common respectful teaching instructions and three teaching-style/voice presets. The Gemini endpoint and configured model names are retained. No real API key, live provider inference or microphone was used for these checks.
+
+| Check | Result | Scope |
+| --- | --- | --- |
+| Complete unit and HTTP integration suite | **296 passed, 0 failed, 0 skipped** | Includes 32 additional tests since 1.4.3, plus all existing maths, profile, dashboard, transport, permissions and packaging checks. |
+| Conduct and recovery integration group | **76 passed** | Local matching, false-positive cases, question/dashboard HTTP rejection without provider calls or new study records, recoverable typed Live notices and continued microphone/playback operation. Included in the full suite. |
+| Teaching-style and voice transport group | **25 passed** | Validated style defaults and overrides, text/retry propagation, and actual ticket-to-WebSocket setup against a simulated upstream for question and dashboard. Included in the full suite. |
+| Frontend and Next integration typechecks | **Passed** | The supplied adapter contracts compile; the complete Clymber host still needs its own build and integration test. |
+| Production frontend build | **Passed** | No dependency versions changed. Existing bundle-size advisory remains non-blocking. |
+| Testing page | **Syntax passed** | Fourteen user-assessment items include voice/style comparison and conduct recovery; diagnostics and downloaded test notes include the default style. No new visual browser pass is claimed. |
+| Extracted candidate ZIP | **Passed** | 216 entries; all 215 manifest file sizes and SHA-256 hashes matched a standard ZIP reader. New conduct/style runtime modules and guide are included. No private environment, runtime records or dependencies are packaged. |
+| Rebuild from extracted source | **Passed** | Both typechecks and build passed; every built distribution hash matched. Reused the unchanged installed dependency set. |
+| Extracted local startup and acceptance | **10 checks passed** | Version 1.5.0, Gemini/Charon profile, both question banks, demo accounts, progress/history, account separation and origin protection. Health also exposes strict/Kore, moderate/Charon and soft/Achernar. No provider generation. |
+| Real Achernar/Kore/Charon audio, naturalness and spoken conduct | **Not run** | Requires the user's working Gemini key, quota, microphone and actual listening assessment. Mocked setup validates wiring, not voice quality or model adherence. |
+| Native Windows, current phone/browser visuals and live Clymber integration | **Not run** | Local Chromium is unavailable and cloud access to the local preview was previously rejected by automatic approval review. No alternate browser access was attempted for this release. Use the included manual checklist and full host build before integration. |
+
+## Behavior established by the tests
+
+- The small local classifier handles high-confidence complete typed insults and obvious keyboard/emoji spam. Valid maths, short replies, quoted vocabulary, Hindi/Hinglish and frustration remain accepted. The shared policy covers broader contextual boundaries and calm study redirection; the local classifier is not comprehensive moderation or a general security boundary.
+- Question and dashboard turns and retries validate their owned context and ordinary rate limits before the conduct gate. Rejected typed turns do not invoke the provider, append conversation messages or mark a new doubt. The next genuine question remains possible. Retry checks use the stored original prompt, not an alternate browser-supplied message.
+- A rejected typed message in a Live connection sends a recoverable notice without forwarding or saving it, interrupting playback, closing capture or banning the learner. The next typed attempt clears the notice. A notice can remain visible during a subsequent spoken follow-up; it does not prevent that conversation.
+- Raw microphone audio still travels directly to Gemini. Spoken conduct depends on the shared instructions, and ordinary saved transcripts may include spoken abuse. This release does not establish pre-inference speech filtering or comprehensive transcript moderation.
+- Teaching style and voice identity are separate. Strict/Kore, Moderate/Charon and Soft/Achernar apply to text, retries and Live setup. Strict explicitly forbids humiliation; Soft requests calm, patient explanations. Changing a style chooses its preset voice, and an explicit voice can override it. All styles retain the same account and hint/explanation permissions.
+- The original Cly production panel remains clean; the new selector is in optional local testing controls. Hosts can set the initial style/voice through mount props. Cross-device style-preference persistence and custom sample-based voices are not implemented.
+
+## Release and local test
+
+The tested candidate source matches the release source except for this verification report. The final package manifest records the matching published GitHub commit/tree; the release process rechecks the final archive's file hashes and source blob identities. See [CHARON_TESTING.md](CHARON_TESTING.md) and [VOICE_AND_BEHAVIOUR.md](docs/VOICE_AND_BEHAVIOUR.md).
+
+To hear the new voice, run the existing Charon test launcher, enable Show testing controls, choose **Teaching style → Soft**, confirm **Achernar · soft**, then start voice. Compare the same short mathematical doubt with all three styles. Use **Download test notes** to record your assessment; these are QA notes, not automatically generated student revision notes.
+
+---
+
+# Historical verification · 1.4.3
 
 Verified 2026-12-02. This release repairs literal equation-display invocations in assistant transcripts, including the reported train-reservation reply. It retains the working model/voice configuration and existing Cly interface.
 

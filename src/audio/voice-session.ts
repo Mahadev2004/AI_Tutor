@@ -95,6 +95,12 @@ export class ClyVoiceSession {
           this.callbacks.onState('thinking')
         } else if (message.type === 'turn_complete' && !live.sources.size) {
           this.callbacks.onState('listening')
+        } else if (message.type === 'notice' && message.code === 'CONVERSATION_BOUNDARY') {
+          // Authored tutor guidance for a rejected typed message; capture and
+          // the session remain available for a genuine follow-up.
+          if (typeof message.message === 'string') this.callbacks.onError(message.message.slice(0, 500))
+          this.callbacks.onState(live.sources.size ? 'speaking' : 'listening')
+          return
         } else if (message.type === 'error') {
           this.fail(typeof message.message === 'string' ? message.message.slice(0, 500) : 'Cly voice stopped. Please try again.')
           return

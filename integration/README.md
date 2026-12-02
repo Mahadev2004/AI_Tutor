@@ -1,4 +1,4 @@
-# Connect Cly tutor 1.3.0 to Clymber
+# Connect Cly tutor 1.5.0 to Clymber
 
 The standalone app is a local test host containing the original 15-question trial and the uploaded 68-question paper. The files in `nextjs/` connect the tutor to the **complete, signed-in Clymber website**, using its current question and authorized teaching material. They retain the original Cly entry and layout rather than installing the standalone demo page inside the site.
 
@@ -7,6 +7,8 @@ The supplied Cly export contains the question/companion interfaces, but not the 
 Version 1.3.0 follows the supplied screenshots for Montserrat typography, the `#5036ff` violet, starter prompts and header/footer presentation while retaining the original orb, rail and panel geometry. Past chats, reply feedback, latest-text retry and Usage now have working defaults backed by the tutor service. Host overrides remain available.
 
 ## 1. Install the files in the full website
+
+For 1.5.0, copy the updated shared API types, companion/audio sources and **both** mounts with the Node service. `ClyTutorMount` and `ClyDashboardMount` now accept `defaultTeachingStyle="soft"` (Achernar), `"moderate"` (Charon, the default) or `"strict"` (Kore), plus an optional independent `defaultVoice`. These are delivery preferences, not answer permissions; existing hint/explanation authorization remains in effect. The production panel stays clean and does not expose the local testing controls. See [voice and conduct behavior](../docs/VOICE_AND_BEHAVIOUR.md), including the limits of speech moderation and the future sample-based voice integration.
 
 Paths in the first column are relative to this repository. Keep the original host's `src/components/ai-companion/` modules: the wrapper still uses their availability and dashboard-panel contracts.
 

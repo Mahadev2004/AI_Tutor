@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 import { normalizeMath, MATH_LIMITS } from './math.mjs';
 import { normalizeDashboardToolFacts } from './dashboard.mjs';
+import { assessTutorMessage } from './conduct.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
@@ -528,6 +529,13 @@ export function attachLiveSession(client, options) {
       const prior = processing;
       processing = prior.then(async () => {
         if (closing) return;
+        const boundary = assessTutorMessage(input.text, { language: options.language || 'auto', scope: options.scope === 'dashboard' ? 'dashboard' : 'question' });
+        if (boundary) {
+          // A text notice is recoverable. Do not send or store the rejected
+          // message, count it as a doubt, or end an otherwise usable voice session.
+          sendClient({ type: 'notice', code: 'CONVERSATION_BOUNDARY', message: boundary.reply });
+          return;
+        }
         // Local playback can outlast the provider's completed turn. Stop it
         // for every new typed doubt; if generation is active, discard old
         // chunks until the provider acknowledges that turn's interruption.

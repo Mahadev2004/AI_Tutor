@@ -1,6 +1,13 @@
 import type { MathSnippet } from './math-types'
 export type Provider = 'gemini' | 'mock'
-export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string }
+export type TeachingStyle = 'strict' | 'moderate' | 'soft'
+export type TeachingStylePreset = { id: TeachingStyle; label: string; voice: string; description: string }
+export const TEACHING_STYLE_PRESETS: readonly TeachingStylePreset[] = Object.freeze([
+  { id: 'strict', label: 'Strict', voice: 'Kore', description: 'Focused, direct coaching with clear checkpoints.' },
+  { id: 'moderate', label: 'Moderate', voice: 'Charon', description: 'Balanced, concise explanations and natural follow-ups.' },
+  { id: 'soft', label: 'Soft', voice: 'Achernar', description: 'Gentle, patient explanations with a calm delivery.' },
+])
+export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string; teachingStyle?: TeachingStyle; teachingStyles?: TeachingStylePreset[] }
 export type Session = { authenticated: boolean; mode: 'demo' | 'site'; provider: Provider; profile?: { id: string; displayName: string } }
 export type PaperSection = 'QA' | 'VARC' | 'DILR'
 export type TestBank = { id: string; title: string; description: string; sections: PaperSection[]; questionCount: number; reviewNeeded: number; sourceDocumentId?: string; sourcePageCount?: number }

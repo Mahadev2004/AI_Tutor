@@ -1,8 +1,16 @@
-# Cly tutor · voice pilot 1.4.3
+# Cly tutor · voice pilot 1.5.0
 
 Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
+
+## Respectful teaching styles and soft voice in 1.5.0
+
+Cly now separates **teaching style** from **voice selection**: Strict uses Kore, Moderate uses Charon, and Soft uses Achernar, which Google lists as a soft female voice. Moderate/Charon remains the default. Optional testing controls expose all three styles; choosing a style selects its voice, which can still be overridden. The website mounts accept `defaultTeachingStyle` and `defaultVoice` while keeping the existing clean Cly panel.
+
+All styles keep the same answer-access and conduct rules. Strict is focused and direct, never insulting or humiliating. Soft is patient and calm, with short, manageable explanations. Clear abusive or spam **typed** messages receive a brief, recoverable boundary before a provider request or study-record write. The conservative check permits maths, short follow-ups, quoted vocabulary, Hindi/Hinglish and genuine frustration. Spoken conduct relies on Gemini instructions: raw audio still reaches the provider and spoken captions can be saved. This is not comprehensive speech moderation or an automatic learner-ban system.
+
+To compare the voices, use the existing Charon testing launcher, open **Show testing controls → Teaching style → Soft**, confirm **Achernar**, then start voice. End the current session before changing style. Model names, API endpoint, mathematics recovery and saved records are retained. See [VOICE_AND_BEHAVIOUR.md](docs/VOICE_AND_BEHAVIOUR.md) for test cases, host settings, limitations and the future custom-voice path. Sample-based voice replication is **not** implemented in this release.
 
 ## Equation display fix in 1.4.3
 

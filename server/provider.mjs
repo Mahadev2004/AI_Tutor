@@ -64,10 +64,10 @@ export function buildTextRequest(question, message, history, options = {}) {
   }
 }
 
-export function buildDashboardTextRequest(dashboard, message, history, { language = 'auto' } = {}) {
+export function buildDashboardTextRequest(dashboard, message, history, { language = 'auto', teachingStyle = 'moderate' } = {}) {
   const previous = boundedHistory(history)
   return {
-    systemInstruction: { parts: [{ text: buildDashboardInstruction(dashboard, { language }) }] },
+    systemInstruction: { parts: [{ text: buildDashboardInstruction(dashboard, { language, teachingStyle }) }] },
     contents: [...previous.map(turn => ({ role: turn.role, parts: [{ text: turn.text }] })), { role: 'user', parts: [{ text: message }] }],
     generationConfig: {
       maxOutputTokens: 4096, responseMimeType: 'application/json',
@@ -76,7 +76,7 @@ export function buildDashboardTextRequest(dashboard, message, history, { languag
   }
 }
 
-export async function generateText(config, { question, dashboard, message, history = [], mode = 'explain', language = 'auto', signal }, { fetchImpl = globalThis.fetch } = {}) {
+export async function generateText(config, { question, dashboard, message, history = [], mode = 'explain', language = 'auto', teachingStyle = config.teachingStyle ?? 'moderate', signal }, { fetchImpl = globalThis.fetch } = {}) {
   if (config.provider === 'mock') return dashboard ? mockDashboardReply(dashboard) : mockReply(question, message, mode)
   if (!config.apiKey) throw new ProviderError('GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY in the server .env file, then restart Cly. Use the clearly labelled mock mode only for interface testing.', 503)
   const timeout = AbortSignal.timeout(config.textTimeoutMs)
@@ -85,7 +85,7 @@ export async function generateText(config, { question, dashboard, message, histo
     const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.textModel)}:generateContent`, {
       method: 'POST', redirect: 'error', signal: combined,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': config.apiKey },
-      body: JSON.stringify(dashboard ? buildDashboardTextRequest(dashboard, message, history, { language }) : buildTextRequest(question, message, history, { mode, language })),
+      body: JSON.stringify(dashboard ? buildDashboardTextRequest(dashboard, message, history, { language, teachingStyle }) : buildTextRequest(question, message, history, { mode, language, teachingStyle })),
     })
     if (!response.ok) { await response.body?.cancel(); throw safeProviderError(response.status) }
     return parseTextResponse(await boundedBody(response))

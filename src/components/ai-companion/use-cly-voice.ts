@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ClyVoiceSession, type VoiceEvent, type VoiceState } from '@/audio/voice-session'
 import { updateTranscript, updateMathTranscript, cancelPendingMath, type Transcript } from '@/audio/pcm'
-import { api, type Progress } from '@/lib/cly-api'
+import { api, type Progress, type TeachingStyle } from '@/lib/cly-api'
 import { readMathSnippets } from '@/lib/math-types'
 
 export function useClyVoice({ conversationId, conversationBase = '/conversations', onEnded, onProgress }: { conversationId: string | null; conversationBase?: '/conversations' | '/dashboard/conversations'; onEnded: () => void; onProgress: (progress: Progress) => void }) {
@@ -42,10 +42,10 @@ export function useClyVoice({ conversationId, conversationBase = '/conversations
     controller.current = session
     return () => { ++lifetime.current; session.stop(false); if (controller.current === session) controller.current = null }
   }, [conversationId, conversationBase])
-  const start = useCallback((voice: string, language: string) => {
+  const start = useCallback((voice: string, language: string, teachingStyle: TeachingStyle = 'moderate') => {
     if (!conversationId) return
     setTurns([]); setError(null)
-    void controller.current?.start(() => api<{ wsPath: string }>(`${conversationBase}/${encodeURIComponent(conversationId)}/voice-ticket`, { method: 'POST', body: { voice, language } }))
+    void controller.current?.start(() => api<{ wsPath: string }>(`${conversationBase}/${encodeURIComponent(conversationId)}/voice-ticket`, { method: 'POST', body: { voice, language, teachingStyle } }))
   }, [conversationId, conversationBase])
-  return { state, turns, error, levelRef, start, end: () => controller.current?.stop(), sendText: (text: string) => controller.current?.sendText(text) ?? false, clearTurns: () => setTurns([]), clearError: () => setError(null) }
+  return { state, turns, error, levelRef, start, end: () => controller.current?.stop(), sendText: (text: string) => { setError(null); return controller.current?.sendText(text) ?? false }, clearTurns: () => setTurns([]), clearError: () => setError(null) }
 }

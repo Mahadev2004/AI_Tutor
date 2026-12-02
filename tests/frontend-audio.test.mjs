@@ -87,6 +87,21 @@ test('Stop during WebSocket CONNECTING closes socket, microphone and both contex
   assert.equal(browser.states.at(-1), 'idle')
   assert.equal(browser.ended, 1)
 })
+
+test('a conduct notice leaves microphone and playback session usable for the next genuine doubt', async () => {
+  const browser = fakeBrowser()
+  await browser.start(); await browser.ready()
+  await browser.emit({ type: 'notice', code: 'CONVERSATION_BOUNDARY', message: 'Please keep the conversation respectful. Which step needs help?' })
+  assert.match(browser.errors.at(-1), /respectful/)
+  assert.equal(browser.states.at(-1), 'listening')
+  assert.equal(browser.stops, 0)
+  assert.equal(browser.sockets[0].closed, false)
+  assert.ok(browser.contexts.every(context => !context.closed))
+  assert.equal(browser.instance.sendText('Please explain this fraction.'), true)
+  assert.equal(browser.sockets[0].sent.at(-1).text, 'Please explain this fraction.')
+  browser.instance.stop()
+  assert.equal(browser.stops, 1)
+})
 test('microphone permission arriving after Stop releases the late stream', async () => {
   let resolve
   let stopped = 0

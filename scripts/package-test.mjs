@@ -39,6 +39,7 @@ const DOS_DATE = 33 // 1980-01-01; do not copy machine-dependent file timestamps
 export const REQUIRED_FILES = Object.freeze([
   'package.json', 'package-lock.json', '.env.example', 'README.md', 'START_HERE.md',
   'CHARON_TESTING.md', 'server/index.mjs', 'server/config.mjs', 'src/main.tsx',
+  'server/conduct.mjs', 'server/teaching-style.mjs', 'docs/VOICE_AND_BEHAVIOUR.md',
   'src/lib/math-transcript.mjs', 'src/lib/math-transcript.d.mts',
   'scripts/setup.mjs', 'scripts/check-voice.mjs', 'docs/VOICE_DIAGNOSTICS.md', 'start-cly.bat', 'start-cly.sh', 'start-mock.bat',
   'start-charon-test.bat', 'start-charon-test.sh', 'setup.bat', 'setup.sh', 'test-cly.mjs',

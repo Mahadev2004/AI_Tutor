@@ -38,6 +38,38 @@ function fixture(extra = {}) {
 
 async function ready(f) { f.upstream.open(); f.upstream.receive({ setupComplete: {} }); await tick(); }
 
+test('clear abusive typed input receives a recoverable notice without inference, persistence or a voice ban', async () => {
+  const f = fixture(); await ready(f);
+  f.client.receive({ type: 'text', text: 'you are a fucking idiot' });
+  await tick(); await tick();
+  const notice = f.client.sent.find(item => item.type === 'notice');
+  assert.equal(notice?.code, 'CONVERSATION_BOUNDARY');
+  assert.match(notice.message, /respectful/);
+  assert.doesNotMatch(notice.message, /fucking|idiot|banned/i);
+  assert.equal(f.saved.length, 0);
+  assert.equal(f.upstream.sent.filter(item => item.clientContent).length, 0);
+  assert.equal(f.client.readyState, 1);
+  f.client.receive({ type: 'text', text: 'Why can we use b minus c as one variable?' });
+  await tick(); await tick();
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.saved[0].role, 'USER');
+  assert.equal(f.upstream.sent.filter(item => item.clientContent).length, 1);
+  await f.session.close();
+});
+
+test('live typed clarification uses the session language and does not pretend to pre-filter microphone audio', async () => {
+  const f = fixture({ language: 'hi', scope: 'dashboard' }); await ready(f);
+  f.client.receive({ type: 'text', text: 'asdfasdf' });
+  await tick();
+  const notice = f.client.sent.find(item => item.type === 'notice');
+  assert.equal(notice?.code, 'CONVERSATION_BOUNDARY');
+  assert.doesNotMatch(notice.message, /banned|asdf/i);
+  assert.equal(f.saved.length, 0);
+  f.client.receive({ type: 'audio', data: audio, sampleRate: 16000 });
+  assert.equal(f.upstream.sent.at(-1).realtimeInput.audio.data, audio);
+  await f.session.close();
+});
+
 test('setup is native audio with only scoped progress and symbolic display tools', () => {
   const { setup, turns } = buildLiveSetup(options);
   assert.equal(setup.model, 'models/gemini-3.8-live');

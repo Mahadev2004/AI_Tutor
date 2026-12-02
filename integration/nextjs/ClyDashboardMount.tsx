@@ -4,7 +4,7 @@ import { ClyCompanion as TutorCompanion, useClyCompanion, type ClyCompanionHandl
 import { ClyPanelBridge } from '@/components/cly-tutor/cly-panel'
 import { useClyPanel } from '@/components/ai-companion/cly-panel'
 import type { ClyAvailability } from '@/components/ai-companion/use-cly-availability'
-import { ClyApiError, type DashboardResumeTarget } from '@/lib/cly-api'
+import { ClyApiError, type DashboardResumeTarget, type TeachingStyle } from '@/lib/cly-api'
 import { ClyConnectionError, connectClyForDashboard, connectClyForQuestion } from '@/lib/cly-tutor/connect-cly'
 import type { ClyQuestionRequest } from '@/lib/cly-tutor/resolve-cly-question'
 
@@ -15,11 +15,13 @@ type Connection = { scope: string } & ({ kind: 'dashboard'; voiceAvailable: bool
 /** Mount once on the signed-in Home view, inside the existing dashboard provider. */
 export function ClyDashboardMount({
   handle: suppliedHandle, enabled = true, initialAvailability, refreshKey = '',
-  renderHeaderActions, renderFooterActions, onResumeQuestion,
+  renderHeaderActions, renderFooterActions, onResumeQuestion, defaultTeachingStyle, defaultVoice,
 }: {
   handle?: ClyCompanionHandle
   enabled?: boolean
   initialAvailability?: ClyAvailability | null
+  defaultTeachingStyle?: TeachingStyle
+  defaultVoice?: string
   /** Change after login identity or authoritative dashboard state changes. */
   refreshKey?: string
   renderHeaderActions?: (state: Controls) => ReactNode
@@ -139,7 +141,8 @@ export function ClyDashboardMount({
         enabled={available}
         voiceAvailable={availability.voiceAvailable && (active?.kind !== 'dashboard' || active.voiceAvailable)}
         provider="gemini"
-        defaultVoice="Charon"
+        defaultTeachingStyle={defaultTeachingStyle}
+        defaultVoice={defaultVoice}
         connectionState={error ? 'failed' : handle.open && available && !active ? 'connecting' : 'idle'}
         connectionError={error}
         onRetryConnection={() => setRetry(value => value + 1)}

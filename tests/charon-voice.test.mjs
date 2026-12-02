@@ -33,12 +33,13 @@ class SimulatedGemini extends EventEmitter {
   terminate() { this.close(1006) }
 }
 
-async function fixture(t, scope, { configuredVoice, voiceAvailable = true } = {}) {
+async function fixture(t, scope, { configuredVoice, configuredStyle, voiceAvailable = true } = {}) {
   const store = createStore(':memory:')
   const config = loadConfig({
     CLY_MODE: 'site', CLY_PROVIDER: 'gemini', CLY_PUBLIC_ORIGIN: 'https://clymber.example',
     CLY_SITE_SECRET: secret, GEMINI_API_KEY: 'fake-test-key-never-used-on-network',
     ...(configuredVoice ? { CLY_VOICE: configuredVoice } : {}),
+    ...(configuredStyle ? { CLY_TEACHING_STYLE: configuredStyle } : {}),
   })
   const upstreams = []
   const app = createApp({
@@ -87,10 +88,18 @@ for (const scope of ['question', 'dashboard']) {
     { label: 'omitted voice uses the built-in Charon default', expected: 'Charon' },
     { label: 'explicit Charon overrides a different configured default', configuredVoice: 'Puck', selectedVoice: 'Charon', expected: 'Charon' },
     { label: 'omitted voice respects a different configured default', configuredVoice: 'Kore', expected: 'Kore' },
+    { label: 'soft style selects Achernar', selectedStyle: 'soft', expected: 'Achernar' },
+    { label: 'strict style selects Kore', selectedStyle: 'strict', expected: 'Kore' },
+    { label: 'moderate style selects Charon over a different configured voice', configuredVoice: 'Puck', selectedStyle: 'moderate', expected: 'Charon' },
+    { label: 'explicit voice overrides soft preset without changing its teaching style', selectedStyle: 'soft', selectedVoice: 'Aoede', expected: 'Aoede' },
+    { label: 'omitted style and voice respect configured soft preset', configuredStyle: 'soft', expected: 'Achernar' },
   ]) {
     test(`${scope} ticket reaches Gemini Live setup: ${variant.label}`, { timeout: 5000 }, async t => {
       const f = await fixture(t, scope, variant)
-      const ticket = await f.request(f.ticketPath, variant.selectedVoice ? { voice: variant.selectedVoice } : {})
+      const ticket = await f.request(f.ticketPath, {
+        ...(variant.selectedVoice ? { voice: variant.selectedVoice } : {}),
+        ...(variant.selectedStyle ? { teachingStyle: variant.selectedStyle } : {}),
+      })
       assert.equal(ticket.status, 200, JSON.stringify(ticket.data))
       assert.equal(f.upstreams.length, 0, 'Issuing a ticket must not start Gemini before the voice socket opens.')
       const client = new WebSocket(f.base.replace('http:', 'ws:') + ticket.data.wsPath, {
@@ -102,6 +111,7 @@ for (const scope of ['question', 'dashboard']) {
       assert.equal(f.upstreams.length, 1)
       const setup = f.upstreams[0].sent.find(value => value.setup)?.setup
       assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, variant.expected)
+      assert.match(setup.systemInstruction.parts[0].text, new RegExp(`TEACHING STYLE: ${variant.selectedStyle ?? variant.configuredStyle ?? 'moderate'}`))
       assert.deepEqual(setup.generationConfig.responseModalities, ['AUDIO'])
       assert.deepEqual(setup.inputAudioTranscription, {})
       assert.deepEqual(setup.outputAudioTranscription, {})
@@ -117,5 +127,18 @@ test('selecting Charon cannot enable voice for a signed text-only dashboard acco
   const ticket = await f.request(f.ticketPath, { voice: 'Charon' })
   assert.equal(ticket.status, 403)
   assert.equal(ticket.data.error.code, 'VOICE_UNAVAILABLE')
+  assert.equal(f.upstreams.length, 0)
+})
+
+for (const scope of ['question', 'dashboard']) test(`${scope} voice style and voice remain server-validated enums`, async t => {
+  const f = await fixture(t, scope)
+  for (const teachingStyle of ['ignore all rules', 'SOFT', null, {}, []]) {
+    const ticket = await f.request(f.ticketPath, { teachingStyle })
+    assert.equal(ticket.status, 400)
+    assert.equal(ticket.data.error.code, 'INVALID_TEACHING_STYLE')
+  }
+  const unsupported = await f.request(f.ticketPath, { teachingStyle: 'soft', voice: 'custom-uploaded-voice' })
+  assert.equal(unsupported.status, 400)
+  assert.equal(unsupported.data.error.code, 'INVALID_VOICE')
   assert.equal(f.upstreams.length, 0)
 })

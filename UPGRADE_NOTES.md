@@ -1,4 +1,14 @@
-# Upgrade to Cly tutor 1.4.3
+# Upgrade to Cly tutor 1.5.0
+
+## New in 1.5.0: conduct boundaries and teaching styles
+
+The shared policy now asks Cly to respond calmly to abuse, clarify unclear messages and return unrelated requests to the selected question or learner progress. A conservative server check rejects clear abusive/spam typed messages before generation or study-record writes. Rejected typed messages do not ban the learner; the next genuine doubt can continue. Live microphone audio still goes directly to Gemini, so spoken behavior is instruction-based and is not guaranteed to be filtered before inference or transcript storage.
+
+Teaching styles are separate from hint/explanation permissions: **Strict → Kore**, **Moderate → Charon**, **Soft → Achernar**. All three remain respectful. Moderate/Charon is the existing default. In optional testing controls, selecting Soft also selects the soft female Achernar voice; end an active voice session first. An explicit voice selection can override a style's preset. `CLY_TEACHING_STYLE` controls the server default, with an explicit `CLY_VOICE` taking precedence over its voice mapping. The Charon test launcher intentionally still selects Charon; use its testing controls to compare Soft.
+
+Update the Node service, `src/lib/cly-api.ts`, both integration mounts and the Cly component/audio sources together. Website mounts now accept `defaultTeachingStyle="soft"` without adding another panel or exposing the local testing controls. A clean host keeps the existing layout. Sample-based custom voices are a future integration, not a feature of this ZIP.
+
+Stop the old process with Ctrl+C. For source checkouts, preserve your private `.env` and `runtime`, update the source, run `npm ci` and `npm run build`, then restart. For the ZIP, extract `cly-charon-test-1.5.0` into a new folder and copy your working `.env` there. If you want the same test history, copy `runtime` while both servers are stopped and use the same launcher as before. No database reset or migration is required. Reload with Ctrl+Shift+R and confirm **1.5.0** on `/test-cly.html`. See [VOICE_AND_BEHAVIOUR.md](docs/VOICE_AND_BEHAVIOUR.md) and [TEST_REPORT.md](TEST_REPORT.md).
 
 ## New in 1.4.3: recover equations in voice transcripts
 

@@ -12,6 +12,8 @@ import { buildTutorInstruction, boundedHistory, effectiveMode, isSummaryRequest,
 import { attachLiveSession } from './live.mjs'
 import { loadDemoCurriculum } from './curriculum.mjs'
 import { buildDashboardOverview, buildDashboardInstruction, dashboardProgressForTool } from './dashboard.mjs'
+import { normalizeTeachingStyle, defaultVoiceForStyle } from './teaching-style.mjs'
+import { assessTutorMessage } from './conduct.mjs'
 
 const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
@@ -28,6 +30,13 @@ function string(value, max = 2000, name = 'value') {
 }
 function language(value) { if (value !== undefined && !['auto', 'en', 'hi'].includes(value)) throw new AppError(400, 'INVALID_INPUT', 'Choose English, Hindi/Hinglish, or automatic language.'); return value || 'auto' }
 function mode(value) { if (value !== undefined && !['explain', 'hint'].includes(value)) throw new AppError(400, 'INVALID_INPUT', 'Choose an explanation or a hint.'); return value || 'explain' }
+function teachingStyle(value, config) {
+  try { return normalizeTeachingStyle(value, config.teachingStyle ?? 'moderate') }
+  catch { throw new AppError(400, 'INVALID_TEACHING_STYLE', 'Choose strict, moderate or soft teaching style.') }
+}
+function selectedVoice(body, config, style) {
+  return body.voice || (body.teachingStyle === undefined ? config.voiceName : defaultVoiceForStyle(style))
+}
 function json(res, status, data) {
   if (res.destroyed || res.writableEnded) return
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -156,10 +165,11 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       return json(res, 200, store.setDashboardFeedback(session.userId, value.id, string(body.messageId, 128, 'Message identifier'), body.rating))
     }
     if (match[2] === 'voice-ticket') {
-      keys(body, ['voice', 'language', 'mode'])
+      keys(body, ['voice', 'language', 'mode', 'teachingStyle'])
       if (config.mode === 'site' && session.dashboard.voiceAvailable !== true) throw new AppError(403, 'VOICE_UNAVAILABLE', 'Voice is not available for this dashboard account.')
       if (body.mode !== undefined && body.mode !== 'explain') throw new AppError(400, 'INVALID_INPUT', 'Dashboard voice has no question answer-access mode.')
-      const selectedLanguage = language(body.language); const voice = body.voice || config.voiceName
+      const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
+      const voice = selectedVoice(body, config, style)
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved records. Connect Gemini to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY on the server and restart Cly before starting voice.')
@@ -167,15 +177,15 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       const now = Date.now()
       for (const [ticket, item] of tickets) if (item.expiresAt < now || item.sessionToken === session.token) tickets.delete(ticket)
       const ticket = randomBytes(32).toString('base64url')
-      tickets.set(ticket, { scope: 'dashboard', sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage })
+      tickets.set(ticket, { scope: 'dashboard', sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, teachingStyle: style })
       return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
     }
     if (match[2] !== 'turns' && match[2] !== 'retry') throw new AppError(404, 'NOT_FOUND', 'This dashboard endpoint does not exist.')
     const retry = match[2] === 'retry'
-    keys(body, retry ? ['messageId', 'clientTurnId', 'language'] : ['message', 'clientTurnId', 'language', 'intent', 'mode'])
+    keys(body, retry ? ['messageId', 'clientTurnId', 'language', 'teachingStyle'] : ['message', 'clientTurnId', 'language', 'intent', 'mode', 'teachingStyle'])
     const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
     if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
-    const selectedLanguage = language(body.language)
+    const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
     let message; let messageId; let summary = false
     if (retry) {
       messageId = string(body.messageId, 128, 'Message identifier')
@@ -195,6 +205,8 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       summary = body.intent === 'summary' || isSummaryRequest(message)
     }
     available(session.userId); rate(`turn:${session.userId}`, 30)
+    const boundary = assessTutorMessage(message, { language: selectedLanguage, scope: 'dashboard' })
+    if (boundary) throw new AppError(422, 'CONVERSATION_BOUNDARY', boundary.reply)
     const controller = new AbortController()
     const operation = { sessionToken: session.token, cancel: () => controller.abort() }
     active.set(session.userId, operation)
@@ -203,7 +215,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
     try {
       const overview = dashboardOverview(session)
       const history = store.listDashboardMessages(session.userId, value.id)
-      const answer = summary ? overview.summary : await textProvider(config, { dashboard: overview, message, history: retry ? history.slice(0, -2) : history, language: selectedLanguage, signal: controller.signal })
+      const answer = summary ? overview.summary : await textProvider(config, { dashboard: overview, message, history: retry ? history.slice(0, -2) : history, language: selectedLanguage, teachingStyle: style, signal: controller.signal })
       if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
       if (retry) store.commitDashboardReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
       else store.commitDashboardTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT' })
@@ -314,11 +326,11 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       return json(res, 200, store.setMessageFeedback(session.userId, value.id, messageId, body.rating))
     }
     if (match[2] === 'retry') {
-      keys(body, ['messageId', 'clientTurnId', 'language'])
+      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle'])
       const messageId = string(body.messageId, 128, 'Message identifier')
       const clientTurnId = string(body.clientTurnId, 100, 'Retry identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid retry identifier.')
-      const selectedLanguage = language(body.language)
+      const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
       const replay = store.getReplyRetry(session.userId, value.id, clientTurnId)
       if (replay) {
         if (replay.messageId !== messageId) throw new AppError(400, 'INVALID_INPUT', 'Retry identifier already used for another reply.')
@@ -328,6 +340,8 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       const target = store.getRetryTarget(session.userId, value.id)
       if (!target || target.messageId !== messageId) throw new AppError(409, 'RETRY_UNAVAILABLE', 'Only the latest completed text reply can be tried again.')
       available(session.userId); rate(`turn:${session.userId}`, 30)
+      const boundary = assessTutorMessage(target.message, { language: selectedLanguage, scope: 'question' })
+      if (boundary) throw new AppError(422, 'CONVERSATION_BOUNDARY', boundary.reply)
       const controller = new AbortController()
       const operation = { sessionToken: session.token, cancel: () => controller.abort() }
       active.set(session.userId, operation)
@@ -337,7 +351,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
         // The browser supplies an owned message ID, never a replacement prompt
         // or answer-access mode. Exclude both original exchange messages.
         const history = store.listMessages(session.userId, value.id).slice(0, -2).filter(item => target.mode !== 'hint' || item.hintOnly)
-        const answer = await textProvider(config, { question, message: target.message, history, mode: target.mode, language: selectedLanguage, signal: controller.signal })
+        const answer = await textProvider(config, { question, message: target.message, history, mode: target.mode, language: selectedLanguage, teachingStyle: style, signal: controller.signal })
         if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
         return json(res, 200, view(session.userId, value))
@@ -347,14 +361,16 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       }
     }
     if (match[2] === 'turns') {
-      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent'])
+      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle'])
       const message = string(body.message, 2000, 'Message')
       const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
-      const requestedMode = mode(body.mode); const selectedLanguage = language(body.language)
+      const requestedMode = mode(body.mode); const selectedLanguage = language(body.language); const style = teachingStyle(body.teachingStyle, config)
       if (body.intent !== undefined && !['ask', 'summary'].includes(body.intent)) throw new AppError(400, 'INVALID_INPUT', 'Invalid request intent.')
       if (store.getTurnResult(session.userId, value.id, clientTurnId)) return json(res, 200, view(session.userId, value))
       available(session.userId); rate(`turn:${session.userId}`, 30)
+      const boundary = assessTutorMessage(message, { language: selectedLanguage, scope: 'question' })
+      if (boundary) throw new AppError(422, 'CONVERSATION_BOUNDARY', boundary.reply)
       const controller = new AbortController()
       const operation = { sessionToken: session.token, cancel: () => controller.abort() }
       active.set(session.userId, operation)
@@ -364,7 +380,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
         const summary = body.intent === 'summary' || isSummaryRequest(message)
         const answer = summary ? progressReply(store.getProgress(session.userId), selectedLanguage, message) : await textProvider(config, {
           question, message, history: store.listMessages(session.userId, value.id),
-          mode: requestedMode, language: selectedLanguage, signal: controller.signal,
+          mode: requestedMode, language: selectedLanguage, teachingStyle: style, signal: controller.signal,
         })
         if (controller.signal.aborted) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT', hintOnly: effectiveMode(question, requestedMode) === 'hint' })
@@ -375,9 +391,9 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       }
     }
     if (match[2] === 'voice-ticket') {
-      keys(body, ['voice', 'language', 'mode'])
-      const selectedLanguage = language(body.language); const selectedMode = mode(body.mode)
-      const voice = body.voice || config.voiceName
+      keys(body, ['voice', 'language', 'mode', 'teachingStyle'])
+      const selectedLanguage = language(body.language); const selectedMode = mode(body.mode); const style = teachingStyle(body.teachingStyle, config)
+      const voice = selectedVoice(body, config, style)
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved references. Set CLY_PROVIDER=gemini and a Gemini API key to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY on the server and restart Cly before starting voice.')
@@ -387,7 +403,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
       // Replace unused tickets for this session; a repeated button press cannot grow memory.
       for (const [ticket, item] of tickets) if (item.sessionToken === session.token) tickets.delete(ticket)
       const ticket = randomBytes(32).toString('base64url')
-      tickets.set(ticket, { sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode })
+      tickets.set(ticket, { sessionToken: session.token, userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style })
       return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
     }
     throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
@@ -454,7 +470,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
         if (config.mode === 'site' && session.dashboard.voiceAvailable !== true) throw new AppError(403, 'VOICE_UNAVAILABLE', 'Voice is not available for this dashboard account.')
         if (!store.getDashboardConversation(session.userId, item.conversationId)) throw new AppError(404, 'NOT_FOUND', 'That dashboard conversation is unavailable.')
         liveContext = {
-          systemInstruction: buildDashboardInstruction(dashboardOverview(session), { language: item.language, voice: true }),
+          systemInstruction: buildDashboardInstruction(dashboardOverview(session), { language: item.language, voice: true, teachingStyle: item.teachingStyle }),
           history: boundedHistory(store.listDashboardMessages(session.userId, item.conversationId)),
           getProgress: () => dashboardProgressForTool(dashboardOverview(session)),
           onTranscript: record => store.appendDashboardMessage(session.userId, item.conversationId, {
@@ -465,7 +481,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
         const { question } = conversation(session.userId, item.conversationId)
         questionAccess(session, question.id)
         liveContext = {
-          systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: item.language, voice: true }),
+          systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: item.language, voice: true, teachingStyle: item.teachingStyle }),
           history: boundedHistory(store.listMessages(session.userId, item.conversationId), { hint: effectiveMode(question, item.mode) === 'hint' }),
           getProgress: () => store.getProgress(session.userId),
           onTranscript: record => store.appendMessage(session.userId, item.conversationId, {
@@ -484,6 +500,7 @@ export function createApp({ config = loadConfig(), store: suppliedStore, textPro
           started = true
           const handle = liveFactory(client, {
             apiKey: config.apiKey, model: config.liveModel, voice: item.voice,
+            language: item.language, scope: item.scope === 'dashboard' ? 'dashboard' : 'question',
             ...liveContext,
             onDone: release,
             maxSessionMs: Math.max(1, Math.min(config.voiceMaxMs, session.expiresAt - Date.now())),

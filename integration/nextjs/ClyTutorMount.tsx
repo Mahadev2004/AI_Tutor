@@ -8,6 +8,7 @@ import { useClyAvailability, type ClyAvailability, type ClySection } from '@/com
 import type { ClyContextRequest } from '@/components/ai-companion/cly-api'
 import { connectClyForQuestion } from '@/lib/cly-tutor/connect-cly'
 import type { ClyQuestionRequest } from '@/lib/cly-tutor/resolve-cly-question'
+import type { TeachingStyle } from '@/lib/cly-api'
 
 export { useClyCompanion }
 export type { ClyCompanionHandle }
@@ -21,7 +22,7 @@ type Controls = { disabled: boolean; voiceActive: boolean }
  */
 export function ClyTutorMount({
   handle: suppliedHandle, context, questionLabel, refreshKey = '', enabled = true,
-  initialAvailability, section = null, renderHeaderActions, renderFooterActions,
+  initialAvailability, section = null, renderHeaderActions, renderFooterActions, defaultTeachingStyle, defaultVoice,
 }: {
   handle?: ClyCompanionHandle
   context: ClyContextRequest
@@ -30,6 +31,8 @@ export function ClyTutorMount({
   enabled?: boolean
   initialAvailability?: ClyAvailability | null
   section?: ClySection | null
+  defaultTeachingStyle?: TeachingStyle
+  defaultVoice?: string
   /** The host owns attempts; this tutor does not reveal/end an active attempt. */
   onAttemptChanged?: () => void
   /** Pass the host's actual history/usage controls when retaining them. */
@@ -82,7 +85,8 @@ export function ClyTutorMount({
         enabled={available}
         voiceAvailable={availability.voiceAvailable}
         provider="gemini"
-        defaultVoice="Charon"
+        defaultTeachingStyle={defaultTeachingStyle}
+        defaultVoice={defaultVoice}
         connectionState={error ? 'failed' : connecting === scope ? 'connecting' : 'idle'}
         connectionError={error}
         onRetryConnection={() => setRetry(value => value + 1)}

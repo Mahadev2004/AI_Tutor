@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { TEACHING_STYLES, normalizeTeachingStyle, defaultVoiceForStyle } from './teaching-style.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const VERSION = '1.4.3'
-export const VOICES = Object.freeze(['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr'])
+export const VERSION = '1.5.0'
+export const VOICES = Object.freeze(['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr', 'Achernar'])
 
 export function loadLocalEnv(root = ROOT) {
   try {
@@ -48,7 +49,10 @@ export function loadConfig(env = process.env, root = ROOT) {
   const liveModel = env.CLY_LIVE_MODEL || 'gemini-3.8-live'
   if (!['gemini-3.5-flash-lite', 'gemini-3.8-flash'].includes(textModel)) throw new Error('CLY_TEXT_MODEL must be gemini-3.5-flash-lite or gemini-3.8-flash.')
   if (!['gemini-3.8-live', 'gemini-3.1-flash-live-preview'].includes(liveModel)) throw new Error('CLY_LIVE_MODEL must be gemini-3.8-live or gemini-3.1-flash-live-preview.')
-  const voiceName = env.CLY_VOICE || 'Charon'
+  let teachingStyle
+  try { teachingStyle = normalizeTeachingStyle(env.CLY_TEACHING_STYLE || 'moderate') }
+  catch { throw new Error('CLY_TEACHING_STYLE must be strict, moderate or soft.') }
+  const voiceName = env.CLY_VOICE || defaultVoiceForStyle(teachingStyle)
   if (!VOICES.includes(voiceName)) throw new Error('CLY_VOICE is not in the supported voice list.')
   const siteSecret = env.CLY_SITE_SECRET || ''
   if (mode === 'site' && (provider !== 'gemini' || siteSecret.length < 32 || !apiKey)) throw new Error('Site mode requires a Gemini key, CLY_PROVIDER=gemini and a CLY_SITE_SECRET of at least 32 characters.')
@@ -62,7 +66,7 @@ export function loadConfig(env = process.env, root = ROOT) {
     }
   }
   return Object.freeze({
-    root, mode, provider, port, host, publicOrigin, allowedOrigins, apiKey, textModel, liveModel, voiceName,
+    root, mode, provider, port, host, publicOrigin, allowedOrigins, apiKey, textModel, liveModel, voiceName, teachingStyle,
     siteSecret, secureCookie: publicOrigin.startsWith('https://'),
     databasePath: resolve(root, env.CLY_DB_PATH || 'runtime/cly.sqlite'),
     textTimeoutMs: integer(env.CLY_TEXT_TIMEOUT_MS, 60000, 1000, 120000, 'CLY_TEXT_TIMEOUT_MS'),
@@ -71,5 +75,5 @@ export function loadConfig(env = process.env, root = ROOT) {
 }
 
 export function publicConfig(config) {
-  return { ok: true, version: VERSION, mode: config.mode, provider: config.provider, keyConfigured: Boolean(config.apiKey), textModel: config.textModel, liveModel: config.liveModel, voices: VOICES, voiceName: config.voiceName }
+  return { ok: true, version: VERSION, mode: config.mode, provider: config.provider, keyConfigured: Boolean(config.apiKey), textModel: config.textModel, liveModel: config.liveModel, voices: VOICES, voiceName: config.voiceName, teachingStyle: config.teachingStyle ?? 'moderate', teachingStyles: TEACHING_STYLES }
 }

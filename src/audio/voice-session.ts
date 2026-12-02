@@ -11,14 +11,22 @@ type Runtime = {
   pageUrl: () => string
   frame: (callback: FrameRequestCallback) => number
   cancelFrame: (id: number) => void
+  /** Calls back when the page is hidden (tab switched, window minimised, screen locked); returns an unsubscribe. */
+  onHidden: (callback: () => void) => () => void
 }
-type Resources = { stream: MediaStream | null; input: AudioContext | null; output: AudioContext | null; source: MediaStreamAudioSourceNode | null; worklet: AudioWorkletNode | null; micMeter: AnalyserNode | null; replyMeter: AnalyserNode | null; socket: WebSocket | null; sources: Set<AudioBufferSourceNode>; nextPlayAt: number; frame: number; ready: boolean; timeout: ReturnType<typeof setTimeout> | null }
+type Resources = { stream: MediaStream | null; input: AudioContext | null; output: AudioContext | null; source: MediaStreamAudioSourceNode | null; worklet: AudioWorkletNode | null; micMeter: AnalyserNode | null; replyMeter: AnalyserNode | null; socket: WebSocket | null; sources: Set<AudioBufferSourceNode>; nextPlayAt: number; frame: number; ready: boolean; timeout: ReturnType<typeof setTimeout> | null; unwatch: (() => void) | null }
 const runtime: Runtime = {
   getMedia: () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
   context: rate => new AudioContext(rate ? { sampleRate: rate } : undefined),
   worklet: context => new AudioWorkletNode(context, 'cly-pcm16', { processorOptions: { targetRate: 16000, chunkSamples: 1600 } }),
   socket: url => new WebSocket(url), pageUrl: () => window.location.href,
   frame: callback => requestAnimationFrame(callback), cancelFrame: id => cancelAnimationFrame(id),
+  onHidden: callback => {
+    if (typeof document === 'undefined') return () => undefined
+    const listener = () => { if (document.visibilityState === 'hidden') callback() }
+    document.addEventListener('visibilitychange', listener)
+    return () => document.removeEventListener('visibilitychange', listener)
+  },
 }
 
 /** Only the server-held Gemini connection interprets audio and creates transcripts. */
@@ -33,8 +41,10 @@ export class ClyVoiceSession {
   async start(getTicket: () => Promise<{ wsPath: string }>): Promise<void> {
     if (this.live || this.ending) return
     const generation = ++this.generation
-    const live: Resources = { stream: null, input: null, output: null, source: null, worklet: null, micMeter: null, replyMeter: null, socket: null, sources: new Set(), nextPlayAt: 0, frame: 0, ready: false, timeout: null }
+    const live: Resources = { stream: null, input: null, output: null, source: null, worklet: null, micMeter: null, replyMeter: null, socket: null, sources: new Set(), nextPlayAt: 0, frame: 0, ready: false, timeout: null, unwatch: null }
     this.live = live
+    // Leaving the tab ends voice, so Cly never keeps listening and answering in the background.
+    live.unwatch = this.runtime.onHidden(() => { if (this.live === live) this.stop() })
     const current = () => this.generation === generation && this.live === live
     this.callbacks.onState('starting')
     try {
@@ -134,6 +144,7 @@ export class ClyVoiceSession {
     if (!live) return
     const stoppedGeneration = ++this.generation
     this.live = null
+    live.unwatch?.()
     if (live.timeout) clearTimeout(live.timeout)
     this.runtime.cancelFrame(live.frame)
     this.callbacks.level.current = 0

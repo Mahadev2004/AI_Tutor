@@ -84,3 +84,17 @@ npx wrangler deploy
 In the Cloudflare dashboard, open **Workers & Pages → cly → Logs** and search for
 `cly_gemini_text_error` or `cly_live_upstream_close`. Then open **cly-gemini-egress → Logs**
 and check that `placement` reads `remote-BOM` (or another supported location), not `HKG`.
+
+## Voice stops when the learner leaves the tab (Cly 1.6.6)
+
+Before 1.6.6, a voice session kept listening and answering after the learner switched tabs,
+because it only ended on Stop or after 3 minutes.
+
+- **Source fix:** [src/audio/voice-session.ts](../src/audio/voice-session.ts) ends the session when
+  the page is hidden (tab switched, window minimised or screen locked). It uses the normal Stop
+  path, so the microphone closes and the transcript is saved. Tests:
+  [tests/voice-tab-hidden.test.mjs](../tests/voice-tab-hidden.test.mjs).
+- **Live site until the frontend is rebuilt:** the deployed `cly` Worker also injects a small
+  `/cly-tab-guard.js` script into each page. When the page is hidden it sends `stop` on the voice
+  WebSocket. Once you rebuild and deploy the frontend with the source fix, the Worker script is no
+  longer needed, but keeping it is harmless.

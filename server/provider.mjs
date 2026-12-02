@@ -1,3 +1,4 @@
+import { readGeminiFailure, logGeminiFailure } from './gemini-errors.mjs'
 import { buildTutorInstruction, boundedHistory, effectiveMode } from './policy.mjs'
 import { buildDashboardInstruction, mockDashboardReply } from './dashboard.mjs'
 import { latestExplanationFeedback } from './personalization.mjs'
@@ -6,7 +7,12 @@ export class ProviderError extends Error {
   constructor(code, message, status = 502) { super(message); this.name = 'ProviderError'; this.code = code; this.status = status }
 }
 
-export function safeProviderError(status) {
+export function safeProviderError(status, facts = {}) {
+  if (facts.category === 'billing_or_tier') return new ProviderError('GEMINI_BILLING', 'The Gemini project reported a billing or tier restriction. The site owner must check project eligibility.', 503)
+  if (facts.category === 'authentication') return new ProviderError('GEMINI_AUTH', 'Gemini did not accept the server credentials. The site owner must check API access.')
+  if (facts.category === 'permission') return new ProviderError('GEMINI_PERMISSION', 'The Gemini project does not have access to this request. The site owner must check model access and restrictions.')
+  if (facts.category === 'quota') return new ProviderError('GEMINI_QUOTA', 'Gemini quota or rate limit reached. Try again later.', 429)
+  if (facts.category === 'model_not_found') return new ProviderError('GEMINI_MODEL', 'The configured Gemini model is unavailable to this project.')
   if (status === 400) return new ProviderError('GEMINI_REQUEST_REJECTED', 'Google rejected the request. Check the configured model and Gemini Developer API key; the server does not use Vertex credentials.')
   if (status === 401) return new ProviderError('GEMINI_AUTH', 'Google did not accept this Gemini API key. Check GEMINI_API_KEY on the server.')
   if (status === 403) return new ProviderError('GEMINI_PERMISSION', 'This key cannot access the configured Gemini model. Check its API restrictions, project permissions and region.')
@@ -90,7 +96,12 @@ export async function generateText(config, { question, dashboard, message, histo
       headers: { 'content-type': 'application/json', 'x-goog-api-key': config.apiKey },
       body: JSON.stringify(dashboard ? buildDashboardTextRequest(dashboard, message, history, { language, teachingStyle, learnerProfile }) : buildTextRequest(question, message, history, { mode, language, teachingStyle, learnerProfile, explanationFeedback })),
     })
-    if (!response.ok) { await response.body?.cancel(); throw safeProviderError(response.status) }
+    if (!response.ok) {
+      const facts = await readGeminiFailure(response)
+      logGeminiFailure('cly_text_provider_failure', facts, config.textModel)
+      if (combined.aborted) throw new ProviderError(signal?.aborted ? 'CANCELLED' : 'GEMINI_TIMEOUT', signal?.aborted ? 'This reply was stopped.' : 'Gemini took too long to reply.', signal?.aborted ? 499 : 504)
+      throw safeProviderError(response.status, facts)
+    }
     return parseTextResponse(await boundedBody(response))
   } catch (error) {
     if (error instanceof ProviderError) throw error

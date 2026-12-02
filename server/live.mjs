@@ -1,3 +1,4 @@
+import { geminiFailureFacts, logGeminiFailure } from './gemini-errors.mjs';
 import WebSocket from 'ws';
 import { normalizeMath, MATH_LIMITS } from './math.mjs';
 import { normalizeDashboardToolFacts } from './dashboard.mjs';
@@ -106,9 +107,22 @@ function reasonCategory(error) {
   return undefined;
 }
 
+function liveFailureFacts(error = {}) {
+  const values = [numericStatus(error?.status), numericStatus(error?.code)];
+  return geminiFailureFacts({
+    httpStatus: values.find(value => value >= 400 && value <= 599),
+    closeCode: numericStatus(error?.closeCode) ?? values.find(value => value >= 1000 && value <= 4999),
+    error,
+    reason: providerReasonText(error),
+  });
+}
+
 /** Accept HTTP/provider status/code and optional WS closeCode/reason. Never copy provider details to the browser. */
 export function safeLiveError(error = {}) {
   const authored = code => ({ code, message: LIVE_ERROR_MESSAGES[code] });
+  const facts = liveFailureFacts(error);
+  if (facts.category === 'billing_or_tier' || facts.category === 'authentication' || facts.category === 'permission') return authored('LIVE_ACCESS_DENIED');
+  if (facts.category === 'quota') return authored('LIVE_RATE_LIMITED');
   // A symbolic status must not hide a usable numeric code in the same payload.
   const values = [numericStatus(error?.status), numericStatus(error?.code)];
   const http = values.find(value => value >= 400 && value <= 599);
@@ -253,6 +267,12 @@ export function attachLiveSession(client, options) {
   let processing = Promise.resolve();
   let pendingEvents = 0;
   let receivedProviderError;
+  let providerFailureLogged = false;
+  function diagnoseProviderFailure(error) {
+    if (providerFailureLogged) return;
+    providerFailureLogged = true;
+    logGeminiFailure('cly_live_provider_failure', { ...liveFailureFacts(error), phase: ready ? 'session' : 'setup' }, model);
+  }
   let pendingInputs = 0;
   let inputPackets = 0;
   let inputWindowAt = Date.now();
@@ -577,7 +597,10 @@ export function attachLiveSession(client, options) {
       const event = parseProviderMessage(raw);
       // Close can follow this frame before the serialized work runs. Keep its
       // authored error now, without retaining raw diagnostics or delaying stop.
-      if (event?.error && !receivedProviderError) receivedProviderError = safeLiveError(event.error);
+      if (event?.error && !receivedProviderError) {
+        diagnoseProviderFailure(event.error);
+        receivedProviderError = safeLiveError(event.error);
+      }
       processing = processing.then(() => handleProvider(event)).catch(() => {
         void finish('processing_failed', { code: 'LIVE_PROCESSING_FAILED', message: 'The voice turn could not be processed or saved. Check the saved conversation before continuing.' });
       }).finally(() => { pendingEvents -= 1; });
@@ -585,9 +608,17 @@ export function attachLiveSession(client, options) {
     upstream.on('error', () => { if (!closing) void finish('upstream_error', receivedProviderError ?? safeLiveError()); });
     upstream.on('unexpected-response', (_request, response) => {
       try { response.resume?.(); } catch {}
-      if (!closing) void finish('upstream_handshake', safeLiveError({ status: response.statusCode }));
+      if (!closing) {
+        diagnoseProviderFailure({ status: response.statusCode });
+        void finish('upstream_handshake', safeLiveError({ status: response.statusCode }));
+      }
     });
-    upstream.on('close', (closeCode, reason) => { if (!closing) void finish('upstream_closed', receivedProviderError ?? safeLiveError({ closeCode, reason })); });
+    upstream.on('close', (closeCode, reason) => {
+      if (!closing) {
+        diagnoseProviderFailure({ closeCode, reason });
+        void finish('upstream_closed', receivedProviderError ?? safeLiveError({ closeCode, reason }));
+      }
+    });
     setupTimer = timer(() => { void finish('setup_timeout', { code: 'LIVE_SETUP_TIMEOUT', message: 'Gemini voice did not become ready in time. Check your key, model access and connection, then try again.' }); }, boundedDuration(options.setupTimeoutMs, 15000, 60000));
     sessionTimer = timer(() => { void finish('session_limit'); }, boundedDuration(options.maxSessionMs, 180000, 600000));
   } catch {

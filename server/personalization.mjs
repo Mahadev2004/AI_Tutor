@@ -26,7 +26,7 @@ export function buildLearningInstruction(profile, { voice = false, scope = 'ques
       ? 'For progress conversations, use the preference only to make the explanation clearer. State only the authorized recorded progress; do not invent a question, weakness, score or curriculum.'
       : `Suggested presentation: ${APPROACHES[approach]}`,
     preferences.pace === 'slow'
-      ? voice ? 'The learner saved a slower pace: use shorter spoken chunks and natural pauses; give space for an interruption without repetitive reassurance.' : 'The learner saved a slower pace: separate the necessary steps clearly and avoid packing several new ideas into a single sentence.'
+      ? voice ? 'The learner saved a slower pace: speak even more slowly than the default teaching pace, use shorter spoken chunks with longer natural pauses, and give space for an interruption without repetitive reassurance.' : 'The learner saved a slower pace: separate the necessary steps clearly and avoid packing several new ideas into a single sentence.'
       : 'Keep a natural pace and let the learner interrupt or request more detail.',
     'A helpful rating means the learner liked that explanation; it is not evidence of mastery, correctness or a fixed learning style. An accuracy concern needs mathematical verification, not another stylistic rewrite. Do not infer ability, personality, health, age or other personal traits. Do not repeat or disclose a memory log unless asked; these settings are visible in Personalise. Never say the underlying model was retrained, that a preference is permanent, or that chat length proves understanding.',
   ].join('\n')

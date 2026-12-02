@@ -1,0 +1,14 @@
+{
+  // Relays Cly's Gemini traffic from a region the Gemini Developer API supports.
+  // Deploy from this folder with: npx wrangler deploy
+  "name": "cly-gemini-egress",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-02",
+  // Run next to GCP Mumbai, which is close to learners in India and supported by Gemini.
+  // Placement applies to the fetch handler, which is what the service binding calls.
+  "placement": { "region": "gcp:asia-south1" },
+  // Only reachable through the GEMINI_EGRESS service binding on the `cly` Worker.
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

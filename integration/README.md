@@ -181,6 +181,10 @@ Keep both secrets server-only; neither belongs in `NEXT_PUBLIC_`. The signing se
 
 The bridge accepts only a small question locator, checks the exact configured origin and obtains identity through `getCurrentUser()`. It issues a short-lived, one-use signed token. The tutor validates that token and exchanges it for an opaque `HttpOnly`, `SameSite=Strict` session cookie, with `Secure` in site mode. Tokens are readable, not encrypted, so unrevealed answers stay out of hint contexts. Do not put tokens in URLs, storage or logs.
 
+### Microphone access on phones and laptops
+
+**Voice permission requirement:** preserve the native microphone request when the student taps voice on a phone, tablet or laptop. Do not replace the first request with a settings-only notice. Follow [MICROPHONE_PERMISSIONS.md](../docs/MICROPHONE_PERMISSIONS.md) for permission states, embedding/HTTPS requirements, browser limitations and the device acceptance checks. The current tutor already requests audio access; this requirement must survive host and app integration.
+
 ## 6. Symbolic equations and saved conversations
 
 `ClyMarkdown`, `ClyMathText` and `cly-math-segments` preserve multiline expressions and render LaTeX with KaTeX inside the existing message rows. Inline `\(...\)`, display `\[...\]`, dollar delimiters and math-specific code fences are supported. The renderer handles a conservative subset of obvious undelimited expressions; ordinary prose and currency are not rewritten into guessed mathematics.

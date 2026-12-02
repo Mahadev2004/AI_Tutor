@@ -8,7 +8,7 @@ class Socket extends EventEmitter {
   send(raw) { if (this.readyState !== 1) throw new Error('not open'); this.sent.push(JSON.parse(raw)); }
   open() { this.readyState = 1; this.emit('open'); }
   receive(value) { this.emit('message', Buffer.from(JSON.stringify(value)), false); }
-  close(code = 1000) { this.closes += 1; if (this.readyState === 3) return; this.readyState = 3; this.emit('close', code); }
+  close(code = 1000, reason = '') { this.closes += 1; if (this.readyState === 3) return; this.readyState = 3; this.emit('close', code, Buffer.from(reason)); }
   terminate() { this.terminations += 1; this.close(1006); }
 }
 
@@ -323,6 +323,118 @@ test('provider failures do not reveal the API key or raw error body', async () =
   assert.doesNotMatch(JSON.stringify(f.client.sent), /private-gemini-key|provider internals/);
   assert.equal(safeLiveError({ code: 1007 }).code, 'LIVE_CONFIG_REJECTED');
   assert.equal(safeLiveError({ status: 429 }).code, 'LIVE_RATE_LIMITED');
+  assert.equal(f.done, 1);
+});
+
+test('Live error classification preserves numeric HTTP codes alongside provider status enums', () => {
+  const cases = [
+    [{ status: 401 }, 'LIVE_ACCESS_DENIED'],
+    [{ code: 403, status: 'PERMISSION_DENIED' }, 'LIVE_ACCESS_DENIED'],
+    [{ code: 429, status: 'RESOURCE_EXHAUSTED' }, 'LIVE_RATE_LIMITED'],
+    [{ code: 400, status: 'INVALID_ARGUMENT' }, 'LIVE_CONFIG_REJECTED'],
+    [{ code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' }, 'LIVE_ACCESS_DENIED'],
+    [{ code: 400, message: 'API key has expired. Please renew it.' }, 'LIVE_ACCESS_DENIED'],
+    [{ status: 400, reason: Buffer.from('API key is invalid.') }, 'LIVE_ACCESS_DENIED'],
+    [{ code: 400, message: 'Unknown setup issue. Check your API key and model configuration.' }, 'LIVE_CONFIG_REJECTED'],
+    [{ code: 429, message: 'API key not valid.' }, 'LIVE_RATE_LIMITED'],
+    [{ code: 403, message: 'Unknown field in setup.' }, 'LIVE_ACCESS_DENIED'],
+    [{ code: 404, status: 'NOT_FOUND' }, 'LIVE_CONFIG_REJECTED'],
+    [{ code: 429, status: 'A_NEW_PROVIDER_STATUS' }, 'LIVE_RATE_LIMITED'],
+    [{ status: '429', code: 1008 }, 'LIVE_RATE_LIMITED'],
+    [{ code: 403, status: 'RESOURCE_EXHAUSTED' }, 'LIVE_ACCESS_DENIED'],
+    [{ code: 503, status: 'PERMISSION_DENIED' }, 'LIVE_UNAVAILABLE'],
+    [{ status: 'UNAUTHENTICATED' }, 'LIVE_ACCESS_DENIED'],
+    [{ status: 'PERMISSION_DENIED' }, 'LIVE_ACCESS_DENIED'],
+    [{ status: 'RESOURCE_EXHAUSTED' }, 'LIVE_RATE_LIMITED'],
+    [{ status: 'INVALID_ARGUMENT' }, 'LIVE_CONFIG_REJECTED'],
+    [{ status: 'NOT_FOUND' }, 'LIVE_CONFIG_REJECTED'],
+    [{ status: 'FAILED_PRECONDITION' }, 'LIVE_CONFIG_REJECTED'],
+  ];
+  for (const [error, expected] of cases) assert.equal(safeLiveError(error).code, expected, JSON.stringify(error));
+});
+
+test('WebSocket policy closes use a generic rejection unless explicit safe evidence identifies the cause', () => {
+  const cases = [
+    [{ code: 1008 }, 'LIVE_SESSION_REJECTED'],
+    [{ closeCode: 1008, reason: 'unspecified policy private-gemini-key' }, 'LIVE_SESSION_REJECTED'],
+    [{ closeCode: 1008, reason: Buffer.from('models/example is not found for this API version; private-gemini-key') }, 'LIVE_CONFIG_REJECTED'],
+    [{ closeCode: 1008, reason: 'Voice name is not supported. private-gemini-key' }, 'LIVE_CONFIG_REJECTED'],
+    [{ closeCode: 1008, reason: 'Unknown field in setup. private-gemini-key' }, 'LIVE_CONFIG_REJECTED'],
+    [{ closeCode: 1008, reason: 'PERMISSION_DENIED private-gemini-key' }, 'LIVE_ACCESS_DENIED'],
+    [{ closeCode: 1008, reason: 'API key not valid. private-gemini-key' }, 'LIVE_ACCESS_DENIED'],
+    [{ closeCode: 1008, reason: 'Your project has been denied access. Please contact support. private-gemini-key' }, 'LIVE_ACCESS_DENIED'],
+    [{ closeCode: 1008, reason: 'Check whether your project has access. private-gemini-key' }, 'LIVE_SESSION_REJECTED'],
+    [{ closeCode: 1008, reason: 'Quota exceeded. private-gemini-key' }, 'LIVE_RATE_LIMITED'],
+    [{ closeCode: 1008, message: 'RESOURCE_EXHAUSTED private-gemini-key' }, 'LIVE_RATE_LIMITED'],
+    [{ closeCode: 1007 }, 'LIVE_CONFIG_REJECTED'],
+    [{ closeCode: 1013 }, 'LIVE_RATE_LIMITED'],
+    [{ closeCode: 1006, reason: 'private-gemini-key arbitrary provider details' }, 'LIVE_UNAVAILABLE'],
+    [{ code: 403, reason: 'Quota exceeded. private-gemini-key' }, 'LIVE_ACCESS_DENIED'],
+  ];
+  for (const [error, expected] of cases) {
+    const result = safeLiveError(error);
+    assert.equal(result.code, expected);
+    assert.deepEqual(Object.keys(result).sort(), ['code', 'message']);
+    assert.doesNotMatch(JSON.stringify(result), /private-gemini-key|arbitrary provider details|models\/example/);
+  }
+  assert.doesNotMatch(safeLiveError({ closeCode: 1008 }).message, /access was denied|API key/);
+});
+
+test('Live transport classifies close reasons without forwarding provider details', async () => {
+  for (const [reason, expected] of [
+    ['Unknown policy; private-gemini-key https://secret.example?key=never-share', 'LIVE_SESSION_REJECTED'],
+    ['models/example is not supported for bidiGenerateContent. private-gemini-key', 'LIVE_CONFIG_REJECTED'],
+    ['Your project has been denied access. Please contact support. private-gemini-key', 'LIVE_ACCESS_DENIED'],
+  ]) {
+    const f = fixture(); f.upstream.open();
+    f.upstream.close(1008, reason);
+    await f.session.close();
+    assert.equal(f.client.sent.find(event => event.type === 'error')?.code, expected);
+    assert.doesNotMatch(JSON.stringify(f.client.sent), /private-gemini-key|secret\.example|never-share|models\/example/);
+    assert.equal(f.done, 1);
+  }
+});
+
+test('a structured provider error received before a same-tick close keeps its original category', async () => {
+  for (const [error, expected] of [
+    [{ code: 429, status: 'RESOURCE_EXHAUSTED' }, 'LIVE_RATE_LIMITED'],
+    [{ code: 403, status: 'PERMISSION_DENIED' }, 'LIVE_ACCESS_DENIED'],
+    [{ code: 400, status: 'INVALID_ARGUMENT' }, 'LIVE_CONFIG_REJECTED'],
+    [{ code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' }, 'LIVE_ACCESS_DENIED'],
+  ]) {
+    const f = fixture(); f.upstream.open();
+    f.upstream.receive({ error: { ...error, message: `${error.message || ''} private-gemini-key provider internals` } });
+    f.upstream.close(1008, 'generic policy private-gemini-key');
+    await f.session.close();
+    assert.deepEqual(f.client.sent.filter(event => event.type === 'error').map(event => event.code), [expected]);
+    assert.doesNotMatch(JSON.stringify(f.client.sent), /private-gemini-key|provider internals/);
+    assert.equal(f.done, 1);
+  }
+});
+
+test('a queued provider error also survives a subsequent transport error event', async () => {
+  const f = fixture(); f.upstream.open();
+  f.upstream.receive({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } });
+  f.upstream.emit('error', new Error('private-gemini-key in a connection URL'));
+  await f.session.close();
+  assert.deepEqual(f.client.sent.filter(event => event.type === 'error').map(event => event.code), ['LIVE_RATE_LIMITED']);
+  assert.doesNotMatch(JSON.stringify(f.client.sent), /private-gemini-key|connection URL/);
+  assert.equal(f.done, 1);
+});
+
+test('close reports the queued provider error while an earlier lookup drains without a shutdown cycle', { timeout: 1000 }, async () => {
+  let release;
+  let calls = 0;
+  const f = fixture({ getProgress: () => ++calls === 1 ? new Promise(resolve => { release = resolve; }) : progress() });
+  await ready(f);
+  f.upstream.receive({ toolCall: { functionCalls: [{ id: 'pending-read', name: 'get_progress_summary', args: {} }] } });
+  await tick();
+  f.upstream.receive({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } });
+  f.upstream.close(1008);
+  assert.equal(f.client.sent.find(event => event.type === 'error')?.code, 'LIVE_RATE_LIMITED');
+  release(progress());
+  await f.session.close();
+  assert.equal(f.upstream.sent.filter(event => event.toolResponse).length, 0);
   assert.equal(f.done, 1);
 });
 

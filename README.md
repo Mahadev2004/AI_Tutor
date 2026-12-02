@@ -1,8 +1,16 @@
-# Cly tutor · voice pilot 1.4.1
+# Cly tutor · voice pilot 1.4.2
 
 Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
+
+## Voice connection diagnostics in 1.4.2
+
+Earlier versions used the same access-denied message for HTTP 401/403 and a generic WebSocket 1008 rejection. This update separates those cases, preserves structured provider errors when a connection closes immediately afterward, and handles symbolic provider statuses correctly. It keeps the existing Gemini models, Charon voice and website permissions.
+
+If voice fails, run `npm run check:voice -- --connect --compare-voices` in your local folder. It compares Charon and Puck using the same model and key, opens at most two setup-only Live sessions, then closes them. It sends no learner data or audio and prints no API key, connection URL or raw provider text. Real setup connections may count toward session/rate limits; successful setup does not establish speech quality. Without `--connect`, the command makes no network request.
+
+See [the voice diagnosis guide](docs/VOICE_DIAGNOSTICS.md). This release improves diagnosis; a screenshot of the old generic message cannot establish the cause of a particular account's failure.
 
 ## Charon testing in 1.4.1
 

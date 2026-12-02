@@ -1,4 +1,4 @@
-# Test Cly with Charon · 1.4.1
+# Test Cly with Charon · 1.4.2
 
 This package runs the latest Cly homepage and question tutor on your computer. **Charon is already the application's default Gemini voice.** This release makes it explicit in a dedicated testing launcher and verifies that both tutor modes send it to the Live API.
 
@@ -7,10 +7,10 @@ The ZIP includes a freshly built interface, the complete integration source, the
 ## Windows: quickest test
 
 1. Install **Node.js 24** from [nodejs.org](https://nodejs.org/), including npm. Reopen your terminal afterward. Supported versions are `>=24 <27`.
-2. **Extract the entire ZIP into a new folder.** Stop any older Cly server with Ctrl+C. Open the extracted `cly-charon-test-1.4.1` folder, not the ZIP viewer.
+2. **Extract the entire ZIP into a new folder.** Stop any older Cly server with Ctrl+C. Open the extracted `cly-charon-test-1.4.2` folder, not the ZIP viewer.
 3. Double-click **`setup.bat`**. Paste your Google AI Studio Gemini Developer API key into its hidden prompt and press Enter. If you already copied a working `.env` into this new folder, pressing Enter preserves its key. Setup saves configuration locally and makes no API request.
 4. Double-click **`start-charon-test.bat`**. Allow the first dependency installation to finish and keep the terminal open. The launcher uses your configured key and model names, chooses **Charon**, and starts a local demo with its own test database.
-5. Open **http://localhost:8787/test-cly.html**. If your `.env` uses another port, use the address printed by the terminal. Click **Check connection**: it should show version **1.4.1**, provider **gemini**, and default voice **Charon**. This confirms configuration, not account access.
+5. Open **http://localhost:8787/test-cly.html**. If your `.env` uses another port, use the address printed by the terminal. Click **Check connection**: it should show version **1.4.2**, provider **gemini**, and default voice **Charon**. This confirms configuration, not account access.
 6. Choose **Open Charon question test**, select **Aditi**, open the Cly orb and check **Gemini voice → Charon**. Click the voice button, allow microphone access, then ask your doubt. Use **End voice** when finished.
 
 For macOS/Linux:
@@ -47,6 +47,8 @@ Normal `start-cly.bat` / `bash start-cly.sh` still use your regular configuratio
 The default voice session limit is 180 seconds; restart voice to continue. You may compare the other available voices using the testing controls. End the current voice session before starting one with the new selection. Both production integration mounts continue to use Charon by default and retain the site's voice-availability checks.
 
 ## If voice does not connect
+
+Version 1.4.2 fixes an overly broad access-denied message: a generic WebSocket rejection is no longer called a confirmed key failure. For a useful comparison, run `npm run check:voice -- --connect --compare-voices` from this folder and share the safe output. This opens at most two real setup-only sessions (Charon and Puck), sends no audio or learner data and closes on readiness. See [the diagnosis guide](docs/VOICE_DIAGNOSTICS.md).
 
 | Result | Next action |
 | --- | --- |

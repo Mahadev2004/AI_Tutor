@@ -1,6 +1,6 @@
-# Start here · Cly voice tutor 1.4.1
+# Start here · Cly voice tutor 1.4.2
 
-Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.4.1 adds a dedicated **Charon testing launcher** and a reproducible testing ZIP. The homepage progress overview and last-doubt continuation remain behind the same **Need help?** orb. For the quickest voice test, follow **[CHARON_TESTING.md](CHARON_TESTING.md)**. The website integration files load authorized Clymber data after they are installed in the complete host app.
+Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.4.2 adds accurate voice failure categories and an optional Live connection diagnostic, retaining the dedicated **Charon testing launcher** and reproducible testing ZIP. The homepage progress overview and last-doubt continuation remain behind the same **Need help?** orb. For the quickest voice test, follow **[CHARON_TESTING.md](CHARON_TESTING.md)**. The website integration files load authorized Clymber data after they are installed in the complete host app.
 
 ## Windows: first run
 
@@ -20,6 +20,10 @@ npm run build
 The testing ZIP already includes its matching `dist/`. An existing `dist/` folder is not automatically rebuilt by the launchers after a source upgrade. On macOS/Linux, run `bash setup.sh` and `bash start-charon-test.sh`; use `bash start-cly.sh --mock` for mock mode. For your normal configured service instead of the isolated test profile, use `start-cly.bat` or `bash start-cly.sh`.
 
 No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini calls require internet access, model access and quota. Setup saves the key locally but does not test it.
+
+## If voice shows access denied
+
+Use [docs/VOICE_DIAGNOSTICS.md](docs/VOICE_DIAGNOSTICS.md). Earlier Cly versions also used that message for a generic session rejection, so it does not establish that Charon or your key caused the problem. From this folder, `npm run check:voice -- --connect --compare-voices` compares two setup-only Live connections without sending audio or learner records. Share the safe output, not your `.env` or key. Preserve your older working `.env` locally when testing a new extracted folder.
 
 ## First useful test
 

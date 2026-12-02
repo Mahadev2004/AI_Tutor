@@ -1,8 +1,34 @@
-# Cly voice tutor 1.4.1 — verification report
+# Cly voice tutor 1.4.2 — verification report
+
+Reviewed on **2 December 2026**, Linux / Node.js 24.22.3. This release fixes misleading Live error classification and adds an opt-in local setup diagnostic. It does not establish why a particular user's account failed or prove that their live audio connection is restored. No actual Gemini key, live provider request or microphone session was used for this release's checks.
+
+## Current 1.4.2 results
+
+| Check | Result | Scope |
+| --- | --- | --- |
+| Complete unit and HTTP integration suite | **246 passed, 0 failed, 0 skipped** | Existing tutor/dashboard/profile/packaging tests plus Live error and diagnostic regressions. |
+| Frontend + integration typechecks and production build | **Passed** | Same retained interface and updated testing instructions; complete host build remains separate. |
+| Error categories | **Passed** | Generic 1008 stays unspecified; numeric codes survive symbolic statuses; explicit key/project denial is recognized; HTTP 400 invalid-key wording differs from malformed setup. Unrecognized reason text is never displayed. |
+| Provider error/close races | **Passed** | A received 429, 403 or 400 frame is retained when close/error follows immediately; bounded shutdown and pending progress handling still complete. |
+| Setup diagnostic | **8 focused tests passed** | No network by default; explicit connect opt-in; shared production setup; Charon/Puck sequential comparison; status capture, HTTP body drain, timeout/cleanup, secret suppression and missing-key handling. |
+| Extracted archive | **Passed** | Standard ZIP reader and all 206 file/manifest integrity checks; no private environment, runtime, dependency or Git data in the archive. |
+| Extracted CLI | **Passed with no key** | No-connect output reports configuration only. Explicit comparison reports missing-key for both voices without creating a provider connection. |
+| Extracted Charon startup and local acceptance | **10 checks passed** | Health shows 1.4.2/demo/gemini/Charon; existing demo profiles, question banks, progress/history and origin checks run from the extracted package. |
+| Dependencies | **Unchanged from 1.4.1** | Extracted smoke reused the exact dependency installation already checked for 1.4.1; no new package dependency was added. |
+| Real account/voice diagnosis | **Pending the user's local result** | The reported screenshot collapses several old error paths. Confirmed successful voice yesterday does not identify which of the current paths failed. |
+| Native Windows/browser/full website | **Not rerun for 1.4.2** | No launcher or production UI behavior changes in this diagnostic update; earlier results remain historical below. |
+
+The exact models, voice defaults, endpoint and production setup fields are unchanged. Only the internal interpretation and ordering of failure events changed. The new CLI prints authored errors and allowlisted metadata, never raw provider frames/reasons, URLs or the key. Live setup success is distinct from speech output, microphone quality and full conversation success.
+
+Use [VOICE_DIAGNOSTICS.md](docs/VOICE_DIAGNOSTICS.md) to compare the working configuration and run `npm run check:voice -- --connect --compare-voices` locally. The explicit check contacts Gemini and is subject to that project's access and session/rate limits. The default command does not connect.
+
+---
+
+# Historical verification · 1.4.1
 
 Reviewed on **2 December 2026** using Linux and Node.js 24.22.3. Charon was already the default voice. This release adds an explicit isolated Charon test launcher, voice/version diagnostics, transport regressions and a reproducible testing ZIP. The Cly production interface, homepage flow and question capabilities remain in place.
 
-## Current 1.4.1 results
+## Historical 1.4.1 results
 
 | Check | Result | What it establishes |
 | --- | --- | --- |

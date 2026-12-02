@@ -1,6 +1,14 @@
-# Upgrade to Cly tutor 1.4.1
+# Upgrade to Cly tutor 1.4.2
 
-## New in 1.4.1: explicit Charon testing package
+## New in 1.4.2: accurate Live failure reporting
+
+This corrects diagnostic bugs, not an established account-access cause. Bare WebSocket 1008 is reported as an unspecified session rejection instead of automatically blaming the key. Numeric and symbolic provider status values are recognized, and a received structured provider error is preserved if the transport closes immediately afterward. Browser messages remain authored and contain no raw provider data.
+
+`npm run check:voice` displays safe configuration only. Add `-- --connect` for an explicit setup-only Live connection, or `-- --connect --compare-voices` to compare Charon and Puck under the same model/key. These real connections may count toward session limits, send no learner/audio data, and stop on readiness. See [VOICE_DIAGNOSTICS.md](docs/VOICE_DIAGNOSTICS.md).
+
+The Gemini models, Charon default, setup protocol, UI, voice permissions and databases remain unchanged. Preserve your working `.env` when extracting a fresh testing folder; source updates still require `npm ci` and `npm run build` before restarting.
+
+## Previous upgrade: 1.4.1 explicit Charon testing package
 
 Charon was already the default Gemini voice. The new testing profile makes it easy to check on your laptop without changing your site's configuration. It is available through `start-charon-test.bat`, `bash start-charon-test.sh` or `npm run start:charon-test`. It selects Gemini, demo mode and Charon for that process, binds to loopback, preserves the configured key/models/port/timeouts and stores test activity in `runtime/charon-test.sqlite`. It neither rewrites `.env` nor silently falls back to mock mode. Do not combine it with `--mock`.
 

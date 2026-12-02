@@ -66,19 +66,76 @@ export function parseClientMessage(raw, isBinary = false) {
   throw new LiveInputError();
 }
 
-/** Provider details are never copied into a browser error. */
+const LIVE_ERROR_MESSAGES = Object.freeze({
+  LIVE_ACCESS_DENIED: 'Gemini voice access was denied. Check the server API key, API restrictions and access to the configured Live model.',
+  LIVE_RATE_LIMITED: 'Gemini voice quota or rate limit was reached. Check your project limits, then try again later.',
+  LIVE_CONFIG_REJECTED: 'Gemini rejected the configured voice model or session format. Check CLY_LIVE_MODEL and the server setup.',
+  LIVE_SESSION_REJECTED: 'Gemini rejected the voice session. Check the configured Live model, voice and session settings, then try again.',
+  LIVE_UNAVAILABLE: 'The Gemini voice connection ended unexpectedly. Your saved conversation is available; start voice again to continue.',
+});
+const PROVIDER_STATUS_CODES = new Map([
+  ['PERMISSION_DENIED', 'LIVE_ACCESS_DENIED'], ['UNAUTHENTICATED', 'LIVE_ACCESS_DENIED'],
+  ['RESOURCE_EXHAUSTED', 'LIVE_RATE_LIMITED'],
+  ['INVALID_ARGUMENT', 'LIVE_CONFIG_REJECTED'], ['NOT_FOUND', 'LIVE_CONFIG_REJECTED'], ['FAILED_PRECONDITION', 'LIVE_CONFIG_REJECTED'],
+]);
+
+function numericStatus(value) {
+  return (typeof value === 'number' && Number.isSafeInteger(value)) || (typeof value === 'string' && /^\d{3,4}$/.test(value)) ? Number(value) : undefined;
+}
+
+function providerReasonText(error) {
+  const reason = Buffer.isBuffer(error?.reason) ? error.reason.subarray(0, 2048).toString('utf8')
+    : typeof error?.reason === 'string' ? error.reason.slice(0, 2048) : '';
+  const message = typeof error?.message === 'string' ? error.message.slice(0, 2048) : '';
+  return `${reason}\n${message}`;
+}
+
+function invalidApiKeyReason(text) {
+  return /\b(?:invalid api key|api key (?:is )?(?:not valid|invalid|expired)|api key has expired)\b/i.test(text);
+}
+
+/** Provider text is used only to recognize a few explicit rejection categories. */
+function reasonCategory(error) {
+  const text = providerReasonText(error);
+  for (const [status, code] of PROVIDER_STATUS_CODES) if (new RegExp(`\\b${status}\\b`).test(text)) return code;
+  if (/\b(?:models?|voices?)\b[^\r\n]{0,160}\b(?:not found|not supported|does not exist)\b|\bunsupported (?:model|voice|field)\b|\bunknown (?:field|name)\b|\binvalid (?:argument|setup|configuration)\b/i.test(text)) return 'LIVE_CONFIG_REJECTED';
+  if (/\b(?:quota|rate limit)\b[^\r\n]{0,80}\b(?:exceeded|exhausted|reached)\b/i.test(text)) return 'LIVE_RATE_LIMITED';
+  if (invalidApiKeyReason(text) || /\bpermission denied\b|\bauthentication (?:failed|required)\b|\byour project has been denied access(?:[.!]|$)/i.test(text)) return 'LIVE_ACCESS_DENIED';
+  return undefined;
+}
+
+/** Accept HTTP/provider status/code and optional WS closeCode/reason. Never copy provider details to the browser. */
 export function safeLiveError(error = {}) {
-  const status = Number(error?.status ?? error?.code);
-  if (status === 401 || status === 403 || status === 1008) return {
-    code: 'LIVE_ACCESS_DENIED', message: 'Gemini voice access was denied. Check the server API key, API restrictions and access to the configured Live model.',
-  };
-  if (status === 429 || status === 1013) return {
-    code: 'LIVE_RATE_LIMITED', message: 'Gemini voice quota or rate limit was reached. Check your project limits, then try again later.',
-  };
-  if (status === 400 || status === 404 || status === 1007) return {
-    code: 'LIVE_CONFIG_REJECTED', message: 'Gemini rejected the configured voice model or session format. Check CLY_LIVE_MODEL and the server setup.',
-  };
-  return { code: 'LIVE_UNAVAILABLE', message: 'The Gemini voice connection ended unexpectedly. Your saved conversation is available; start voice again to continue.' };
+  const authored = code => ({ code, message: LIVE_ERROR_MESSAGES[code] });
+  // A symbolic status must not hide a usable numeric code in the same payload.
+  const values = [numericStatus(error?.status), numericStatus(error?.code)];
+  const http = values.find(value => value >= 400 && value <= 599);
+  if (http === 401 || http === 403) return authored('LIVE_ACCESS_DENIED');
+  if (http === 429) return authored('LIVE_RATE_LIMITED');
+  // Google can report an explicitly invalid/expired API key as INVALID_ARGUMENT.
+  if (http === 400 && invalidApiKeyReason(providerReasonText(error))) return authored('LIVE_ACCESS_DENIED');
+  if (http === 400 || http === 404) return authored('LIVE_CONFIG_REJECTED');
+  if (http !== undefined) return authored('LIVE_UNAVAILABLE');
+  for (const status of [error?.status, error?.code]) {
+    if (PROVIDER_STATUS_CODES.has(status)) return authored(PROVIDER_STATUS_CODES.get(status));
+  }
+  const closeCode = numericStatus(error?.closeCode) ?? values.find(value => value >= 1000 && value <= 4999);
+  if (closeCode === 1007) return authored('LIVE_CONFIG_REJECTED');
+  if (closeCode === 1013) return authored('LIVE_RATE_LIMITED');
+  const category = reasonCategory(error);
+  if (category) return authored(category);
+  // RFC 6455 defines 1008 as a generic policy violation, not proof of an auth failure.
+  if (closeCode === 1008) return authored('LIVE_SESSION_REJECTED');
+  return authored('LIVE_UNAVAILABLE');
+}
+
+function parseProviderMessage(raw) {
+  const size = typeof raw === 'string' ? Buffer.byteLength(raw) : raw?.byteLength;
+  if (!Number.isFinite(size) || size > MAX_PROVIDER_BYTES) return null;
+  try {
+    const event = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8'));
+    return plainObject(event) ? event : null;
+  } catch { return null; }
 }
 
 function normalizeHistory(history = []) {
@@ -191,6 +248,7 @@ export function attachLiveSession(client, options) {
   let finishPromise;
   let processing = Promise.resolve();
   let pendingEvents = 0;
+  let receivedProviderError;
   let pendingInputs = 0;
   let inputPackets = 0;
   let inputWindowAt = Date.now();
@@ -361,16 +419,9 @@ export function attachLiveSession(client, options) {
     if (!closing && responses.length) sendUpstream({ toolResponse: { functionResponses: responses } });
   }
 
-  async function handleProvider(raw, isBinary) {
+  async function handleProvider(event) {
     if (closing) return;
-    const size = typeof raw === 'string' ? Buffer.byteLength(raw) : raw?.byteLength;
-    if (!Number.isFinite(size) || size > MAX_PROVIDER_BYTES) {
-      void finish('provider_payload', safeLiveError()); return;
-    }
-    let event;
-    try { event = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')); }
-    catch { void finish('provider_payload', safeLiveError()); return; }
-    if (!plainObject(event)) { void finish('provider_payload', safeLiveError()); return; }
+    if (!event) { void finish('provider_payload', safeLiveError()); return; }
     if (event.error) { void finish('provider_error', safeLiveError(event.error)); return; }
     if (Array.isArray(event.toolCallCancellation?.ids)) {
       const ids = event.toolCallCancellation.ids.filter(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(id)).slice(0, 48);
@@ -492,20 +543,24 @@ export function attachLiveSession(client, options) {
       if (closing) { shutdownUpstream(); return; }
       sendUpstream({ setup: setupData.setup });
     });
-    upstream.on('message', (raw, isBinary) => {
+    upstream.on('message', raw => {
       if (closing) return;
       pendingEvents += 1;
       if (pendingEvents > MAX_PENDING_EVENTS) { void finish('provider_backlog', safeLiveError()); return; }
-      processing = processing.then(() => handleProvider(raw, isBinary)).catch(() => {
+      const event = parseProviderMessage(raw);
+      // Close can follow this frame before the serialized work runs. Keep its
+      // authored error now, without retaining raw diagnostics or delaying stop.
+      if (event?.error && !receivedProviderError) receivedProviderError = safeLiveError(event.error);
+      processing = processing.then(() => handleProvider(event)).catch(() => {
         void finish('processing_failed', { code: 'LIVE_PROCESSING_FAILED', message: 'The voice turn could not be processed or saved. Check the saved conversation before continuing.' });
       }).finally(() => { pendingEvents -= 1; });
     });
-    upstream.on('error', () => { if (!closing) void finish('upstream_error', safeLiveError()); });
+    upstream.on('error', () => { if (!closing) void finish('upstream_error', receivedProviderError ?? safeLiveError()); });
     upstream.on('unexpected-response', (_request, response) => {
       try { response.resume?.(); } catch {}
       if (!closing) void finish('upstream_handshake', safeLiveError({ status: response.statusCode }));
     });
-    upstream.on('close', (code) => { if (!closing) void finish('upstream_closed', safeLiveError({ code })); });
+    upstream.on('close', (closeCode, reason) => { if (!closing) void finish('upstream_closed', receivedProviderError ?? safeLiveError({ closeCode, reason })); });
     setupTimer = timer(() => { void finish('setup_timeout', { code: 'LIVE_SETUP_TIMEOUT', message: 'Gemini voice did not become ready in time. Check your key, model access and connection, then try again.' }); }, boundedDuration(options.setupTimeoutMs, 15000, 60000));
     sessionTimer = timer(() => { void finish('session_limit'); }, boundedDuration(options.maxSessionMs, 180000, 600000));
   } catch {

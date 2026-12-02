@@ -1,6 +1,18 @@
-# Upgrade to Cly tutor 1.4.0
+# Upgrade to Cly tutor 1.4.1
 
-## New in 1.4.0: Cly on the signed-in homepage
+## New in 1.4.1: explicit Charon testing package
+
+Charon was already the default Gemini voice. The new testing profile makes it easy to check on your laptop without changing your site's configuration. It is available through `start-charon-test.bat`, `bash start-charon-test.sh` or `npm run start:charon-test`. It selects Gemini, demo mode and Charon for that process, binds to loopback, preserves the configured key/models/port/timeouts and stores test activity in `runtime/charon-test.sqlite`. It neither rewrites `.env` nor silently falls back to mock mode. Do not combine it with `--mock`.
+
+The regular launchers keep their existing configuration behavior. Node guards now match the supported `>=24 <27` range, including setup. Windows setup preserves its failure exit code. No database migration or reset is required for this update. Normal `CLY_DB_PATH` data and the dedicated Charon test data remain separate.
+
+The testing page reports the default voice and release version, includes direct links to question/homepage tests with optional controls, and records the chosen configuration in downloaded assessment notes. The production panel and closed homepage rail are unchanged. Both site mounts already select Charon, and signed dashboard voice restrictions remain enforced.
+
+The ZIP includes a fresh production build, source, both question banks, setup/launchers and a file-hash manifest. `npm run package:test` reproduces it with a new build and excludes `.env`, runtime databases, dependencies and repository internals. Extract the release into a new folder and follow [CHARON_TESTING.md](CHARON_TESTING.md). If updating a source checkout, stop the service, preserve your private configuration/data, then run `npm ci` and `npm run build` before restarting.
+
+Transport tests now verify default Charon, explicit Charon and configured fallback choices through HTTP tickets → authenticated WebSockets → outgoing Gemini Live setup for both scopes. These checks use a simulated provider; real audio and account access still need your local test. See [TEST_REPORT.md](TEST_REPORT.md).
+
+## Previous upgrade: 1.4.0 Cly on the signed-in homepage
 
 Cly starts closed behind the screenshot's curved right-edge rail and purple **Need help?** orb. On the homepage, opening it displays actual saved progress and the last doubt the learner discussed. The learner chooses whether to continue that doubt, ask for a summary or make another request. Opening does not start microphone capture, speech or model generation.
 

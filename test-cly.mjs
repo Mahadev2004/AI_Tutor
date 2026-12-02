@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Standalone acceptance runner: Node 24+, no npm imports required.
+// Standalone acceptance runner: Node 24-26, no npm imports required.
 // Run against the local package: node test-cly.mjs
 // Optional paid text check: node test-cly.mjs --live-text
 import assert from 'node:assert/strict'
@@ -65,7 +65,7 @@ try {
   const hostile = await fetch(`${origin}/api/cly/progress`, { method: 'POST', headers: { origin: 'https://untrusted.example', cookie: a.cookie, 'content-type': 'application/json' }, body: JSON.stringify({ questionId: 'q01', status: 'needs_review' }) })
   ok('Foreign-origin writes are rejected', hostile.status === 403)
   console.log(`\n${passed} checks passed. Real microphone quality, barge-in, explanation quality and pronunciation are manual checks at ${origin}/test-cly.html.`)
-  console.log('To check persistence, restart the server and reopen Aditi. Do not delete runtime/cly.sqlite.')
+  console.log('To check persistence, restart with the same launcher and reopen Aditi. Keep its runtime database; the Charon launcher uses runtime/charon-test.sqlite.')
 } catch (error) {
   console.error(`FAIL after ${passed} checks: ${error.message}`)
   console.error('Start the package first. For API-free testing, run start-mock.bat or ./start-cly.sh --mock.')

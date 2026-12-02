@@ -1,14 +1,14 @@
-# Start here · Cly voice tutor 1.4.0
+# Start here · Cly voice tutor 1.4.1
 
-Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.4.0 adds a progress overview and last-doubt continuation behind the same **Need help?** orb. The website integration files load authorized Clymber data after they are installed in the complete host app.
+Use Node.js 24 to test the screenshot-aligned Cly orb/panel, the signed-in homepage flow, the original 15 questions, the uploaded 68-question full paper, symbolic equations and Gemini voice locally. Version 1.4.1 adds a dedicated **Charon testing launcher** and a reproducible testing ZIP. The homepage progress overview and last-doubt continuation remain behind the same **Need help?** orb. For the quickest voice test, follow **[CHARON_TESTING.md](CHARON_TESTING.md)**. The website integration files load authorized Clymber data after they are installed in the complete host app.
 
 ## Windows: first run
 
 1. Install **Node.js 24** from **https://nodejs.org/**, including npm, then reopen the terminal.
-2. Download/clone the complete repository into a folder. Stop any old Cly server with **Ctrl+C**.
+2. Extract the complete testing ZIP into a **new folder**, or clone the repository. Stop any old Cly server with **Ctrl+C**.
 3. For a key-free interface check, run **`start-mock.bat`**. Open **http://localhost:8787**, select **Aditi**, then click the **Cly orb at the right edge**. The panel starts closed, matching the original site.
 4. Mock answers are saved references. To use Gemini, stop the mock process, run **`setup.bat`**, paste your Gemini Developer API key into the hidden prompt and press Enter.
-5. Run **`start-cly.bat`** and keep its terminal open. Reopen the local page and confirm **Gemini mode**.
+5. Run **`start-charon-test.bat`** and keep its terminal open. Open **http://localhost:8787/test-cly.html** (or the printed address if you configured another port). Click **Check connection** and confirm **Provider: gemini** and **Default voice: Charon**, then choose **Open Charon question test**. This confirms configuration; the actual voice test checks account access.
 
 For a source checkout, or after pulling an upgrade, run these commands before starting:
 
@@ -17,7 +17,7 @@ npm ci
 npm run build
 ```
 
-An existing `dist/` folder is not automatically rebuilt by the launchers. On macOS/Linux, run `bash setup.sh` and `bash start-cly.sh`; use `bash start-cly.sh --mock` for mock mode.
+The testing ZIP already includes its matching `dist/`. An existing `dist/` folder is not automatically rebuilt by the launchers after a source upgrade. On macOS/Linux, run `bash setup.sh` and `bash start-charon-test.sh`; use `bash start-cly.sh --mock` for mock mode. For your normal configured service instead of the isolated test profile, use `start-cly.bat` or `bash start-cly.sh`.
 
 No Python, Ollama, Whisper or separate TTS installation is needed. Real Gemini calls require internet access, model access and quota. Setup saves the key locally but does not test it.
 
@@ -75,4 +75,4 @@ The supplied adapter directly reads authored QA hints/solutions and available CA
 
 This repository has not been deployed to Clymber by these changes. The complete host still needs its own build, access tests and signed-in voice test. The default Past chats/Usage controls use the tutor service's saved records for the current learner and question. Host slots can replace them with existing Clymber controls; old history and billing records are not automatically migrated.
 
-Chats, transcripts, equations, reply feedback and progress are stored in **`runtime/cly.sqlite`**. Keep this data and `.env` private. Version 1.4.0 adds separate dashboard records automatically, preserving older question data; older installs also receive the previous equation/feedback/retry additions when needed. Stop the service and back up persistent data before upgrading. See **[UPGRADE_NOTES.md](UPGRADE_NOTES.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** for the change details and verification limits.
+The dedicated Charon test stores chats, transcripts, equations, reply feedback and progress in **`runtime/charon-test.sqlite`**. Normal startup uses `CLY_DB_PATH`, defaulting to **`runtime/cly.sqlite`**. The two histories are separate. Keep these files and `.env` private. Version 1.4.0 adds separate dashboard records automatically, preserving older question data; older installs also receive the previous equation/feedback/retry additions when needed. Stop the service and back up persistent data before upgrading. See **[UPGRADE_NOTES.md](UPGRADE_NOTES.md)** and **[TEST_REPORT.md](TEST_REPORT.md)** for the change details and verification limits.

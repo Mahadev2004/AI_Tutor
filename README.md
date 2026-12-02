@@ -1,8 +1,18 @@
-# Cly tutor · voice pilot 1.4.0
+# Cly tutor · voice pilot 1.4.1
 
 Cly explains the selected CAT question in text or voice using its supplied question, passage/data and teaching references. The local test host now includes the original 15 QA questions and the uploaded 68-question CAT 2025 Slot I full paper. The separate website adapter uses teaching material authorized by Clymber's backend.
 
 **Start with [START_HERE.md](START_HERE.md).** For an existing installation, read [UPGRADE_NOTES.md](UPGRADE_NOTES.md).
+
+## Charon testing in 1.4.1
+
+Charon remains the default voice for both question and homepage Cly. The new **`start-charon-test.bat`** / **`bash start-charon-test.sh`** launchers start an explicit Gemini/Charon local test, preserve your configured key and models, and use a separate `runtime/charon-test.sqlite` database. They do not rewrite your `.env` or silently substitute mock replies.
+
+The testing ZIP includes a matching prebuilt interface, complete source and **[CHARON_TESTING.md](CHARON_TESTING.md)**. Run `setup.bat`, then `start-charon-test.bat`; open the printed `/test-cly.html` address. **Check connection** now shows the application version and default voice. **Open Charon question test** exposes the optional voice selector while the normal production panel keeps its existing layout.
+
+Seven new transport regressions follow the selected/default voice through HTTP tickets, authenticated WebSockets and the actual outgoing Live setup for both tutor modes. Signed voice permissions still apply. These tests use a simulated upstream; account access and hearing real Charon speech need your local live-key assessment.
+
+Developers can reproduce the ZIP with `npm run package:test`, which builds first and includes a SHA-256 file manifest. See [TEST_REPORT.md](TEST_REPORT.md) for the recorded checks and [UPGRADE_NOTES.md](UPGRADE_NOTES.md) for source updates.
 
 ## Homepage Cly in 1.4.0
 

@@ -7,9 +7,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 24 ? 0 : 1)"
+node -e "const major = Number(process.versions.node.split('.')[0]); process.exit(major >= 24 && major < 27 ? 0 : 1)"
 if errorlevel 1 (
-  echo Cly requires Node.js 24 or newer. Update Node.js and try again.
+  echo Cly requires Node.js 24, 25 or 26. Install Node.js 24 LTS and try again.
   pause
   exit /b 1
 )

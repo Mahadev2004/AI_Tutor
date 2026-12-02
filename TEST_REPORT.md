@@ -1,8 +1,43 @@
-# Cly voice tutor 1.4.0 — verification report
+# Cly voice tutor 1.4.1 — verification report
+
+Reviewed on **2 December 2026** using Linux and Node.js 24.22.3. Charon was already the default voice. This release adds an explicit isolated Charon test launcher, voice/version diagnostics, transport regressions and a reproducible testing ZIP. The Cly production interface, homepage flow and question capabilities remain in place.
+
+## Current 1.4.1 results
+
+| Check | Result | What it establishes |
+| --- | --- | --- |
+| Complete unit and HTTP integration suite | **232 passed, 0 failed, 0 skipped** | Retained tutor/dashboard coverage plus Charon transport, testing profile and archive validation. No real provider inference. |
+| Frontend + integration typechecks and Vite build | **Passed** | Both TypeScript configurations compile and the production bundle is generated. The complete Clymber host is not included in this build. |
+| Charon selection through the Live transport | **7 new cases passed** | Real local HTTP ticket and WebSocket routes send the intended voice to a simulated Gemini setup for question/homepage sessions. Default Charon, explicit Charon over another default and configured fallback are covered. Signed dashboard voice denial remains enforced. |
+| Isolated Charon profile | **5 new cases passed** | Preserves key/models/port/timeouts, chooses Gemini/Charon/demo/loopback, uses its own database, disables preview origins, and rejects conflicting mock or invalid model/port settings. |
+| Packaging checks | **Passed** | Independent ZIP directory/CRC extraction, normalized deterministic output, file hashes/modes, required files, fresh-build execution, exclusions, symlinks, blank example credentials and version consistency. |
+| Extracted archive integrity | **Passed** | Standard Python ZIP reader accepted the archive and every manifest size/SHA-256 matched. All tracked source files were included along with 66 built files. No private environment, runtime data, dependencies or Git internals were included. |
+| Fresh dependency installation | **Passed** | `npm ci --no-audit --no-fund` installed 111 packages in the extracted folder. Internet was required; an earlier offline-only attempt had an incomplete cache. |
+| Fresh build from extracted source | **Passed** | After that clean dependency installation, both typechecks and Vite build passed again. All 66 built asset hashes exactly matched the delivered candidate build. |
+| Extracted Charon startup + acceptance | **Passed: 10 acceptance checks** | Started the actual Bash Charon launcher with no API key. Health reported 1.4.1 / demo / gemini / Charon. Both question and dashboard voice routes returned the authored missing-key error without a provider call. |
+| Extracted mock startup + acceptance | **Passed: 12 acceptance checks** | Normal mock launcher served the built app, reference explanation, profile separation, progress, history and origin protection. Homepage last-doubt metadata and continuation restored the saved question discussion. |
+| Test isolation and restart | **Passed** | Charon startup preserved a sentinel `.env` and normal database file. The dedicated test database persisted understanding marks and the demo session across a stop/restart. |
+| Test page | **Passed static/HTTP checks** | Inline JavaScript parses; built checklist, question/homepage links and audio worklet are served. Voice/version fields are included in diagnostics and downloaded notes. All twelve user assessments still start untested. |
+| Shell/launcher guards | **Passed on Linux** | Bash syntax and copied scripts without executable bits were checked. Node 23/27 rejected, 24/26 accepted in launcher shims; setup failure code propagated. Windows files retain CRLF and preserve setup exit status. |
+| Native Windows execution | **Not run** | The batch launchers need the user's Windows smoke test. |
+| Browser/microphone and real Gemini voice | **Not run for 1.4.1** | Prior responsive/mock browser checks are historical below. Charon sound, pronunciation, account/model access, latency and teaching quality require the user's actual local voice assessment. |
+| Live Clymber deployment | **Not run** | The real progress/notes loaders and full signed-in host build remain integration work. |
+
+The production build reports the existing bundle-size advisory above 500 kB; it completes successfully. Neither setup, packaging nor the automated provider simulations consume Gemini quota. In the extracted acceptance check, real text generation was explicitly skipped; mock explanations were labelled as references.
+
+## Reproduce the Charon test
+
+Follow [CHARON_TESTING.md](CHARON_TESTING.md). Run `setup.bat` then `start-charon-test.bat`, or the corresponding Bash scripts, and open the printed `/test-cly.html` address. Confirm **Default voice: Charon**, then evaluate speech in both the question tutor and homepage. Use Download test notes for your own assessment.
+
+Developers can run `npm test`, `npm run build`, and `npm run package:test`. The ZIP's `PACKAGE_MANIFEST.json` identifies its source commit/tree and file hashes. These source references are supplied by the release process; the generic packager does not authenticate GitHub. Real account access is not inferred from a configured key or successful software test.
+
+---
+
+# Historical verification · 1.4.0
 
 Reviewed on 2 December 2026. This release adds the signed-in homepage overview and last-doubt continuation behind the screenshot's existing closed rail/orb. The rendered preview used explicit mock mode and a separate preview database. No real Gemini request, physical microphone session or deployment to clymber.in was performed.
 
-## Current release results
+## Historical 1.4.0 results
 
 | Check | Result | What it establishes |
 | --- | --- | --- |

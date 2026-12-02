@@ -1,6 +1,6 @@
 {
   "name": "cly-tutor-voice",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server/index.mjs",
     "start:mock": "node server/index.mjs --mock",
+    "start:charon-test": "node server/index.mjs --charon-test",
     "dev": "node scripts/dev.mjs",
     "build": "tsc --noEmit && tsc -p integration/typecheck/tsconfig.json && vite build",
     "typecheck": "tsc --noEmit",
@@ -17,6 +18,7 @@
     "check:api": "node scripts/check-api.mjs",
     "test:acceptance": "node test-cly.mjs",
     "setup": "node scripts/setup.mjs",
+    "package:test": "node scripts/package-test.mjs",
     "typecheck:integration": "tsc -p integration/typecheck/tsconfig.json"
   },
   "dependencies": {

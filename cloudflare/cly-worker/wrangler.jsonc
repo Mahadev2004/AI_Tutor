@@ -1,0 +1,27 @@
+{
+  // Configuration of the deployed `cly` review Worker (version 1.6.3), as live on
+  // https://cly.clymber-lab.workers.dev. The Worker entry file itself (the code that
+  // exports `ClyReviewer` and the default fetch handler) is not in this repository yet;
+  // see ../README.md for the change that entry needs.
+  "name": "cly",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-02",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "vars": {
+    "CLY_PUBLIC_ORIGIN": "https://cly.clymber-lab.workers.dev"
+  },
+  // GEMINI_API_KEY is a secret: npx wrangler secret put GEMINI_API_KEY
+  "durable_objects": {
+    "bindings": [{ "name": "REVIEWERS", "class_name": "ClyReviewer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClyReviewer"] }],
+  // All Gemini calls (text and Live) must go through this binding. See ../README.md.
+  "services": [{ "binding": "GEMINI_EGRESS", "service": "cly-gemini-egress" }],
+  "observability": { "enabled": true }
+}

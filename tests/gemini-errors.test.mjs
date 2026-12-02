@@ -23,3 +23,8 @@ test('structured error body and malformed or oversized body are safely handled',
   assert.equal((await readGeminiFailure(new Response('not-json', { status: 503 }))).category, 'temporary')
   assert.deepEqual(await readGeminiFailure(new Response('x'.repeat(17000), { status: 429 })), { category: 'quota', httpStatus: 429 })
 })
+test('an unsupported server region is identified for text and voice, without keeping the message', () => {
+  const facts = geminiFailureFacts({ httpStatus: 400, error: { status: 'FAILED_PRECONDITION', message: 'User location is not supported for the API use.' } })
+  assert.deepEqual(facts, { category: 'unsupported_location', httpStatus: 400, providerStatus: 'FAILED_PRECONDITION' })
+  assert.equal(geminiFailureFacts({ closeCode: 1007, reason: 'User location is not supported for the API use.' }).category, 'unsupported_location')
+})

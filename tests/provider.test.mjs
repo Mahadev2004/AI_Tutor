@@ -91,6 +91,10 @@ for (const [status, code] of [[400,'GEMINI_REQUEST_REJECTED'],[401,'GEMINI_AUTH'
     await assert.rejects(generateText(config, { question, message: 'Hi' }, { fetchImpl: async () => new Response('fake-test-key-never-sent raw sensitive payload', { status }) }), error => error.code === code && !/sensitive|fake-test/.test(error.message))
   })
 }
+test('HTTP 400 for an unsupported server region is reported as a region problem', async () => {
+  const body = JSON.stringify({ error: { code: 400, status: 'FAILED_PRECONDITION', message: 'User location is not supported for the API use.' } })
+  await assert.rejects(generateText(config, { question, message: 'Hi' }, { fetchImpl: async () => new Response(body, { status: 400 }) }), error => error.code === 'GEMINI_REGION' && !/User location/.test(error.message))
+})
 test('network exception cannot leak key or request body', async () => {
   await assert.rejects(generateText(config, { question, message: 'Private question' }, { fetchImpl: async () => { throw new Error('fake-test-key-never-sent Private question') } }), error => error.code === 'GEMINI_CONNECTION' && !/fake-test|Private/.test(error.message))
 })

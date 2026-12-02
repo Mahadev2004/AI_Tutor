@@ -8,6 +8,7 @@ export class ProviderError extends Error {
 }
 
 export function safeProviderError(status, facts = {}) {
+  if (facts.category === 'unsupported_location') return new ProviderError('GEMINI_REGION', 'Gemini is not available from the server region that handled this request. The site owner must route Gemini traffic through a supported region.', 503)
   if (facts.category === 'billing_or_tier') return new ProviderError('GEMINI_BILLING', 'The Gemini project reported a billing or tier restriction. The site owner must check project eligibility.', 503)
   if (facts.category === 'authentication') return new ProviderError('GEMINI_AUTH', 'Gemini did not accept the server credentials. The site owner must check API access.')
   if (facts.category === 'permission') return new ProviderError('GEMINI_PERMISSION', 'The Gemini project does not have access to this request. The site owner must check model access and restrictions.')

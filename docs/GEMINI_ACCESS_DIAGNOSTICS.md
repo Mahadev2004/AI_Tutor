@@ -13,3 +13,16 @@ This source change preserves separate text and voice paths, adds bounded parsing
 - Run `node --test tests/gemini-errors.test.mjs` and the full project's tests/build on the supported Node version before release.
 
 Cloudflare 1.6.2's deployment-specific adapters and ticket persistence were previously packaged separately; this change is based on repository 1.6.0. Integrate the provider change with the deployed source package (server/live-core.mjs on Cloudflare), then run deployment acceptance tests before updating the public version. No production deployment is implied by this commit.
+
+## Root cause found (2026-12-02)
+
+The Cloudflare failures came from **where the request was sent from**, not from the tier, key or model.
+Every Gemini call in the review Worker is made inside the `ClyReviewer` Durable Object. The failing
+reviewer's Durable Object had been created in Cloudflare's Hong Kong (HKG) data center, and the Gemini
+Developer API doesn't serve requests from Hong Kong. Google answers with HTTP 400 `FAILED_PRECONDITION`
+for text and closes the Live socket with code 1007 during setup. Sessions whose Durable Object was in a
+supported location worked with the same model and key.
+
+Fix: Gemini traffic now goes through the `cly-gemini-egress` Worker, which is pinned to `gcp:asia-south1`
+(see [cloudflare/README.md](../cloudflare/README.md)). The `unsupported_location` category in
+`server/gemini-errors.mjs` identifies this failure directly from now on.

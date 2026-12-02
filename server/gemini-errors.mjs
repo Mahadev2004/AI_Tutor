@@ -13,7 +13,9 @@ export function geminiFailureFacts({ httpStatus, error = {}, closeCode, reason }
   const providerReason = details.map(x => x?.reason).find(x => REASONS.has(x))
   const message = (typeof error?.message === 'string' ? error.message.slice(0, 2048) : '') + '\n' + (typeof reason === 'string' ? reason.slice(0, 2048) : '')
   let category = 'unknown'
-  if (AUTH.has(providerReason) || status === 401 || providerStatus === 'UNAUTHENTICATED' || /\b(?:invalid api key|api key (?:is )?(?:not valid|invalid|expired|reported as leaked)|api key has expired)\b/i.test(message)) category = 'authentication'
+  // Google refuses some server egress regions (for example Hong Kong) with HTTP 400 FAILED_PRECONDITION or Live close 1007.
+  if (/\buser location is not supported\b|\blocation is not supported for the api use\b/i.test(message)) category = 'unsupported_location'
+  else if (AUTH.has(providerReason) || status === 401 || providerStatus === 'UNAUTHENTICATED' || /\b(?:invalid api key|api key (?:is )?(?:not valid|invalid|expired|reported as leaked)|api key has expired)\b/i.test(message)) category = 'authentication'
   else if (BILLING.has(providerReason) || /\b(?:billing (?:is )?(?:disabled|not enabled|required)|(?:enable|set up) billing|free tier is not available|free tier (?:is )?not supported|paid tier (?:is )?required)\b/i.test(message)) category = 'billing_or_tier'
   else if (status === 429 || close === 1013 || providerStatus === 'RESOURCE_EXHAUSTED' || QUOTA.has(providerReason) || /\bRESOURCE_EXHAUSTED\b|\b(?:quota|rate limit)\b[^\r\n]{0,80}\b(?:exceeded|exhausted|reached)\b/i.test(message)) category = 'quota'
   else if (status === 403 || providerStatus === 'PERMISSION_DENIED' || providerReason === 'SERVICE_DISABLED' || /\bPERMISSION_DENIED\b|\bpermission denied\b|\byour project has been denied access\b/i.test(message)) category = 'permission'

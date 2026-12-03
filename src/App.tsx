@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, LogOut } from 'lucide-react'
 import { api, ClyApiError, errorMessage, type DashboardResumeTarget, type Health, type Progress, type Question, type Session, type TestBank, type PaperSection } from '@/lib/cly-api'
 import { ClyCompanion, useClyCompanion } from '@/components/ai-companion/ClyCompanion'
 import { ClyMarkdown } from '@/components/ai-companion/ClyMarkdown'
+import { CLY_HIGHLIGHT_EVENT, type ClyHighlight } from '@/components/ai-companion/ClyVisual'
 import { ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-panel'
 
 /** A test host around the production Cly component, not a replacement website UI. */
@@ -31,6 +32,7 @@ function TestHost() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(true)
   const [reviewName, setReviewName] = useState('')
+  const [highlight, setHighlight] = useState<ClyHighlight | null>(null)
   const revision = useRef(0)
   const resumeRevision = useRef(0)
   const pendingOpen = useRef<'dashboard' | { questionId: string } | null>(null)
@@ -145,6 +147,15 @@ function TestHost() {
     window.history.replaceState(null, '', url)
   }
   const status = progress?.items.find(item => item.questionId === questionId)?.status
+  // Cly's highlight visuals mark the same words in the question shown on this page.
+  useEffect(() => {
+    const show = (event: Event) => setHighlight((event as CustomEvent<ClyHighlight>).detail ?? null)
+    window.addEventListener(CLY_HIGHLIGHT_EVENT, show)
+    return () => window.removeEventListener(CLY_HIGHLIGHT_EVENT, show)
+  }, [])
+  useEffect(() => { setHighlight(null) }, [selected?.id])
+  useEffect(() => { if (highlight) document.querySelector('mark[data-cly-mark]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [highlight])
+  const markFor = (target: ClyHighlight['target'], option?: string) => highlight && highlight.target === target && (target !== 'option' || highlight.option === option) ? highlight.quote : undefined
   return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || selected) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
     <div className="mx-auto max-w-4xl">
       <header className="mb-7"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo">Clymber · Cly</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Try your tutor.</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-2">A test page for the same Cly panel you’ll use on your home page and beside a question.</p></header>
@@ -175,9 +186,9 @@ function TestHost() {
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><label className="min-w-0 flex-1 text-xs text-ink-muted">Current question<select aria-label="Current question" value={questionId} onChange={event => setQuestionId(event.target.value)} className="mt-1 block w-full rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink">{visibleQuestions.map((question, i) => <option key={question.id} value={question.id}>{question.displayNumber ?? i + 1}. {question.topic}{question.referenceStatus === 'needs_review' ? ' · source review' : ''}</option>)}</select></label><span className="rounded-full bg-indigo-tint px-3 py-1.5 text-xs font-medium text-indigo">{status === 'understood' ? 'Marked understood' : status === 'needs_review' ? 'Needs review' : status === 'in_progress' ? 'In progress' : 'Not discussed yet'}</span></div>
           <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">Question {selected.displayNumber ?? index + 1}{selected.section ? ` · ${selected.section}` : ''}{selected.slot ? ` · Slot ${selected.slot}` : ''}{selected.questionType ? ` · ${selected.questionType}` : ''}</p><h2 className="mb-4 mt-2 text-xl font-semibold">{selected.topic}</h2>
           {selected.referenceStatus === 'needs_review' ? <p role="note" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900">This question or its supplied key has an ambiguity. Cly will explain the issue and supported interpretations instead of presenting a single verified answer.</p> : null}
-          {selected.context ? <details key={`${selected.bankId}:${selected.contextTitle ?? selected.id}`} open className="mb-5 rounded-xl border border-line bg-paper-2 p-4"><summary className="cursor-pointer text-sm font-semibold">{selected.contextTitle || 'Passage / shared data'}</summary><ClyMarkdown content={selected.context} className="mt-4 leading-7" /></details> : null}
-          <ClyMarkdown content={selected.stem} className="text-base leading-7" />
-          {selected.options?.length ? <ol aria-label="Answer choices" className="mt-5 space-y-3">{selected.options.map(option => <li key={option.label} className="flex gap-3 rounded-xl border border-line px-3 py-2"><span className="shrink-0 text-sm font-semibold">{option.label}.</span><ClyMarkdown content={option.text} className="min-w-0 flex-1" /></li>)}</ol> : null}
+          {selected.context ? <details key={`${selected.bankId}:${selected.contextTitle ?? selected.id}`} open className="mb-5 rounded-xl border border-line bg-paper-2 p-4"><summary className="cursor-pointer text-sm font-semibold">{selected.contextTitle || 'Passage / shared data'}</summary><ClyMarkdown content={selected.context} className="mt-4 leading-7" mark={markFor('passage')} /></details> : null}
+          <ClyMarkdown content={selected.stem} className="text-base leading-7" mark={markFor('question')} />
+          {selected.options?.length ? <ol aria-label="Answer choices" className="mt-5 space-y-3">{selected.options.map(option => <li key={option.label} className="flex gap-3 rounded-xl border border-line px-3 py-2"><span className="shrink-0 text-sm font-semibold">{option.label}.</span><ClyMarkdown content={option.text} className="min-w-0 flex-1" mark={markFor('option', option.label)} /></li>)}</ol> : null}
           {selected.sourceDocumentId && selected.sourcePages?.length ? <a className="mt-4 inline-block text-xs font-medium text-indigo underline" href={`/api/cly/papers/${selected.sourceDocumentId}/source#page=${selected.sourcePages[0]}`} target="_blank" rel="noreferrer">Source: uploaded PDF, {selected.sourcePages.length === 1 ? 'page' : 'pages'} {selected.sourcePages.join(', ')}</a> : null}
           <div className="mt-7 flex justify-between border-t border-line pt-4"><button type="button" className="cly-chip" disabled={index === 0} onClick={() => setQuestionId(visibleQuestions[index - 1]!.id)}><ChevronLeft size={15} />Previous</button><button type="button" className="cly-chip" disabled={index === visibleQuestions.length - 1} onClick={() => setQuestionId(visibleQuestions[index + 1]!.id)}>Next question<ChevronRight size={15} /></button></div>
         </section>

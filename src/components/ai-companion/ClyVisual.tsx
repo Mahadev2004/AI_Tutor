@@ -14,7 +14,7 @@ type Steps = { type: 'steps'; steps: { title: string; detail?: string }[]; capti
 type NumberLine = { type: 'number_line'; min: number; max: number; points: { value: number; label?: string; open?: boolean }[]; ranges: { from: number; to: number; label?: string }[]; caption?: string }
 type Venn = { type: 'venn'; sets: string[]; regions: { sets: number[]; value: string }[]; outside?: string; caption?: string }
 type BarChart = { type: 'bar_chart'; bars: { label: string; value: number }[]; unit?: string; caption?: string }
-type Geometry = { type: 'geometry'; points: { id: string; x: number; y: number; label?: string }[]; segments: { from: string; to: string; label?: string; dashed?: boolean }[]; circles: { center: string; radius: number; label?: string }[]; caption?: string }
+type Geometry = { type: 'geometry'; focus?: boolean; points: { id: string; x: number; y: number; label?: string; highlight?: boolean }[]; segments: { from: string; to: string; label?: string; dashed?: boolean; highlight?: boolean }[]; circles: { center: string; radius: number; label?: string }[]; caption?: string }
 export type ClyVisualSpec = ClyHighlight | Steps | NumberLine | Venn | BarChart | Geometry
 
 export const CLY_HIGHLIGHT_EVENT = 'cly:highlight'
@@ -144,11 +144,11 @@ function GeometryView({ visual }: { visual: Geometry }) {
     return [(mx + nx * 6) * S, (my + ny * 6) * S + 4]
   }
   return (
-    <Frame caption={visual.caption ?? 'Sketch, not to scale'} label="Geometry sketch">
-      <svg viewBox="-20 -20 300 300" className="w-full max-w-[16rem]" role="img">
+    <Frame caption={visual.caption ?? (visual.focus ? 'This step' : 'Sketch, not to scale')} label={visual.focus ? 'Figure for this step' : 'Geometry sketch'}>
+      <svg viewBox="-20 -20 300 300" className={`w-full ${visual.focus ? 'max-w-[12rem]' : 'max-w-[16rem]'}`} role="img">
         {visual.circles.map((circle, i) => { const c = at.get(circle.center)!; return <g key={i}><circle cx={c.x * S} cy={c.y * S} r={circle.radius * S} fill={TINT} fillOpacity={0.5} stroke={ACCENT} strokeWidth={1.5} />{circle.label ? <text x={c.x * S} y={(c.y - circle.radius) * S - 5} fontSize={11} textAnchor="middle" fill={ACCENT}>{circle.label}</text> : null}</g> })}
-        {visual.segments.map((segment, i) => { const a = at.get(segment.from)!; const b = at.get(segment.to)!; return <g key={i}><line x1={a.x * S} y1={a.y * S} x2={b.x * S} y2={b.y * S} stroke={INK} strokeWidth={1.6} strokeDasharray={segment.dashed ? '5 4' : undefined} />{segment.label ? <text x={labelAt(a, b)[0]} y={labelAt(a, b)[1]} fontSize={11} textAnchor="middle" fill={ACCENT} paintOrder="stroke" stroke="white" strokeWidth={3}>{segment.label}</text> : null}</g> })}
-        {visual.points.map(point => <g key={point.id}><circle cx={point.x * S} cy={point.y * S} r={3.2} fill={INK} /><text x={point.x * S + 6} y={point.y * S - 6} fontSize={12} fontWeight={600} fill={INK}>{point.label ?? point.id}</text></g>)}
+        {visual.segments.map((segment, i) => { const a = at.get(segment.from)!; const b = at.get(segment.to)!; return <g key={i}><line x1={a.x * S} y1={a.y * S} x2={b.x * S} y2={b.y * S} stroke={segment.highlight ? ACCENT : visual.focus ? MUTED : INK} strokeWidth={segment.highlight ? 4 : 1.6} strokeLinecap="round" strokeDasharray={segment.dashed ? '5 4' : undefined} />{segment.label ? <text x={labelAt(a, b)[0]} y={labelAt(a, b)[1]} fontSize={11} textAnchor="middle" fill={ACCENT} paintOrder="stroke" stroke="white" strokeWidth={3}>{segment.label}</text> : null}</g> })}
+        {visual.points.map(point => <g key={point.id}><circle cx={point.x * S} cy={point.y * S} r={point.highlight ? 5 : 3.2} fill={point.highlight ? ACCENT : INK} /><text x={point.x * S + 6} y={point.y * S - 6} fontSize={12} fontWeight={600} fill={point.highlight ? ACCENT : INK}>{point.label ?? point.id}</text></g>)}
       </svg>
     </Frame>
   )

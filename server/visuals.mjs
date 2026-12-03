@@ -7,8 +7,8 @@
  * the panel draws. Anything invalid is dropped, so a bad visual can never break a reply.
  */
 export const VISUAL_FENCE = 'cly-visual'
-export const VISUAL_LIMITS = Object.freeze({ perReply: 3, label: 48, caption: 160, quote: 300, context: 80 })
-export const VISUAL_TYPES = Object.freeze(['highlight', 'steps', 'number_line', 'venn', 'bar_chart', 'geometry'])
+export const VISUAL_LIMITS = Object.freeze({ perReply: 3, focusPerReply: 6, label: 48, caption: 160, quote: 300, context: 80 })
+export const VISUAL_TYPES = Object.freeze(['highlight', 'steps', 'number_line', 'venn', 'bar_chart', 'geometry', 'focus'])
 
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g
 const plain = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -122,22 +122,95 @@ const NORMALIZERS = {
       circles: list(spec.circles ?? [], 0, 3).map(circle => { const radius = round(number(circle.radius) * scale); if (radius <= 0) throw new TypeError('Invalid radius.'); return { center: known(circle.center), radius: Math.min(radius, 60), ...(label(circle.label) ? { label: label(circle.label) } : {}) } }),
     }
   },
+  /**
+   * A step of a figure already shown: the same sketch again with the sides and points this step
+   * uses highlighted. A named side that is not drawn yet (an altitude, a diagonal) is added dashed.
+   */
+  focus(spec, _question, { geometry } = {}) {
+    if (!geometry) throw new TypeError('No figure to focus.')
+    const ids = new Set(geometry.points.map(point => point.id))
+    const pair = value => {
+      if (plain(value)) return [text(value.from, 6), text(value.to, 6)]
+      const raw = text(value, 13) ?? ''
+      const parts = raw.split(/[\s-]+/).filter(Boolean)
+      if (parts.length === 2) return parts
+      for (let i = 1; i < raw.length; i++) if (ids.has(raw.slice(0, i)) && ids.has(raw.slice(i))) return [raw.slice(0, i), raw.slice(i)]
+      return []
+    }
+    const at = new Map(geometry.points.map(point => [point.id, point]))
+    const onSegment = (p, a, b) => Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) <= 0.5 * Math.hypot(b.x - a.x, b.y - a.y)
+      && Math.min(a.x, b.x) - 0.5 <= p.x && p.x <= Math.max(a.x, b.x) + 0.5 && Math.min(a.y, b.y) - 0.5 <= p.y && p.y <= Math.max(a.y, b.y) + 0.5
+    const onDrawnSide = (from, to) => geometry.segments.some(segment => onSegment(at.get(from), at.get(segment.from), at.get(segment.to)) && onSegment(at.get(to), at.get(segment.from), at.get(segment.to)))
+    const segments = geometry.segments.map(segment => ({ ...segment, highlight: undefined }))
+    let marked = 0
+    for (const value of list(spec.segments ?? [], 0, 8)) {
+      const [from, to] = pair(value)
+      if (!ids.has(from) || !ids.has(to) || from === to) continue
+      const existing = segments.find(segment => (segment.from === from && segment.to === to) || (segment.from === to && segment.to === from))
+      if (existing) existing.highlight = true
+      // A part of a drawn side (BD on BC) is drawn solid; a new line (an altitude) is dashed.
+      else segments.push({ from, to, ...(onDrawnSide(from, to) ? {} : { dashed: true }), highlight: true, ...(plain(value) && label(value.label) ? { label: label(value.label) } : {}) })
+      marked += 1
+    }
+    const focusPoints = new Set(list(spec.points ?? [], 0, 10).map(point => text(plain(point) ? point.id : point, 6)).filter(id => ids.has(id)))
+    if (!marked && !focusPoints.size) throw new TypeError('Nothing to focus.')
+    return {
+      type: 'geometry', focus: true,
+      points: geometry.points.map(point => ({ ...point, ...(focusPoints.has(point.id) ? { highlight: true } : {}) })),
+      segments: segments.map(({ highlight, ...segment }) => highlight ? { ...segment, highlight: true } : segment),
+      circles: geometry.circles,
+      ...(caption(spec.note ?? spec.caption) ? { caption: caption(spec.note ?? spec.caption) } : {}),
+    }
+  },
+}
+
+/** The last full figure (not a step focus) in some saved replies, so a later step can point at it. */
+export function lastGeometryIn(texts) {
+  let found = null
+  for (const value of Array.isArray(texts) ? texts : []) {
+    if (typeof value !== 'string' || !value.includes('```' + VISUAL_FENCE)) continue
+    for (const match of value.matchAll(/```cly-visual[^\n]*\n([\s\S]*?)\n```/g)) {
+      try { const visual = JSON.parse(match[1]); if (visual?.type === 'geometry' && !visual.focus && Array.isArray(visual.points) && Array.isArray(visual.segments)) found = { points: visual.points, segments: visual.segments, circles: Array.isArray(visual.circles) ? visual.circles : [] } } catch {}
+    }
+  }
+  return found
 }
 
 /** Validates one visual for this question; returns { visual } or { reason } (a short code, never content). */
-export function checkVisual(spec, question) {
+export function checkVisual(spec, question, context = {}) {
   try {
     if (!plain(spec)) return { reason: 'not_object' }
     if (!VISUAL_TYPES.includes(spec.type)) return { reason: 'unknown_type' }
-    const visual = NORMALIZERS[spec.type](spec, question)
+    const visual = NORMALIZERS[spec.type](spec, question, context)
     const title = caption(spec.caption)
-    return { visual: title && spec.type !== 'highlight' ? { ...visual, caption: title } : visual }
+    return { visual: title && spec.type !== 'highlight' && spec.type !== 'focus' ? { ...visual, caption: title } : visual }
   } catch (error) { return { reason: String(error?.message || 'invalid').slice(0, 60) } }
 }
 
 /** Validates one visual for this question; returns the normalized visual or null. */
-export function normalizeVisual(spec, question) {
-  return checkVisual(spec, question).visual ?? null
+export function normalizeVisual(spec, question, context) {
+  return checkVisual(spec, question, context).visual ?? null
+}
+
+/**
+ * Per-reply bookkeeping shared by text and voice: figure and focus limits, and the figure that a
+ * later focus step points at. `geometry` may start from an earlier reply.
+ */
+export function visualTracker(geometry = null) {
+  const state = { geometry, figures: 0, focuses: 0 }
+  return {
+    get geometry() { return state.geometry },
+    reset() { state.figures = 0; state.focuses = 0 },
+    check(spec, question) {
+      const focus = spec?.type === 'focus'
+      if (focus ? state.focuses >= VISUAL_LIMITS.focusPerReply : state.figures >= VISUAL_LIMITS.perReply) return { reason: 'too_many' }
+      const checked = checkVisual(spec, question, { geometry: state.geometry })
+      if (!checked.visual) return checked
+      if (focus) state.focuses += 1; else state.figures += 1
+      if (checked.visual.type === 'geometry' && !checked.visual.focus) state.geometry = { points: checked.visual.points, segments: checked.visual.segments, circles: checked.visual.circles }
+      return checked
+    },
+  }
 }
 
 /** One log line per decision: type and reason only, never the learner's or model's text. */
@@ -153,19 +226,18 @@ export function visualFence(visual) {
  * Replaces every cly-visual block in a reply with its validated form and drops invalid ones,
  * keeping at most VISUAL_LIMITS.perReply. Without a question (homepage replies) all are dropped.
  */
-export function sanitizeVisuals(answer, question) {
+export function sanitizeVisuals(answer, question, { previousGeometry = null } = {}) {
   if (typeof answer !== 'string' || !answer.includes('```' + VISUAL_FENCE)) {
     if (question && typeof answer === 'string') logVisual('text', 'none')
     return answer
   }
-  let kept = 0
+  const tracker = visualTracker(previousGeometry)
   const result = answer.replace(/```cly-visual[^\n]*\n([\s\S]*?)(?:\n```|$)/g, (_, body) => {
     let spec = null
     try { spec = JSON.parse(body) } catch { spec = null }
-    const checked = !question ? { reason: 'no_question' } : kept >= VISUAL_LIMITS.perReply ? { reason: 'too_many' } : spec ? checkVisual(spec, question) : { reason: 'bad_json' }
+    const checked = !question ? { reason: 'no_question' } : spec ? tracker.check(spec, question) : { reason: 'bad_json' }
     if (!checked.visual) { logVisual('text', 'dropped', { type: spec?.type, reason: checked.reason }); return '' }
-    kept += 1
-    logVisual('text', 'shown', { type: checked.visual.type })
+    logVisual('text', 'shown', { type: spec.type })
     return visualFence(checked.visual)
   })
   return result.replace(/\n{3,}/g, '\n\n').trim()
@@ -177,11 +249,12 @@ const SHAPES = `Shapes (JSON, double quotes, numbers as numbers):
 - number_line: {"type":"number_line","min":-5,"max":10,"points":[{"value":2,"label":"x = 2","open":false}],"ranges":[{"from":2,"to":7,"label":"solution"}]}
 - venn: {"type":"venn","sets":["Cricket","Football"],"regions":[{"sets":["Cricket"],"value":"12"},{"sets":["Cricket","Football"],"value":"5"}],"outside":"3"}
 - bar_chart: {"type":"bar_chart","bars":[{"label":"2023","value":40}],"unit":"%"}
-- geometry: {"type":"geometry","points":[{"id":"A","x":10,"y":80},{"id":"B","x":90,"y":80},{"id":"C","x":50,"y":15}],"segments":[{"from":"A","to":"B","label":"8 cm"}],"circles":[{"center":"C","radius":20}]} (any units, such as the real lengths; y grows downward; the sketch is fitted automatically)`
+- geometry: {"type":"geometry","points":[{"id":"A","x":10,"y":80},{"id":"B","x":90,"y":80},{"id":"C","x":50,"y":15}],"segments":[{"from":"A","to":"B","label":"8 cm"}],"circles":[{"center":"C","radius":20}]} (any units, such as the real lengths; y grows downward; the sketch is fitted automatically)
+- focus: {"type":"focus","segments":[{"from":"A","to":"D"}],"points":[{"id":"D"}],"note":"AD is the altitude to BC"} (the last figure again with these sides and points highlighted; a side not drawn yet is added dashed)`
 
-const WHEN = `Learners understand faster when they can see what you mean, so in explanation mode use visuals as follows (at most two per reply):
-- Full or step-by-step solution: include one steps visual with the 2 to 6 main steps.
-- Geometry or mensuration (triangle, circle, polygon, quadrilateral, coordinates): start with a geometry sketch of the figure, with the given lengths or angles as labels.
+const WHEN = `Learners understand faster when they can see what you mean. Use visuals on your own, without waiting to be asked, as follows (at most two figures or diagrams per reply, plus focus steps):
+- Geometry or mensuration (triangle, circle, polygon, quadrilateral, coordinates): whenever you explain or solve it, your first visual is a geometry sketch of the figure with the given lengths or angles as labels. Include every point you will need later, such as the foot of an altitude, a midpoint or a centre. Then, for each step that uses particular sides or points, add a focus visual naming them just before you explain that step (up to six focus steps), so the learner sees exactly which sides you mean. If the figure was already shown earlier in this conversation, go straight to focus steps.
+- Full or step-by-step solution of any other question: include one steps visual with the 2 to 6 main steps.
 - Sets or overlapping groups: venn. Inequalities, ranges, modulus or positions on a line: number_line. A few quantities from data to compare: bar_chart.
 - When the point depends on particular words of the question, passage or an option (a condition in the stem, an RC line, a DILR clue, why an option fails): highlight those exact words, copied character for character.
 - Whenever the learner asks for a visual, figure, diagram or sketch, give one.
@@ -190,7 +263,7 @@ Skip visuals only for a short reply that does not need one, such as a one-line c
 /** Prompt rules for visuals; text replies embed blocks, voice calls show_visual. */
 export function visualInstruction({ voice = false } = {}) {
   return voice
-    ? `VISUALS:\n${WHEN}\nTo show one, call show_visual as a real function call with "type" and that type's fields. Call it before you speak the part it illustrates. Never speak or write the function name, its arguments or JSON. Keep talking naturally while it is shown; if it reports an error, carry on without it.\n${VOICE_FIELDS}`
+    ? `VISUALS:\n${WHEN}\nTo show one, call show_visual as a real function call with "type" and that type's fields. Call it before you speak the part it illustrates: the figure before your first sentence about the solution, and each focus just before its step. Never speak or write the function name, its arguments or JSON. Keep talking naturally while it is shown; if it reports an error, carry on without it.\n${VOICE_FIELDS}`
     : `VISUALS:\n${WHEN}\nTo add one, put a fenced block in the answer string on its own lines: three backticks followed by ${VISUAL_FENCE}, a newline, one JSON object, a newline and three closing backticks. Escape it correctly inside the JSON answer.\n${SHAPES}`
 }
 
@@ -201,6 +274,7 @@ const VOICE_FIELDS = `show_visual fields by type:
 - venn: sets (2 or 3 names), regions (each sets: the names it belongs to, and value), outside (optional).
 - bar_chart: bars (each label and value), unit (optional).
 - geometry: points (each id, x, y; real lengths are fine, the sketch is fitted automatically; y grows downward), segments (each from, to, label), circles (each center, radius, label).
+- focus: segments (each from, to: the sides this step uses), points (each id), note (what this step does, one short line). It redraws the last figure with those highlighted.
 Every type may have a short caption.`
 
 const STRING = { type: 'STRING' }

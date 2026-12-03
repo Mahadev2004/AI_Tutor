@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { decodePcm16, encodePcm16, nextPlaybackTime, updateTranscript, voiceSocketUrl, MAX_INPUT_BACKLOG } from '../src/audio/pcm.ts'
+import { decodePcm16, encodePcm16, nextPlaybackTime, updateTranscript, voiceSocketUrl, MAX_INPUT_BACKLOG, MAX_SKIPPED_CHUNKS } from '../src/audio/pcm.ts'
 import { ClyVoiceSession } from '../src/audio/voice-session.ts'
 import { api, ClyApiError } from '../src/lib/cly-api.ts'
 
@@ -143,11 +143,31 @@ test('interruption stops scheduled audio without closing microphone', async () =
   assert.equal(browser.states.at(-1), 'listening')
   browser.instance.stop()
 })
-test('network backlog stops capture and reports error', async () => {
+test('microphone audio recorded while connecting is dropped, not sent in a burst', async () => {
+  const browser = fakeBrowser()
+  await browser.start()
+  assert.equal(typeof browser.worklet.port.onmessage, 'function')
+  for (let i = 0; i < 40; i++) browser.worklet.port.onmessage({ data: new Int16Array(1600).buffer })
+  await browser.ready()
+  assert.equal(browser.sockets[0].sent.filter(event => event.type === 'audio').length, 0)
+  browser.worklet.port.onmessage({ data: new Int16Array(1600).buffer })
+  assert.equal(browser.sockets[0].sent.filter(event => event.type === 'audio').length, 1)
+  assert.equal(browser.errors.length, 0)
+  browser.instance.stop()
+})
+test('a short upload backlog skips audio; a stuck one stops capture and reports error', async () => {
   const browser = fakeBrowser()
   await browser.start(); await browser.ready()
+  const chunk = () => browser.worklet.port.onmessage({ data: new Int16Array(1600).buffer })
   browser.sockets[0].bufferedAmount = MAX_INPUT_BACKLOG + 1
-  browser.worklet.port.onmessage({ data: new Int16Array(1600).buffer })
+  for (let i = 0; i < MAX_SKIPPED_CHUNKS; i++) chunk()
+  assert.equal(browser.stops, 0)
+  assert.equal(browser.sockets[0].sent.filter(event => event.type === 'audio').length, 0)
+  browser.sockets[0].bufferedAmount = 0
+  chunk()
+  assert.equal(browser.sockets[0].sent.filter(event => event.type === 'audio').length, 1)
+  browser.sockets[0].bufferedAmount = MAX_INPUT_BACKLOG + 1
+  for (let i = 0; i <= MAX_SKIPPED_CHUNKS; i++) chunk()
   assert.equal(browser.stops, 1)
   assert.equal(browser.sockets[0].closed, true)
   assert.match(browser.errors[0], /falling behind/)

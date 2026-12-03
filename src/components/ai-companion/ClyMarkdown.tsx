@@ -30,7 +30,7 @@ function tableCells(value: string) {
   return value.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim())
 }
 
-export function ClyMarkdown({ content, className, final = true, knownMath, mark }: { content: string; className?: string; final?: boolean; knownMath?: readonly { latex: string }[]; mark?: string }) {
+export function ClyMarkdown({ content, className, final = true, knownMath, mark, onVisualAsk }: { content: string; className?: string; final?: boolean; knownMath?: readonly { latex: string }[]; mark?: string; onVisualAsk?: (label: string) => void }) {
   const protectedMath = protectMath(normalizeMathTranscript(content, { final, knownMath }))
   const lines = protectedMath.text.split('\n')
   const restore = protectedMath.restore
@@ -62,7 +62,7 @@ export function ClyMarkdown({ content, className, final = true, knownMath, mark 
       if (fence[1] === 'cly-visual') {
         // A visual drawn from validated data; while it is still streaming nothing is shown.
         const visual = complete ? parseClyVisual(value) : null
-        if (visual) blocks.push(<ClyVisual key={start} visual={visual} />)
+        if (visual) blocks.push(<ClyVisual key={start} visual={visual} onAsk={onVisualAsk} />)
         continue
       }
       blocks.push(complete && /^(math|latex|tex)$/i.test(fence[1])

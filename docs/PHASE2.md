@@ -64,6 +64,18 @@ Typed replies carry visuals as ```` ```cly-visual ```` blocks inside the answer;
 `show_visual` tool and the visual is saved in the transcript the same way, so it reappears in
 past chats. At most three visuals per reply. Homepage (dashboard) replies have none.
 
+**1.9.1.** Voice no longer stops with "The connection is falling behind" right after connecting.
+Microphone audio recorded while voice was still connecting used to be sent in one burst when it
+became ready; it is now dropped, and a short upload backlog skips audio instead of ending voice.
+
+**1.9.2.** Cly is told when to draw (a steps flow for full solutions, a sketch for geometry, a
+highlight when the point is in the wording) instead of only "when useful". Voice `show_visual` takes
+typed fields rather than one JSON string. Fixable mistakes are repaired, not dropped: geometry in any
+units is fitted to the sketch, a number line widens to its marks, unknown Venn regions and extra steps
+are skipped. Every visual shown or dropped is logged as `cly_visual` (type and reason only) in the
+Worker logs. Cly also reads through typos, shorthand and Hinglish spellings instead of asking for a
+clearer message.
+
 ## Not done yet
 
 - A shared cap on simultaneous voice sessions across all reviewers (a coordinating Durable

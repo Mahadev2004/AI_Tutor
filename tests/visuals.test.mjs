@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeVisual, sanitizeVisuals, locateQuote, visualFence, VISUAL_LIMITS } from '../server/visuals.mjs'
+import { normalizeVisual, checkVisual, sanitizeVisuals, locateQuote, visualFence, VISUAL_LIMITS, SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS } from '../server/visuals.mjs'
+import { attachLiveSession } from '../server/live.mjs'
+import { EventEmitter } from 'node:events'
 import { buildLiveSetup } from '../server/live.mjs'
 import { buildTutorInstruction } from '../server/policy.mjs'
 
@@ -23,16 +25,24 @@ test('a highlight must quote the question, passage or option it points to', () =
   assert.ok(locateQuote('Don’t stop', "don't STOP"))
 })
 
-test('diagram visuals are validated against fixed limits', () => {
+test('diagram visuals are checked, and fixable model mistakes are repaired instead of dropped', () => {
   assert.equal(normalizeVisual({ type: 'number_line', min: 0, max: 10, points: [{ value: 3, label: 'x' }], ranges: [{ from: 3, to: 7 }] }, question).ranges[0].to, 7)
-  assert.equal(normalizeVisual({ type: 'number_line', min: 0, max: 10, points: [{ value: 30 }] }, question), null)
-  assert.deepEqual(normalizeVisual({ type: 'venn', sets: ['Tea', 'Coffee'], regions: [{ sets: ['Coffee', 'Tea'], value: 4 }] }, question).regions, [{ sets: [0, 1], value: '4' }])
-  assert.equal(normalizeVisual({ type: 'venn', sets: ['Tea', 'Coffee'], regions: [{ sets: ['Milk'], value: 4 }] }, question), null)
-  assert.equal(normalizeVisual({ type: 'geometry', points: [{ id: 'A', x: 0, y: 0 }, { id: 'B', x: 150, y: 0 }] }, question), null)
+  // A mark outside the stated range widens the line.
+  assert.equal(normalizeVisual({ type: 'number_line', min: 0, max: 10, points: [{ value: 30 }] }, question).max, 30)
+  assert.equal(normalizeVisual({ type: 'number_line', points: [] }, question), null)
+  assert.deepEqual(normalizeVisual({ type: 'venn', sets: ['Tea', 'Coffee'], regions: [{ sets: ['coffee', 'Tea'], value: 4 }] }, question).regions, [{ sets: [0, 1], value: '4' }])
+  // A region naming an unknown set is skipped; the diagram stays.
+  assert.deepEqual(normalizeVisual({ type: 'venn', sets: ['Tea', 'Coffee'], regions: [{ sets: ['Milk'], value: 4 }, { sets: ['Tea'], value: 2 }] }, question).regions, [{ sets: [0], value: '2' }])
+  // Real lengths are fitted into the 0-100 sketch box, keeping the shape.
+  const fitted = normalizeVisual({ type: 'geometry', points: [{ id: 'A', x: 0, y: 30 }, { id: 'B', x: 80, y: 30 }, { id: 'C', x: 40, y: 0 }], segments: [{ from: 'A', to: 'B', label: '80 cm' }] }, question)
+  assert.deepEqual(fitted.points.map(point => [point.x, point.y]), [[10, 65], [90, 65], [50, 35]])
+  assert.equal(normalizeVisual({ type: 'geometry', points: [{ id: 'A', x: 5, y: 5 }, { id: 'B', x: 5, y: 5 }] }, question), null)
   assert.equal(normalizeVisual({ type: 'geometry', points: [{ id: 'A', x: 0, y: 0 }, { id: 'B', x: 50, y: 0 }], segments: [{ from: 'A', to: 'Z' }] }, question), null)
   assert.equal(normalizeVisual({ type: 'steps', steps: ['only one'] }, question), null)
+  assert.equal(normalizeVisual({ type: 'steps', steps: Array.from({ length: 9 }, (_, i) => `Step ${i}`) }, question).steps.length, 6)
   assert.equal(normalizeVisual({ type: 'bar_chart', bars: [{ label: '<script>', value: 3 }] }, question).bars[0].label, 'script')
   assert.equal(normalizeVisual({ type: 'html', html: '<b>' }, question), null)
+  assert.equal(checkVisual({ type: 'html' }, question).reason, 'unknown_type')
 })
 
 test('replies keep valid visual blocks and drop invalid, extra or homepage ones', () => {
@@ -55,4 +65,30 @@ test('voice gets the show_visual tool only for a question, and prompts describe 
   assert.ok(!tools(buildLiveSetup({ model: 'gemini-3.8-live', voice: 'Charon', systemInstruction: 'x' })).includes('show_visual'))
   assert.match(buildTutorInstruction(question), /VISUALS:.*fenced block/s)
   assert.match(buildTutorInstruction(question, { voice: true }), /call show_visual/)
+})
+
+test('the voice tool takes typed fields and stores accepted visuals in the transcript', async () => {
+  assert.equal(SHOW_VISUAL_DECLARATION.parameters.properties.type.enum.length, 6)
+  assert.ok(SHOW_VISUAL_KEYS.includes('visual') && SHOW_VISUAL_KEYS.includes('segments'))
+  class Socket extends EventEmitter { readyState = 1; bufferedAmount = 0; sent = []; send(value) { this.sent.push(JSON.parse(value)) } close() { this.readyState = 3 } terminate() { this.readyState = 3 } }
+  const client = new Socket(); const upstream = new Socket(); const saved = []
+  const session = attachLiveSession(client, {
+    apiKey: 'k', model: 'gemini-3.8-live', voice: 'Charon', systemInstruction: 'x', visualQuestion: question,
+    getProgress: () => ({ summary: '', totalQuestions: 0, discussed: 0, understood: 0, needsReview: 0, doubtsAsked: 0, items: [] }),
+    onTranscript: record => { saved.push(record); return { id: `m${saved.length}` } }, upstreamFactory: () => upstream,
+  })
+  upstream.emit('open')
+  const provider = async event => { upstream.emit('message', JSON.stringify(event)); await new Promise(done => setTimeout(done, 5)) }
+  await provider({ setupComplete: {} })
+  await provider({ toolCall: { functionCalls: [
+    { id: 'v1', name: 'show_visual', args: { type: 'steps', steps: ['Let d = b − c', 'Solve for a'], caption: 'Plan' } },
+    { id: 'v2', name: 'show_visual', args: { visual: JSON.stringify({ type: 'highlight', quote: '2a + 3b' }) } },
+    { id: 'v3', name: 'show_visual', args: { type: 'geometry', points: [{ id: 'A', x: 1, y: 1 }] } },
+  ] } })
+  const responses = upstream.sent.find(event => event.toolResponse).toolResponse.functionResponses
+  assert.deepEqual(responses.map(item => Boolean(item.response.displayed)), [true, true, false])
+  await provider({ serverContent: { turnComplete: true } })
+  const reply = saved.find(record => record.role === 'ASSISTANT')
+  assert.equal((reply.text.match(/```cly-visual/g) || []).length, 2)
+  await session.close('ended')
 })

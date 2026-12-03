@@ -44,6 +44,26 @@ npm run compare:models -- --models gemini-3.5-flash-lite,gemini-3.8-flash --per-
 
 Key matching is a rough check; read the answers in the report for explanation quality.
 
+## 1.9.0: visual explanations
+
+Cly can now show a simple visual while it explains, in typed replies and during voice. The model
+describes the visual as data; [server/visuals.mjs](../server/visuals.mjs) validates it and the
+panel draws it ([ClyVisual.tsx](../src/components/ai-companion/ClyVisual.tsx)). Invalid visuals
+are dropped, so they never break a reply.
+
+| Visual | Use |
+| --- | --- |
+| Highlight | Marks the exact words of the question, passage or an option that Cly is talking about. The words must really be in that text. The test page also marks them in the question itself. |
+| Steps | The solution as a short flow of boxes and arrows. |
+| Number line | Inequalities, ranges and positions. |
+| Venn diagram | Two or three overlapping groups with counts. |
+| Bar chart | A few quantities side by side. |
+| Geometry sketch | Points, segments, circles and labels (a sketch, not to scale). |
+
+Typed replies carry visuals as ```` ```cly-visual ```` blocks inside the answer; voice uses the
+`show_visual` tool and the visual is saved in the transcript the same way, so it reappears in
+past chats. At most three visuals per reply. Homepage (dashboard) replies have none.
+
 ## Not done yet
 
 - A shared cap on simultaneous voice sessions across all reviewers (a coordinating Durable

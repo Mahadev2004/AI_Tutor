@@ -2,6 +2,7 @@ import { readGeminiFailure, logGeminiFailure } from './gemini-errors.mjs'
 import { buildTutorInstruction, boundedHistory, effectiveMode } from './policy.mjs'
 import { buildDashboardInstruction, mockDashboardReply } from './dashboard.mjs'
 import { latestExplanationFeedback } from './personalization.mjs'
+import { sanitizeVisuals } from './visuals.mjs'
 
 export class ProviderError extends Error {
   constructor(code, message, status = 502) { super(message); this.name = 'ProviderError'; this.code = code; this.status = status }
@@ -123,7 +124,8 @@ export async function generateText(config, { question, dashboard, message, histo
         headers: { 'content-type': 'application/json', 'x-goog-api-key': config.apiKey },
         body,
       })
-      if (response.ok) return parseTextResponse(await boundedBody(response))
+      // Visuals are validated against this question; homepage replies carry none.
+      if (response.ok) return sanitizeVisuals(parseTextResponse(await boundedBody(response)), dashboard ? null : question)
       const retryAfter = response.headers?.get?.('retry-after')
       const facts = await readGeminiFailure(response)
       logGeminiFailure('cly_text_provider_failure', { ...facts, attempt }, config.textModel)

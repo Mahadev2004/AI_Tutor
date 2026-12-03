@@ -72,51 +72,77 @@ function normalizeHighlight(spec, question) {
 const NORMALIZERS = {
   highlight: normalizeHighlight,
   steps(spec) {
-    return { type: 'steps', steps: list(spec.steps, 2, 6).map(step => ({ title: text(plain(step) ? step.title : step, 60, { required: true }), ...(plain(step) && text(step.detail, 120) ? { detail: text(step.detail, 120) } : {}) })) }
+    return { type: 'steps', steps: list(spec.steps, 2, 12).slice(0, 6).map(step => ({ title: text(plain(step) ? step.title : step, 60, { required: true }), ...(plain(step) && text(step.detail, 120) ? { detail: text(step.detail, 120) } : {}) })) }
   },
   number_line(spec) {
-    const min = number(spec.min); const max = number(spec.max)
-    if (!(min < max)) throw new TypeError('Invalid range.')
-    const inside = value => { const n = number(value); if (n < min || n > max) throw new TypeError('Outside the line.'); return n }
-    return {
-      type: 'number_line', min, max,
-      points: list(spec.points ?? [], 0, 8).map(point => ({ value: inside(point.value), ...(label(point.label) ? { label: label(point.label) } : {}), ...(point.open ? { open: true } : {}) })),
-      ranges: list(spec.ranges ?? [], 0, 4).map(range => { const from = inside(range.from); const to = inside(range.to); if (!(from <= to)) throw new TypeError('Invalid range.'); return { from, to, ...(label(range.label) ? { label: label(range.label) } : {}) } }),
-    }
+    const points = list(spec.points ?? [], 0, 8).map(point => ({ value: number(point.value), ...(label(point.label) ? { label: label(point.label) } : {}), ...(point.open ? { open: true } : {}) }))
+    const ranges = list(spec.ranges ?? [], 0, 4).map(range => { const from = number(range.from); const to = number(range.to); return { from: Math.min(from, to), to: Math.max(from, to), ...(label(range.label) ? { label: label(range.label) } : {}) } })
+    const values = [...points.map(point => point.value), ...ranges.flatMap(range => [range.from, range.to])]
+    if (!values.length) throw new TypeError('Nothing on the line.')
+    // A line that does not cover its own marks is widened rather than rejected.
+    let min = spec.min === undefined || spec.min === null || spec.min === '' ? Math.min(...values) : Math.min(number(spec.min), ...values)
+    let max = spec.max === undefined || spec.max === null || spec.max === '' ? Math.max(...values) : Math.max(number(spec.max), ...values)
+    if (!(min < max)) { min -= 1; max += 1 }
+    return { type: 'number_line', min, max, points, ranges }
   },
   venn(spec) {
     const sets = list(spec.sets, 2, 3).map(set => label(plain(set) ? set.label : set) ?? (() => { throw new TypeError('Missing set.') })())
-    const regions = list(spec.regions ?? [], 0, 8).map(region => {
-      const members = [...new Set(list(region.sets, 1, sets.length).map(name => { const index = sets.indexOf(label(name)); if (index < 0) throw new TypeError('Unknown set.'); return index }))].sort()
-      return { sets: members, value: text(region.value ?? region.label, VISUAL_LIMITS.label, { required: true }) }
+    const key = value => (label(value) ?? '').toLowerCase()
+    // Regions naming an unknown set or carrying no value are skipped, not fatal.
+    const regions = list(spec.regions ?? [], 0, 8).flatMap(region => {
+      if (!plain(region) || !Array.isArray(region.sets) || !region.sets.length) return []
+      const members = [...new Set(region.sets.map(name => sets.findIndex(set => set.toLowerCase() === key(name))))].sort()
+      const value = text(region.value ?? region.label, VISUAL_LIMITS.label)
+      return members.includes(-1) || members.length > sets.length || value === undefined ? [] : [{ sets: members, value }]
     })
     return { type: 'venn', sets, regions, ...(label(spec.outside) ? { outside: label(spec.outside) } : {}) }
   },
   bar_chart(spec) {
-    return { type: 'bar_chart', bars: list(spec.bars, 1, 8).map(bar => ({ label: label(bar.label) ?? '', value: number(bar.value) })), ...(label(spec.unit) ? { unit: label(spec.unit) } : {}) }
+    return { type: 'bar_chart', bars: list(spec.bars, 1, 16).slice(0, 8).map(bar => ({ label: label(bar.label) ?? '', value: number(bar.value) })), ...(label(spec.unit) ? { unit: label(spec.unit) } : {}) }
   },
   geometry(spec) {
-    const coord = value => { const n = number(value); if (n < 0 || n > 100) throw new TypeError('Coordinate outside 0-100.'); return n }
-    const points = list(spec.points, 2, 10).map(point => ({ id: text(point.id, 6, { required: true }), x: coord(point.x), y: coord(point.y), ...(label(point.label) ? { label: label(point.label) } : {}) }))
-    const ids = new Set(points.map(point => point.id))
-    if (ids.size !== points.length) throw new TypeError('Duplicate point.')
+    const raw = list(spec.points, 2, 10).map(point => ({ id: text(point.id ?? point.label, 6, { required: true }), x: number(point.x), y: number(point.y), ...(label(point.label) && label(point.label) !== text(point.id, 6) ? { label: label(point.label) } : {}) }))
+    const ids = new Set(raw.map(point => point.id))
+    if (ids.size !== raw.length) throw new TypeError('Duplicate point.')
     const known = id => { const value = text(id, 6, { required: true }); if (!ids.has(value)) throw new TypeError('Unknown point.'); return value }
+    // Points may use any units (for example real lengths); they are fitted into the sketch box.
+    const xs = raw.map(point => point.x); const ys = raw.map(point => point.y)
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
+    if (!(span > 0)) throw new TypeError('All points coincide.')
+    // Always fitted and centred in 10-90, so every sketch has the same size whatever units were used.
+    const scale = 80 / span
+    const left = Math.min(...xs); const top = Math.min(...ys)
+    const offsetX = 10 + (80 - (Math.max(...xs) - left) * scale) / 2
+    const offsetY = 10 + (80 - (Math.max(...ys) - top) * scale) / 2
+    const round = value => Math.round(value * 10) / 10
+    const points = raw.map(point => ({ ...point, x: round(offsetX + (point.x - left) * scale), y: round(offsetY + (point.y - top) * scale) }))
     return {
       type: 'geometry', points,
       segments: list(spec.segments ?? [], 0, 15).map(segment => ({ from: known(segment.from), to: known(segment.to), ...(label(segment.label) ? { label: label(segment.label) } : {}), ...(segment.dashed ? { dashed: true } : {}) })),
-      circles: list(spec.circles ?? [], 0, 3).map(circle => { const radius = number(circle.radius); if (radius <= 0 || radius > 60) throw new TypeError('Invalid radius.'); return { center: known(circle.center), radius, ...(label(circle.label) ? { label: label(circle.label) } : {}) } }),
+      circles: list(spec.circles ?? [], 0, 3).map(circle => { const radius = round(number(circle.radius) * scale); if (radius <= 0) throw new TypeError('Invalid radius.'); return { center: known(circle.center), radius: Math.min(radius, 60), ...(label(circle.label) ? { label: label(circle.label) } : {}) } }),
     }
   },
 }
 
-/** Validates one visual for this question; returns the normalized visual or null. */
-export function normalizeVisual(spec, question) {
+/** Validates one visual for this question; returns { visual } or { reason } (a short code, never content). */
+export function checkVisual(spec, question) {
   try {
-    if (!plain(spec) || !VISUAL_TYPES.includes(spec.type)) return null
+    if (!plain(spec)) return { reason: 'not_object' }
+    if (!VISUAL_TYPES.includes(spec.type)) return { reason: 'unknown_type' }
     const visual = NORMALIZERS[spec.type](spec, question)
     const title = caption(spec.caption)
-    return title && spec.type !== 'highlight' ? { ...visual, caption: title } : visual
-  } catch { return null }
+    return { visual: title && spec.type !== 'highlight' ? { ...visual, caption: title } : visual }
+  } catch (error) { return { reason: String(error?.message || 'invalid').slice(0, 60) } }
+}
+
+/** Validates one visual for this question; returns the normalized visual or null. */
+export function normalizeVisual(spec, question) {
+  return checkVisual(spec, question).visual ?? null
+}
+
+/** One log line per decision: type and reason only, never the learner's or model's text. */
+export function logVisual(surface, outcome, { type, reason } = {}) {
+  try { console.log(JSON.stringify({ event: 'cly_visual', surface, outcome, ...(VISUAL_TYPES.includes(type) ? { type } : {}), ...(reason ? { reason } : {}) })) } catch {}
 }
 
 export function visualFence(visual) {
@@ -128,14 +154,19 @@ export function visualFence(visual) {
  * keeping at most VISUAL_LIMITS.perReply. Without a question (homepage replies) all are dropped.
  */
 export function sanitizeVisuals(answer, question) {
-  if (typeof answer !== 'string' || !answer.includes('```' + VISUAL_FENCE)) return answer
+  if (typeof answer !== 'string' || !answer.includes('```' + VISUAL_FENCE)) {
+    if (question && typeof answer === 'string') logVisual('text', 'none')
+    return answer
+  }
   let kept = 0
   const result = answer.replace(/```cly-visual[^\n]*\n([\s\S]*?)(?:\n```|$)/g, (_, body) => {
-    let visual = null
-    try { visual = question && kept < VISUAL_LIMITS.perReply ? normalizeVisual(JSON.parse(body), question) : null } catch { visual = null }
-    if (!visual) return ''
+    let spec = null
+    try { spec = JSON.parse(body) } catch { spec = null }
+    const checked = !question ? { reason: 'no_question' } : kept >= VISUAL_LIMITS.perReply ? { reason: 'too_many' } : spec ? checkVisual(spec, question) : { reason: 'bad_json' }
+    if (!checked.visual) { logVisual('text', 'dropped', { type: spec?.type, reason: checked.reason }); return '' }
     kept += 1
-    return visualFence(visual)
+    logVisual('text', 'shown', { type: checked.visual.type })
+    return visualFence(checked.visual)
   })
   return result.replace(/\n{3,}/g, '\n\n').trim()
 }
@@ -146,20 +177,63 @@ const SHAPES = `Shapes (JSON, double quotes, numbers as numbers):
 - number_line: {"type":"number_line","min":-5,"max":10,"points":[{"value":2,"label":"x = 2","open":false}],"ranges":[{"from":2,"to":7,"label":"solution"}]}
 - venn: {"type":"venn","sets":["Cricket","Football"],"regions":[{"sets":["Cricket"],"value":"12"},{"sets":["Cricket","Football"],"value":"5"}],"outside":"3"}
 - bar_chart: {"type":"bar_chart","bars":[{"label":"2023","value":40}],"unit":"%"}
-- geometry: {"type":"geometry","points":[{"id":"A","x":10,"y":80},{"id":"B","x":90,"y":80},{"id":"C","x":50,"y":15}],"segments":[{"from":"A","to":"B","label":"8 cm"}],"circles":[{"center":"C","radius":20}]} (coordinates 0 to 100, y grows downward; a sketch, not to scale)`
+- geometry: {"type":"geometry","points":[{"id":"A","x":10,"y":80},{"id":"B","x":90,"y":80},{"id":"C","x":50,"y":15}],"segments":[{"from":"A","to":"B","label":"8 cm"}],"circles":[{"center":"C","radius":20}]} (any units, such as the real lengths; y grows downward; the sketch is fitted automatically)`
 
-const WHEN = 'Use a visual only when it makes this explanation easier to follow, at most two per reply. Use highlight to show exactly which words of the question, passage or option you are talking about; copy the words exactly. Use steps for the flow of a multi-step solution, number_line for inequalities, ranges or positions, venn for overlapping groups, bar_chart for comparing a few quantities, and geometry for a triangle, circle or other figure. Do not repeat the visual in words. In hint mode, a visual may point to where to look but must not show the answer or later steps.'
+const WHEN = `Learners understand faster when they can see what you mean, so in explanation mode use visuals as follows (at most two per reply):
+- Full or step-by-step solution: include one steps visual with the 2 to 6 main steps.
+- Geometry or mensuration (triangle, circle, polygon, quadrilateral, coordinates): start with a geometry sketch of the figure, with the given lengths or angles as labels.
+- Sets or overlapping groups: venn. Inequalities, ranges, modulus or positions on a line: number_line. A few quantities from data to compare: bar_chart.
+- When the point depends on particular words of the question, passage or an option (a condition in the stem, an RC line, a DILR clue, why an option fails): highlight those exact words, copied character for character.
+- Whenever the learner asks for a visual, figure, diagram or sketch, give one.
+Skip visuals only for a short reply that does not need one, such as a one-line clarification. Do not describe the visual's data in words; explain what it shows. In hint mode, a visual may point to where to look but must not show the answer or later steps.`
 
 /** Prompt rules for visuals; text replies embed blocks, voice calls show_visual. */
 export function visualInstruction({ voice = false } = {}) {
   return voice
-    ? `VISUALS: ${WHEN} To show one, call show_visual as a real function call with one argument "visual": the JSON object as a string. Never speak or write the JSON, the function name or its arguments. Keep talking naturally while it is shown.\n${SHAPES}`
-    : `VISUALS: ${WHEN} To add one, put a fenced block in the answer string on its own lines: three backticks followed by ${VISUAL_FENCE}, a newline, one JSON object, a newline and three closing backticks. Escape it correctly inside the JSON answer.\n${SHAPES}`
+    ? `VISUALS:\n${WHEN}\nTo show one, call show_visual as a real function call with "type" and that type's fields. Call it before you speak the part it illustrates. Never speak or write the function name, its arguments or JSON. Keep talking naturally while it is shown; if it reports an error, carry on without it.\n${VOICE_FIELDS}`
+    : `VISUALS:\n${WHEN}\nTo add one, put a fenced block in the answer string on its own lines: three backticks followed by ${VISUAL_FENCE}, a newline, one JSON object, a newline and three closing backticks. Escape it correctly inside the JSON answer.\n${SHAPES}`
 }
+
+const VOICE_FIELDS = `show_visual fields by type:
+- highlight: target ("question", "passage" or "option"), option (letter, only for an option), quote (exact words from that text), note (optional).
+- steps: steps (2 to 6 short strings).
+- number_line: points (each value and label), ranges (each from, to, label), optional min and max.
+- venn: sets (2 or 3 names), regions (each sets: the names it belongs to, and value), outside (optional).
+- bar_chart: bars (each label and value), unit (optional).
+- geometry: points (each id, x, y; real lengths are fine, the sketch is fitted automatically; y grows downward), segments (each from, to, label), circles (each center, radius, label).
+Every type may have a short caption.`
+
+const STRING = { type: 'STRING' }
+const NUMBER = { type: 'NUMBER' }
+const array = items => ({ type: 'ARRAY', items })
+const object = properties => ({ type: 'OBJECT', properties })
 
 export const SHOW_VISUAL_DECLARATION = Object.freeze({
   name: 'show_visual',
-  description: 'Display a simple visual in the Cly conversation while you explain: a highlight of the exact words in the question, passage or an option, a step flow, a number line, a Venn diagram, a small bar chart or a geometry sketch. Invoke as a real function call; never say the JSON or the tool name aloud.',
+  description: 'Display a simple visual in the Cly conversation while you explain: a highlight of the exact words in the question, passage or an option, a step flow, a number line, a Venn diagram, a small bar chart or a geometry sketch. Invoke as a real function call; never say its arguments or the tool name aloud.',
   behavior: 'BLOCKING',
-  parameters: { type: 'OBJECT', properties: { visual: { type: 'STRING', description: 'One visual as a JSON object string. At most 2000 characters.' } }, required: ['visual'] },
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      type: { type: 'STRING', enum: [...VISUAL_TYPES] },
+      caption: STRING,
+      target: { type: 'STRING', enum: ['question', 'passage', 'option'] },
+      option: STRING, quote: STRING, note: STRING,
+      steps: array(STRING),
+      min: NUMBER, max: NUMBER,
+      points: array(object({ id: STRING, label: STRING, value: NUMBER, x: NUMBER, y: NUMBER })),
+      ranges: array(object({ from: NUMBER, to: NUMBER, label: STRING })),
+      sets: array(STRING),
+      regions: array(object({ sets: array(STRING), value: STRING })),
+      outside: STRING,
+      bars: array(object({ label: STRING, value: NUMBER })),
+      unit: STRING,
+      segments: array(object({ from: STRING, to: STRING, label: STRING })),
+      circles: array(object({ center: STRING, radius: NUMBER, label: STRING })),
+    },
+    required: ['type'],
+  },
 })
+
+/** Keys show_visual accepts: the typed fields, or the 1.9.0 single JSON string. */
+export const SHOW_VISUAL_KEYS = Object.freeze([...Object.keys(SHOW_VISUAL_DECLARATION.parameters.properties), 'visual'])

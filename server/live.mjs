@@ -4,7 +4,7 @@ import { normalizeMath, MATH_LIMITS } from './math.mjs';
 import { normalizeDashboardToolFacts } from './dashboard.mjs';
 import { assessTutorMessage } from './conduct.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
-import { SHOW_VISUAL_DECLARATION, VISUAL_LIMITS, normalizeVisual, visualFence } from './visuals.mjs';
+import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, VISUAL_LIMITS, checkVisual, logVisual, visualFence } from './visuals.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -422,18 +422,26 @@ export function attachLiveSession(client, options) {
       const args = call.args ?? {};
       if (call.name === VISUAL_TOOL_NAME) {
         let response;
+        let spec = null;
         try {
-          if (!plainObject(args) || !exactKeys(args, ['visual']) || typeof args.visual !== 'string' || args.visual.length > 2000 || discardAssistant) throw new Error('Invalid or interrupted visual.');
-          const visual = assistantVisuals < VISUAL_LIMITS.perReply ? normalizeVisual(JSON.parse(args.visual), visualQuestion) : null;
-          if (!visual) throw new Error('Invalid visual.');
+          if (!plainObject(args) || !exactKeys(args, SHOW_VISUAL_KEYS) || JSON.stringify(args).length > 4000) throw new Error('invalid_arguments');
+          if (discardAssistant) throw new Error('interrupted');
+          // Typed fields since 1.9.2; a single JSON string ("visual") is still accepted.
+          spec = typeof args.visual === 'string' ? JSON.parse(args.visual) : args;
+          if (assistantVisuals >= VISUAL_LIMITS.perReply) throw new Error('too_many');
+          const checked = checkVisual(spec, visualQuestion);
+          if (!checked.visual) throw new Error(checked.reason);
+          const visual = checked.visual;
           assistantVisuals += 1;
+          logVisual('voice', 'shown', { type: visual.type });
           // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
           outputActive = true;
           publishAssistantTranscript();
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true } };
-        } catch {
-          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { error: 'The visual was not displayed. Send one valid JSON object of a supported type; a highlight must copy words that are in the question, passage or option. Do not claim it was shown.' } };
+        } catch (error) {
+          logVisual('voice', 'dropped', { type: spec?.type, reason: String(error?.message || 'invalid').slice(0, 60) });
+          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { error: 'The visual was not displayed. Use a supported type with its fields; a highlight must copy words that are in the question, passage or option. Do not claim it was shown.' } };
         }
         toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
         responses.push(response);

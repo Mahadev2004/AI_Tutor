@@ -15,7 +15,11 @@ type NumberLine = { type: 'number_line'; min: number; max: number; points: { val
 type Venn = { type: 'venn'; sets: string[]; regions: { sets: number[]; value: string }[]; outside?: string; caption?: string }
 type BarChart = { type: 'bar_chart'; bars: { label: string; value: number }[]; unit?: string; caption?: string }
 type Geometry = { type: 'geometry'; focus?: boolean; points: { id: string; x: number; y: number; label?: string; highlight?: boolean }[]; segments: { from: string; to: string; label?: string; dashed?: boolean; highlight?: boolean }[]; circles: { center: string; radius: number; label?: string }[]; caption?: string }
-export type ClyVisualSpec = ClyHighlight | Steps | NumberLine | Venn | BarChart | Geometry
+type TableVisual = { type: 'table'; columns: string[]; rows: string[][]; active: { row: number; col: number }[]; caption?: string }
+type Arrangement = { type: 'arrangement'; layout: 'row' | 'circle'; items: { label: string; active?: boolean }[]; caption?: string }
+type Ratio = { type: 'ratio'; groups: { label: string; parts: { label: string; value: number }[] }[]; unit?: string; caption?: string }
+type EquationVisual = { type: 'equation'; terms: { label: string; active?: boolean }[]; caption?: string }
+export type ClyVisualSpec = ClyHighlight | Steps | NumberLine | Venn | BarChart | Geometry | TableVisual | Arrangement | Ratio | EquationVisual
 
 export const CLY_HIGHLIGHT_EVENT = 'cly:highlight'
 
@@ -154,6 +158,24 @@ function GeometryView({ visual }: { visual: Geometry }) {
   )
 }
 
+function TableView({ visual, ask }: { visual: TableVisual; ask?: (label: string) => void }) {
+  return <Frame caption={visual.caption} label="Assignment table"><div className="overflow-x-auto"><table className="w-full border-collapse text-left text-xs"><thead><tr>{visual.columns.map((col, i) => <th key={i} scope="col" className="border-b border-line bg-paper-2 p-2">{col}</th>)}</tr></thead><tbody>{visual.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className={`border-b border-line p-2 ${visual.active.some(a => a.row === r && a.col === c) ? 'bg-indigo-tint font-semibold' : ''}`}><VisualItem label={cell || '—'} context={`row ${r + 1}, column ${visual.columns[c]}: ${cell || 'unknown'}`} ask={ask}/></td>)}</tr>)}</tbody></table></div></Frame>
+}
+function VisualItem({ label, context, ask }: { label: string; context?: string; ask?: (label: string) => void }) {
+  return ask ? <button type="button" className="break-words rounded px-0.5 text-left hover:underline focus-visible:ring-2 focus-visible:ring-indigo" title="Ask Cly about this element" onClick={() => ask(context ?? label)}>{label}</button> : <span>{label}</span>
+}
+function ArrangementView({ visual, ask }: { visual: Arrangement; ask?: (label: string) => void }) {
+  return <Frame caption={visual.caption} label={visual.layout === 'circle' ? 'Clockwise seating arrangement' : 'Ordering arrangement'}>{visual.layout === 'circle' ? <svg viewBox="0 0 280 260" className="mx-auto w-full max-w-xs" aria-label="Clockwise arrangement" role="img"><circle cx={140} cy={130} r={79} fill="none" stroke={MUTED} strokeDasharray="4 4"/>{visual.items.map((item, i) => { const angle = -Math.PI/2 + i * 2 * Math.PI / visual.items.length; const x = 140 + 99*Math.cos(angle); const y = 130 + 99*Math.sin(angle); return <g key={i}><circle cx={x} cy={y} r={17} fill={item.active ? TINT : 'white'} stroke={item.active ? ACCENT : MUTED}/><text x={x} y={y+4} fontSize={10} textAnchor="middle" fill={INK}>{i+1}</text></g> })}</svg> : null}<ol className="flex flex-wrap gap-2">{visual.items.map((item,i) => <li key={i} className={`rounded-lg border px-2 py-1 text-xs ${item.active ? 'border-indigo bg-indigo-tint' : 'border-line-2'}`}><span className="mr-1 text-ink-muted">{i+1}.</span><VisualItem label={item.label} context={`position ${i+1}: ${item.label}`} ask={ask}/></li>)}</ol></Frame>
+}
+function RatioView({ visual, ask }: { visual: Ratio; ask?: (label: string) => void }) {
+  const palette = ['#4f46e5','#0f766e','#b45309','#be185d','#475569','#7c3aed']
+  const max = Math.max(...visual.groups.map(g => g.parts.reduce((sum,p)=>sum+p.value,0)))
+  return <Frame caption={visual.caption} label="Ratio and mixture model"><div className="space-y-3">{visual.groups.map((group,i) => <div key={i}><div className="text-xs font-semibold">{group.label}</div><div className="my-1 flex h-5 overflow-hidden rounded border border-line" style={{width: `${group.parts.reduce((s,p)=>s+p.value,0)/max*100}%`}}>{group.parts.map((p,j)=><div key={j} style={{flexGrow:p.value,flexBasis:0,minWidth:0,background:palette[j]}} title={`${p.label}: ${p.value}`}/>)}</div><div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{group.parts.map((p,j)=><span key={j} className="flex items-center gap-1"><span aria-hidden style={{background:palette[j]}} className="inline-block h-2 w-2 rounded-sm"/><VisualItem label={`${p.label}: ${fmt(p.value)}${visual.unit ? ' '+visual.unit : ''}`} context={`${group.label}, ${p.label}: ${p.value} ${visual.unit ?? ''}`} ask={ask}/></span>)}</div></div>)}</div></Frame>
+}
+function EquationView({ visual, ask }: { visual: EquationVisual; ask?: (label: string) => void }) {
+  return <Frame caption={visual.caption} label="Highlighted equation"><div className="flex flex-wrap items-baseline gap-1 font-mono text-sm">{visual.terms.map((term,i)=><span key={i} className={term.active ? 'rounded bg-indigo-tint px-1 font-semibold ring-1 ring-indigo/40' : ''}><VisualItem label={term.label} ask={ask}/></span>)}</div></Frame>
+}
+
 /** Parses a ```cly-visual block; returns null for anything unexpected. */
 export function parseClyVisual(source: string): ClyVisualSpec | null {
   try {
@@ -162,8 +184,12 @@ export function parseClyVisual(source: string): ClyVisualSpec | null {
   } catch { return null }
 }
 
-export function ClyVisual({ visual }: { visual: ClyVisualSpec }) {
+export function ClyVisual({ visual, onAsk }: { visual: ClyVisualSpec; onAsk?: (label: string) => void }) {
   try {
+    if (visual.type === 'table' && Array.isArray(visual.columns) && Array.isArray(visual.rows) && Array.isArray(visual.active) && visual.rows.every(row => Array.isArray(row) && row.length === visual.columns.length)) return <TableView visual={visual} ask={onAsk} />
+    if (visual.type === 'arrangement' && Array.isArray(visual.items) && visual.items.length > 1) return <ArrangementView visual={visual} ask={onAsk} />
+    if (visual.type === 'ratio' && Array.isArray(visual.groups) && visual.groups.length && visual.groups.every(g => Array.isArray(g.parts) && g.parts.length && g.parts.some(p => p.value > 0))) return <RatioView visual={visual} ask={onAsk} />
+    if (visual.type === 'equation' && Array.isArray(visual.terms)) return <EquationView visual={visual} ask={onAsk} />
     if (visual.type === 'highlight') return <Highlight visual={visual} />
     if (visual.type === 'steps' && Array.isArray(visual.steps)) return <StepFlow visual={visual} />
     if (visual.type === 'number_line' && Array.isArray(visual.points)) return <NumberLineView visual={visual} />

@@ -68,7 +68,7 @@ test('voice gets the show_visual tool only for a question, and prompts describe 
 })
 
 test('the voice tool takes typed fields and stores accepted visuals in the transcript', async () => {
-  assert.equal(SHOW_VISUAL_DECLARATION.parameters.properties.type.enum.length, 7)
+  assert.equal(SHOW_VISUAL_DECLARATION.parameters.properties.type.enum.length, 11)
   assert.ok(SHOW_VISUAL_KEYS.includes('visual') && SHOW_VISUAL_KEYS.includes('segments'))
   class Socket extends EventEmitter { readyState = 1; bufferedAmount = 0; sent = []; send(value) { this.sent.push(JSON.parse(value)) } close() { this.readyState = 3 } terminate() { this.readyState = 3 } }
   const client = new Socket(); const upstream = new Socket(); const saved = []

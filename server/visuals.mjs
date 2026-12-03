@@ -8,7 +8,7 @@
  */
 export const VISUAL_FENCE = 'cly-visual'
 export const VISUAL_LIMITS = Object.freeze({ perReply: 3, focusPerReply: 6, label: 48, caption: 160, quote: 300, context: 80 })
-export const VISUAL_TYPES = Object.freeze(['highlight', 'steps', 'number_line', 'venn', 'bar_chart', 'geometry', 'focus'])
+export const VISUAL_TYPES = Object.freeze(['highlight', 'steps', 'number_line', 'venn', 'bar_chart', 'geometry', 'focus', 'table', 'arrangement', 'ratio', 'equation'])
 
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g
 const plain = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -99,6 +99,43 @@ const NORMALIZERS = {
   },
   bar_chart(spec) {
     return { type: 'bar_chart', bars: list(spec.bars, 1, 16).slice(0, 8).map(bar => ({ label: label(bar.label) ?? '', value: number(bar.value) })), ...(label(spec.unit) ? { unit: label(spec.unit) } : {}) }
+  },
+  table(spec) {
+    const columns = list(spec.columns, 1, 8).map(x => text(x, 32, { required: true }))
+    const rows = list(spec.rows, 1, 12).map(row => list(row, columns.length, columns.length).map(cell => text(cell, 48) ?? ''))
+    const active = list(spec.active ?? [], 0, 12).map(cell => {
+      const row = number(cell.row); const col = number(cell.col)
+      if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || row >= rows.length || col < 0 || col >= columns.length) throw new TypeError('Invalid cell.')
+      return { row, col }
+    })
+    return { type: 'table', columns, rows, active }
+  },
+  arrangement(spec) {
+    const items = list(spec.items, 2, 12).map(item => {
+      const value = text(plain(item) ? item.label : item, 32) ?? '?'
+      return { label: value, ...(plain(item) && item.active === true ? { active: true } : {}) }
+    })
+    return { type: 'arrangement', layout: spec.layout === 'circle' ? 'circle' : 'row', items }
+  },
+  ratio(spec) {
+    const groups = list(spec.groups, 1, 3).map(group => {
+      const parts = list(group.parts, 1, 6).map(part => {
+        const value = number(part.value)
+        if (value < 0) throw new TypeError('Negative part.')
+        return { label: text(part.label, 24, { required: true }), value }
+      })
+      if (!parts.some(part => part.value > 0)) throw new TypeError('Empty ratio.')
+      return { label: text(group.label, 32, { required: true }), parts }
+    })
+    return { type: 'ratio', groups, ...(label(spec.unit) ? { unit: label(spec.unit) } : {}) }
+  },
+  equation(spec) {
+    const terms = list(spec.terms, 1, 16).map(term => ({
+      label: text(plain(term) ? term.label : term, 64, { required: true }),
+      ...(plain(term) && term.active === true ? { active: true } : {}),
+    }))
+    if (!terms.some(term => term.active)) throw new TypeError('No highlighted term.')
+    return { type: 'equation', terms }
   },
   geometry(spec) {
     const raw = list(spec.points, 2, 10).map(point => ({ id: text(point.id ?? point.label, 6, { required: true }), x: number(point.x), y: number(point.y), ...(label(point.label) && label(point.label) !== text(point.id, 6) ? { label: label(point.label) } : {}) }))
@@ -235,7 +272,7 @@ export function sanitizeVisuals(answer, question, { previousGeometry = null } = 
   const result = answer.replace(/```cly-visual[^\n]*\n([\s\S]*?)(?:\n```|$)/g, (_, body) => {
     let spec = null
     try { spec = JSON.parse(body) } catch { spec = null }
-    const checked = !question ? { reason: 'no_question' } : spec ? tracker.check(spec, question) : { reason: 'bad_json' }
+    const checked = !question ? { reason: 'no_question' } : spec && question.mode === 'hint' && spec.type !== 'highlight' ? { reason: 'hint_visual_restricted' } : spec ? tracker.check(spec, question) : { reason: 'bad_json' }
     if (!checked.visual) { logVisual('text', 'dropped', { type: spec?.type, reason: checked.reason }); return '' }
     logVisual('text', 'shown', { type: spec.type })
     return visualFence(checked.visual)
@@ -250,12 +287,16 @@ const SHAPES = `Shapes (JSON, double quotes, numbers as numbers):
 - venn: {"type":"venn","sets":["Cricket","Football"],"regions":[{"sets":["Cricket"],"value":"12"},{"sets":["Cricket","Football"],"value":"5"}],"outside":"3"}
 - bar_chart: {"type":"bar_chart","bars":[{"label":"2023","value":40}],"unit":"%"}
 - geometry: {"type":"geometry","points":[{"id":"A","x":10,"y":80},{"id":"B","x":90,"y":80},{"id":"C","x":50,"y":15}],"segments":[{"from":"A","to":"B","label":"8 cm"}],"circles":[{"center":"C","radius":20}]} (any units, such as the real lengths; y grows downward; the sketch is fitted automatically)
+- table: {"type":"table","columns":["Person","Day"],"rows":[["A","?"],["B","Tue"]],"active":[{"row":1,"col":1}]} (zero-based row and column)
+- arrangement: {"type":"arrangement","layout":"row","items":[{"label":"A"},{"label":"?","active":true},{"label":"B"}]} (row or circle, clockwise for circle)
+- ratio: {"type":"ratio","unit":"L","groups":[{"label":"Before","parts":[{"label":"Acid","value":60},{"label":"Water","value":140}]}]}
+- equation: {"type":"equation","terms":[{"label":"a + "},{"label":"b − c","active":true},{"label":" = 12"}]} (literal mathematical fragments, use Unicode operators)
 - focus: {"type":"focus","segments":[{"from":"A","to":"D"}],"points":[{"id":"D"}],"note":"AD is the altitude to BC"} (the last figure again with these sides and points highlighted; a side not drawn yet is added dashed)`
 
 const WHEN = `Learners understand faster when they can see what you mean. Use visuals on your own, without waiting to be asked, as follows (at most two figures or diagrams per reply, plus focus steps):
 - Geometry or mensuration (triangle, circle, polygon, quadrilateral, coordinates): whenever you explain or solve it, your first visual is a geometry sketch of the figure with the given lengths or angles as labels. Include every point you will need later, such as the foot of an altitude, a midpoint or a centre. Then, for each step that uses particular sides or points, add a focus visual naming them just before you explain that step (up to six focus steps), so the learner sees exactly which sides you mean. If the figure was already shown earlier in this conversation, go straight to focus steps.
 - Full or step-by-step solution of any other question: include one steps visual with the 2 to 6 main steps.
-- Sets or overlapping groups: venn. Inequalities, ranges, modulus or positions on a line: number_line. A few quantities from data to compare: bar_chart.
+- Sets: venn; inequalities: number_line; comparisons: bar_chart. DILR assignments or comparisons: table (unknown cells "?"); seating/order: arrangement; mixtures, fractions and percentages: ratio (actual part quantities, consistent units); substitution and cancellation: equation (highlight the exact expression). A later visual can show only the updated step. Do not use a diagram if a simple sentence suffices.
 - When the point depends on particular words of the question, passage or an option (a condition in the stem, an RC line, a DILR clue, why an option fails): highlight those exact words, copied character for character.
 - Whenever the learner asks for a visual, figure, diagram or sketch, give one.
 Skip visuals only for a short reply that does not need one, such as a one-line clarification. Do not describe the visual's data in words; explain what it shows. In hint mode, a visual may point to where to look but must not show the answer or later steps.`
@@ -274,17 +315,22 @@ const VOICE_FIELDS = `show_visual fields by type:
 - venn: sets (2 or 3 names), regions (each sets: the names it belongs to, and value), outside (optional).
 - bar_chart: bars (each label and value), unit (optional).
 - geometry: points (each id, x, y; real lengths are fine, the sketch is fitted automatically; y grows downward), segments (each from, to, label), circles (each center, radius, label).
+- table: columns (names), rows (arrays of cell strings), active (zero-based row and col).
+- arrangement: layout ("row" or "circle"), items (label and optional active boolean).
+- ratio: groups (label, parts each label and nonnegative value), unit.
+- equation: terms (label and active boolean, literal mathematical fragments).
 - focus: segments (each from, to: the sides this step uses), points (each id), note (what this step does, one short line). It redraws the last figure with those highlighted.
 Every type may have a short caption.`
 
 const STRING = { type: 'STRING' }
 const NUMBER = { type: 'NUMBER' }
+const BOOLEAN = { type: 'BOOLEAN' }
 const array = items => ({ type: 'ARRAY', items })
 const object = properties => ({ type: 'OBJECT', properties })
 
 export const SHOW_VISUAL_DECLARATION = Object.freeze({
   name: 'show_visual',
-  description: 'Display a simple visual in the Cly conversation while you explain: a highlight of the exact words in the question, passage or an option, a step flow, a number line, a Venn diagram, a small bar chart or a geometry sketch. Invoke as a real function call; never say its arguments or the tool name aloud.',
+  description: 'Display a simple visual in the Cly conversation while you explain: a highlight of the exact words in the question, passage or an option, a step flow, a number line, a Venn diagram, a small bar chart, geometry sketch, assignment table, arrangement, ratio bar or highlighted equation. Invoke as a real function call; never say its arguments or the tool name aloud.',
   behavior: 'BLOCKING',
   parameters: {
     type: 'OBJECT',
@@ -302,6 +348,12 @@ export const SHOW_VISUAL_DECLARATION = Object.freeze({
       outside: STRING,
       bars: array(object({ label: STRING, value: NUMBER })),
       unit: STRING,
+      columns: array(STRING), rows: array(array(STRING)),
+      active: array(object({ row: NUMBER, col: NUMBER })),
+      layout: { type: 'STRING', enum: ['row', 'circle'] },
+      items: array(object({ label: STRING, active: BOOLEAN })),
+      groups: array(object({ label: STRING, parts: array(object({ label: STRING, value: NUMBER })) })),
+      terms: array(object({ label: STRING, active: BOOLEAN })),
       segments: array(object({ from: STRING, to: STRING, label: STRING })),
       circles: array(object({ center: STRING, radius: NUMBER, label: STRING })),
     },

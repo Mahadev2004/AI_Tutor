@@ -125,7 +125,16 @@ export async function generateText(config, { question, dashboard, message, histo
         body,
       })
       // Visuals are validated against this question; homepage replies carry none.
-      if (response.ok) return sanitizeVisuals(parseTextResponse(await boundedBody(response)), dashboard ? null : question, { previousGeometry: dashboard ? null : lastGeometryIn(history.map(item => item?.contentMarkdown)) })
+      if (response.ok) {
+        const payload = await boundedBody(response)
+        const answer = parseTextResponse(payload)
+        const hintOnly = effectiveMode(question ?? {}, mode) === 'hint'
+        const result = sanitizeVisuals(answer, dashboard ? null : hintOnly ? { ...question, mode: 'hint' } : question, { previousGeometry: dashboard || hintOnly ? null : lastGeometryIn(history.map(item => item?.contentMarkdown)) })
+        const usage = payload?.usageMetadata ?? {}
+        const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined
+        try { console.info(JSON.stringify({ event: 'cly_usage', surface: 'text', promptTokens: count(usage.promptTokenCount), outputTokens: count(usage.candidatesTokenCount), totalTokens: count(usage.totalTokenCount), cachedTokens: count(usage.cachedContentTokenCount), visualChars: [...result.matchAll(/```cly-visual[^\n]*\n([\s\S]*?)\n```/g)].reduce((n,m)=>n+m[1].length,0) })) } catch {}
+        return result
+      }
       const retryAfter = response.headers?.get?.('retry-after')
       const facts = await readGeminiFailure(response)
       logGeminiFailure('cly_text_provider_failure', { ...facts, attempt }, config.textModel)

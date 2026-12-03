@@ -429,7 +429,7 @@ export function attachLiveSession(client, options) {
           if (discardAssistant) throw new Error('interrupted');
           // Typed fields since 1.9.2; a single JSON string ("visual") is still accepted.
           spec = typeof args.visual === 'string' ? JSON.parse(args.visual) : args;
-          const checked = visuals.check(spec, visualQuestion);
+          const checked = visualQuestion.mode === 'hint' && spec?.type !== 'highlight' ? { reason: 'hint_visual_restricted' } : visuals.check(spec, visualQuestion);
           if (!checked.visual) throw new Error(checked.reason);
           const visual = checked.visual;
           logVisual('voice', 'shown', { type: spec.type });
@@ -491,6 +491,11 @@ export function attachLiveSession(client, options) {
     if (closing) return;
     if (!event) { void finish('provider_payload', safeLiveError()); return; }
     if (event.error) { void finish('provider_error', safeLiveError(event.error)); return; }
+    if (event.usageMetadata) {
+      const usage = event.usageMetadata;
+      const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+      try { console.info(JSON.stringify({ event: 'cly_usage', surface: 'voice', promptTokens: count(usage.promptTokenCount), outputTokens: count(usage.responseTokenCount ?? usage.candidatesTokenCount), totalTokens: count(usage.totalTokenCount), cachedTokens: count(usage.cachedContentTokenCount) })) } catch {}
+    }
     if (Array.isArray(event.toolCallCancellation?.ids)) {
       const ids = event.toolCallCancellation.ids.filter(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(id)).slice(0, 48);
       if (cancelledTools.size + ids.length > 96) { void finish('tool_limit', safeLiveError()); return; }

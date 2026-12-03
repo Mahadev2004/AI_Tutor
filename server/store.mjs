@@ -1,7 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { normalizeQuestion, safeId } from './auth.mjs';
 import { normalizeMath } from './math.mjs';
 import { normalizeDashboardContext, normalizeResumeRequest } from './dashboard.mjs';
@@ -28,17 +26,28 @@ function identity(value) { input(safeId(value, 128), 'Invalid user identity.'); 
 function itemId(value) { input(safeId(value), 'Invalid identifier.'); return value; }
 function iso(value) { return value === null || value === undefined ? null : new Date(value).toISOString(); }
 
+/** Opens a SQLite file with Node's built-in driver. Loaded lazily so other runtimes can import this module. */
+function openSqliteFile(filename) {
+  input(filename.length > 0, 'Invalid database path.');
+  const { mkdirSync, chmodSync } = process.getBuiltinModule('node:fs');
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const disk = filename !== ':memory:';
+  if (disk) mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(filename);
+  if (disk && process.platform !== 'win32') chmodSync(filename, 0o600);
+  return db;
+}
+
 /**
  * Single-process durable store. All content reads/writes take the authenticated
  * user first. Opaque session values are hashed before persistence. No audio or
  * provider key is stored. `now` is injectable only for deterministic tests.
  */
-export function createStore(filename, { now = () => Date.now() } = {}) {
-  input(typeof filename === 'string' && filename.length > 0, 'Invalid database path.');
-  const disk = filename !== ':memory:';
-  if (disk) mkdirSync(dirname(resolve(filename)), { recursive: true, mode: 0o700 });
-  const db = new DatabaseSync(filename);
-  if (disk && process.platform !== 'win32') chmodSync(filename, 0o600);
+export function createStore(filename, { now = () => Date.now(), transactionRunner } = {}) {
+  const db = typeof filename === 'string' ? openSqliteFile(filename) : filename;
+  // Any object with Node's DatabaseSync exec/prepare shape works, e.g. the Cloudflare Durable
+  // Object adapter. Such adapters may supply their own transactionRunner.
+  input(db && typeof db.exec === 'function' && typeof db.prepare === 'function', 'A SQLite database adapter is required.');
   db.exec(`
     PRAGMA foreign_keys=ON;
     PRAGMA busy_timeout=5000;
@@ -171,6 +180,12 @@ export function createStore(filename, { now = () => Date.now() } = {}) {
   let transactionDepth = 0;
   function transaction(operation) {
     if (transactionDepth > 0) return operation();
+    if (transactionRunner) {
+      return transactionRunner(() => {
+        transactionDepth++;
+        try { return operation(); } finally { transactionDepth--; }
+      });
+    }
     db.exec('BEGIN IMMEDIATE');
     transactionDepth++;
     try { const result = operation(); db.exec('COMMIT'); return result; }

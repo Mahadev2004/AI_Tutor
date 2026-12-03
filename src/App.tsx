@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, LogOut } from 'lucide-react'
 import { api, ClyApiError, errorMessage, type DashboardResumeTarget, type Health, type Progress, type Question, type Session, type TestBank, type PaperSection } from '@/lib/cly-api'
 import { ClyCompanion, useClyCompanion } from '@/components/ai-companion/ClyCompanion'
@@ -30,6 +30,7 @@ function TestHost() {
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(true)
+  const [reviewName, setReviewName] = useState('')
   const revision = useRef(0)
   const resumeRevision = useRef(0)
   const pendingOpen = useRef<'dashboard' | { questionId: string } | null>(null)
@@ -59,6 +60,17 @@ function TestHost() {
     // Unmount the current companion first; its audio and pending requests stop.
     setSession(null); setQuestions([]); setProgress(null)
     try { await api('/demo/login', { method: 'POST', body: { profileId } }); await init() }
+    catch (error) { setError(errorMessage(error)); setBusy(false) }
+  }
+  async function reviewLogin(event: FormEvent) {
+    event.preventDefault()
+    const displayName = reviewName.trim()
+    if (!displayName) { setError('Enter your name to start a review session.'); return }
+    ++revision.current; ++resumeRevision.current; pendingOpen.current = null; companion.setOpen(false)
+    setResumeQuestionId(null)
+    setBusy(true); setError(null)
+    setSession(null); setQuestions([]); setProgress(null)
+    try { await api('/review/login', { method: 'POST', body: { displayName } }); await init() }
     catch (error) { setError(errorMessage(error)); setBusy(false) }
   }
   async function logout() {
@@ -136,8 +148,8 @@ function TestHost() {
   return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || selected) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
     <div className="mx-auto max-w-4xl">
       <header className="mb-7"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo">Clymber · Cly</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Try your tutor.</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-2">A test page for the same Cly panel you’ll use on your home page and beside a question.</p></header>
-      {health ? <section className="mb-5 rounded-2xl border border-line bg-paper px-4 py-3" aria-label="Test environment"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">{health.provider === 'mock' ? 'Mock demo · no Gemini calls' : 'Gemini mode · live API calls'}</p><span className="text-xs text-ink-muted">{health.mode === 'demo' ? 'Local test profiles' : 'Website session'}</span></div><p className="mt-1 text-xs leading-5 text-ink-2">{health.provider === 'mock' ? 'Text replies are fixed examples for testing the interface and saved progress. Voice is unavailable in this mode.' : health.keyConfigured ? 'Text and microphone audio are sent to Gemini. A successful voice connection still depends on your key’s model access.' : 'No Gemini key is configured. Add GEMINI_API_KEY to the server’s .env file and restart; text and voice require it.'}</p></section> : null}
-      {health?.mode === 'demo' ? <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-line-2 px-4 py-3"><span className="mr-1 text-xs text-ink-muted">Demo profile:</span>{(['learner-a', 'learner-b'] as const).map((id, i) => <button key={id} type="button" className="cly-chip" disabled={busy || session?.profile?.id === id} aria-pressed={session?.profile?.id === id} onClick={() => void login(id)}>{i === 0 ? 'Aditi' : 'Rohan'}</button>)}<span className="min-w-0 text-xs text-ink-muted">Separate test progress. These are not site accounts.</span></div> : null}
+      {health ? <section className="mb-5 rounded-2xl border border-line bg-paper px-4 py-3" aria-label="Test environment"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">{health.provider === 'mock' ? 'Mock demo · no Gemini calls' : 'Gemini mode · live API calls'}</p><span className="text-xs text-ink-muted">{health.reviewMode ? 'Shared review site' : health.mode === 'demo' ? 'Local test profiles' : 'Website session'}</span></div><p className="mt-1 text-xs leading-5 text-ink-2">{health.provider === 'mock' ? 'Text replies are fixed examples for testing the interface and saved progress. Voice is unavailable in this mode.' : health.keyConfigured ? 'Text and microphone audio are sent to Gemini. A successful voice connection still depends on your key’s model access.' : 'No Gemini key is configured. Add GEMINI_API_KEY to the server’s .env file and restart; text and voice require it.'}</p></section> : null}
+      {health?.mode === 'demo' && !health.reviewMode ? <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-line-2 px-4 py-3"><span className="mr-1 text-xs text-ink-muted">Demo profile:</span>{(['learner-a', 'learner-b'] as const).map((id, i) => <button key={id} type="button" className="cly-chip" disabled={busy || session?.profile?.id === id} aria-pressed={session?.profile?.id === id} onClick={() => void login(id)}>{i === 0 ? 'Aditi' : 'Rohan'}</button>)}<span className="min-w-0 text-xs text-ink-muted">Separate test progress. These are not site accounts.</span></div> : null}
       {session?.authenticated ? <nav aria-label="Test view" className="mb-5 flex flex-wrap gap-2"><button type="button" className="cly-chip" aria-pressed={view === 'dashboard'} disabled={busy} onClick={() => chooseView('dashboard')}>Dashboard</button><button type="button" className="cly-chip" aria-pressed={view === 'practice'} disabled={busy} onClick={() => chooseView('practice')}>Practice</button></nav> : null}
       {session?.authenticated && view === 'practice' && banks.length ? <section aria-label="Test paper" className="mb-5 rounded-2xl border border-line bg-paper p-4">
         <div className="flex flex-wrap gap-3">
@@ -150,7 +162,8 @@ function TestHost() {
       {session?.authenticated && health?.mode === 'demo' ? <label className="mb-5 flex items-start gap-2 text-xs leading-5 text-ink-2"><input type="checkbox" checked={showTestingControls} onChange={event => chooseTestingControls(event.target.checked)} className="mt-1 size-4 shrink-0 accent-indigo" /><span><span className="font-medium text-ink">Show testing controls</span><br />Add progress, teaching style, language and voice choices inside Cly for this local test.</span></label> : null}
       {error ? <div role="alert" className="mb-5 rounded-xl border border-rose bg-rose/40 p-4"><p className="text-sm text-rose-ink">{error}</p><button type="button" className="cly-chip mt-2" disabled={busy} onClick={() => void init()}>Retry connection</button></div> : null}
       {busy ? <p role="status" className="py-6 text-sm text-ink-muted">Loading your test session…</p> : null}
-      {!busy && !session?.authenticated ? <section className="rounded-2xl border border-line bg-paper p-6"><h2 className="font-semibold">{health?.mode === 'site' ? 'Open Cly from your signed-in website.' : 'Choose a demo profile to start.'}</h2><p className="mt-2 text-sm leading-6 text-ink-2">{health?.mode === 'site' ? 'The host website must create a verified session before Cly can access the current question and your progress.' : 'Ask a question, mark your understanding, and switch profiles to check that progress stays separate.'}</p></section> : null}
+      {!busy && !session?.authenticated && health?.reviewMode ? <form onSubmit={event => void reviewLogin(event)} className="rounded-2xl border border-line bg-paper p-6"><h2 className="font-semibold">Start your review session.</h2><p className="mt-2 text-sm leading-6 text-ink-2">Your chats and progress stay in this browser’s own session. They are not a Clymber account.</p><div className="mt-4 flex flex-wrap gap-2"><label className="min-w-0 flex-1 text-xs text-ink-muted">Your name<input value={reviewName} onChange={event => setReviewName(event.target.value)} maxLength={80} autoComplete="name" className="mt-1 block w-full rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink" /></label><button type="submit" className="cly-chip self-end" disabled={busy || !reviewName.trim()}>Start</button></div></form> : null}
+      {!busy && !session?.authenticated && !health?.reviewMode ? <section className="rounded-2xl border border-line bg-paper p-6"><h2 className="font-semibold">{health?.mode === 'site' ? 'Open Cly from your signed-in website.' : 'Choose a demo profile to start.'}</h2><p className="mt-2 text-sm leading-6 text-ink-2">{health?.mode === 'site' ? 'The host website must create a verified session before Cly can access the current question and your progress.' : 'Ask a question, mark your understanding, and switch profiles to check that progress stays separate.'}</p></section> : null}
       {session?.authenticated && view === 'dashboard' ? <>
         <div className="mb-3 flex items-center justify-between gap-3"><p className="text-sm text-ink-2">{session.profile?.displayName}</p><button type="button" className="cly-icon-button" onClick={() => void logout()} aria-label="Sign out of test profile" title="Sign out"><LogOut size={16} /></button></div>
         <section aria-label="Home preview" className="rounded-[20px] border border-line bg-paper p-5 shadow-sm sm:p-7"><p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">Home preview</p><h2 className="mt-2 text-xl font-semibold">Cly is ready when you are.</h2><p className="mt-3 text-sm leading-6 text-ink-2">Click the purple “Need help?” orb to see your saved progress and last doubt. You choose whether to continue a question, ask for a summary, or start a new conversation.</p><button type="button" className="cly-chip mt-5" disabled={busy} onClick={() => chooseView('practice')}>Open practice</button></section>

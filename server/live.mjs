@@ -4,6 +4,7 @@ import { normalizeMath, MATH_LIMITS } from './math.mjs';
 import { normalizeDashboardToolFacts } from './dashboard.mjs';
 import { assessTutorMessage } from './conduct.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
+import { SHOW_VISUAL_DECLARATION, VISUAL_LIMITS, normalizeVisual, visualFence } from './visuals.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -16,6 +17,7 @@ const MAX_TRANSCRIPT = 6000;
 const MAX_PENDING_EVENTS = 64;
 const TOOL_NAME = 'get_progress_summary';
 const MATH_TOOL_NAME = 'show_math';
+const VISUAL_TOOL_NAME = SHOW_VISUAL_DECLARATION.name;
 
 class LiveInputError extends Error {
   constructor(message = 'The voice message was not valid.') {
@@ -173,7 +175,7 @@ function normalizeHistory(history = []) {
   return turns;
 }
 
-export function buildLiveSetup({ model, voice, systemInstruction, history = [] }) {
+export function buildLiveSetup({ model, voice, systemInstruction, history = [], visuals = false }) {
   const id = String(model ?? '').replace(/^models\//, '');
   if (!/^gemini-[a-z0-9.-]+$/.test(id) || id.length > 100) throw new TypeError('Invalid model.');
   if (!/^[A-Za-z]{2,30}$/.test(voice ?? '')) throw new TypeError('Invalid voice.');
@@ -207,7 +209,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [] }
         latex: { type: 'STRING', description: 'Valid LaTeX math without delimiters; use aligned for related steps. At most 2000 characters.' },
         caption: { type: 'STRING', description: 'Optional short plain-text label, at most 160 characters.' },
       }, required: ['latex'] },
-    }] }],
+    }, ...(visuals ? [SHOW_VISUAL_DECLARATION] : [])] }],
   };
   if (turns.length) setup.historyConfig = { initialHistoryInClientContent: true };
   return { setup, turns };
@@ -258,7 +260,7 @@ function progressForTool(progress) {
  */
 export function attachLiveSession(client, options) {
   const {
-    apiKey, model, voice, systemInstruction, history = [], getProgress,
+    apiKey, model, voice, systemInstruction, history = [], getProgress, visualQuestion = null,
     onTranscript, onDone, upstreamFactory = (url, config) => new WebSocket(url, config),
   } = options;
   let upstream;
@@ -283,6 +285,7 @@ export function attachLiveSession(client, options) {
   // display call can arrive across several captions, including inside a TeX command.
   let assistantRawText = '';
   let assistantMath = [];
+  let assistantVisuals = 0;
   let cancelledAssistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
@@ -336,7 +339,7 @@ export function attachLiveSession(client, options) {
 
   async function flushTranscripts(interrupted = false) {
     const user = userText; const assistant = assistantRawText; const math = assistantMath; const cancelledMath = cancelledAssistantMath;
-    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = [];
+    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = []; assistantVisuals = 0;
     // Save the learner before the answer even when captions arrived out of order.
     if (user) await persist('USER', user, false);
     if (assistant || math.length) await persist('ASSISTANT', assistant, interrupted, math, cancelledMath);
@@ -402,7 +405,7 @@ export function attachLiveSession(client, options) {
     const responses = [];
     for (const call of toolCall.functionCalls) {
       toolCalls += 1;
-      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || ![TOOL_NAME, MATH_TOOL_NAME].includes(call.name)) {
+      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || ![TOOL_NAME, MATH_TOOL_NAME, ...(visualQuestion ? [VISUAL_TOOL_NAME] : [])].includes(call.name)) {
         void finish('invalid_tool', { code: 'LIVE_TOOL_REJECTED', message: 'The voice session requested an unsupported action. Start voice again to continue.' });
         return;
       }
@@ -417,6 +420,25 @@ export function attachLiveSession(client, options) {
         continue;
       }
       const args = call.args ?? {};
+      if (call.name === VISUAL_TOOL_NAME) {
+        let response;
+        try {
+          if (!plainObject(args) || !exactKeys(args, ['visual']) || typeof args.visual !== 'string' || args.visual.length > 2000 || discardAssistant) throw new Error('Invalid or interrupted visual.');
+          const visual = assistantVisuals < VISUAL_LIMITS.perReply ? normalizeVisual(JSON.parse(args.visual), visualQuestion) : null;
+          if (!visual) throw new Error('Invalid visual.');
+          assistantVisuals += 1;
+          // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
+          assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
+          outputActive = true;
+          publishAssistantTranscript();
+          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true } };
+        } catch {
+          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { error: 'The visual was not displayed. Send one valid JSON object of a supported type; a highlight must copy words that are in the question, passage or option. Do not claim it was shown.' } };
+        }
+        toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
+        responses.push(response);
+        continue;
+      }
       if (call.name === MATH_TOOL_NAME) {
         let response;
         try {
@@ -580,7 +602,7 @@ export function attachLiveSession(client, options) {
       return { close: finish };
     }
     if (typeof getProgress !== 'function' || typeof onTranscript !== 'function') throw new TypeError('Missing callbacks.');
-    setupData = buildLiveSetup({ model, voice, systemInstruction, history });
+    setupData = buildLiveSetup({ model, voice, systemInstruction, history, visuals: Boolean(visualQuestion) });
     // The key is used only by this server connection. Never log this URL or
     // forward provider error text, which can include connection details.
     upstream = upstreamFactory(`${LIVE_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {

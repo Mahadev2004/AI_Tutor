@@ -19,6 +19,7 @@
     "test:browser": "playwright test",
     "check:api": "node scripts/check-api.mjs",
     "check:voice": "node scripts/check-voice.mjs",
+    "compare:models": "node scripts/compare-text-models.mjs",
     "test:acceptance": "node test-cly.mjs",
     "setup": "node scripts/setup.mjs",
     "package:test": "node scripts/package-test.mjs",

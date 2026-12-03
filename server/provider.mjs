@@ -12,14 +12,14 @@ export function safeProviderError(status, facts = {}) {
   if (facts.category === 'billing_or_tier') return new ProviderError('GEMINI_BILLING', 'The Gemini project reported a billing or tier restriction. The site owner must check project eligibility.', 503)
   if (facts.category === 'authentication') return new ProviderError('GEMINI_AUTH', 'Gemini did not accept the server credentials. The site owner must check API access.')
   if (facts.category === 'permission') return new ProviderError('GEMINI_PERMISSION', 'The Gemini project does not have access to this request. The site owner must check model access and restrictions.')
-  if (facts.category === 'quota') return new ProviderError('GEMINI_QUOTA', 'Gemini quota or rate limit reached. Try again later.', 429)
+  if (facts.category === 'quota') return new ProviderError('GEMINI_QUOTA', 'Cly is getting a lot of questions right now. Please ask again in a few seconds.', 429)
   if (facts.category === 'model_not_found') return new ProviderError('GEMINI_MODEL', 'The configured Gemini model is unavailable to this project.')
   if (status === 400) return new ProviderError('GEMINI_REQUEST_REJECTED', 'Google rejected the request. Check the configured model and Gemini Developer API key; the server does not use Vertex credentials.')
   if (status === 401) return new ProviderError('GEMINI_AUTH', 'Google did not accept this Gemini API key. Check GEMINI_API_KEY on the server.')
   if (status === 403) return new ProviderError('GEMINI_PERMISSION', 'This key cannot access the configured Gemini model. Check its API restrictions, project permissions and region.')
   if (status === 404) return new ProviderError('GEMINI_MODEL', 'The configured Gemini model is unavailable to this project. Check CLY_TEXT_MODEL and model access.')
   if (status === 429) return new ProviderError('GEMINI_QUOTA', 'Gemini quota or rate limit reached. Check the project quota and billing, then retry later.', 429)
-  if (status >= 500) return new ProviderError('GEMINI_UNAVAILABLE', 'Google is temporarily unavailable. Please retry in a moment.')
+  if (status >= 500) return new ProviderError('GEMINI_UNAVAILABLE', 'Gemini is temporarily busy. Please ask again in a moment.', 503)
   return new ProviderError('GEMINI_ERROR', 'Gemini could not complete this reply. Check the API configuration and try again.')
 }
 
@@ -86,24 +86,52 @@ export function buildDashboardTextRequest(dashboard, message, history, { languag
   }
 }
 
+/**
+ * Bounded retry for busy moments: a rate limit (429) or a temporary Google failure (5xx) is tried
+ * up to twice more, after Retry-After or a short backoff with jitter, and never past the reply
+ * timeout. Quota caused by billing, and every other error, is not retried.
+ */
+export const TEXT_RETRY = Object.freeze({ attempts: 2, baseMs: 800, maxWaitMs: 5000 })
+export function retryDelay(facts, attempt, retryAfter, remainingMs, random = Math.random) {
+  if (attempt >= TEXT_RETRY.attempts || !['quota', 'temporary'].includes(facts?.category)) return null
+  const header = typeof retryAfter === 'string' && retryAfter.trim() ? Number(retryAfter) : NaN
+  const base = Number.isFinite(header) && header >= 0 ? header * 1000 : TEXT_RETRY.baseMs * 2 ** attempt
+  const wait = Math.min(TEXT_RETRY.maxWaitMs, Math.round(base * (0.75 + random() * 0.5)))
+  // Keep enough time for the retried request itself.
+  return wait + 3000 < remainingMs ? wait : null
+}
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason)
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
+    function onAbort() { clearTimeout(timer); reject(signal.reason) }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export async function generateText(config, { question, dashboard, message, history = [], mode = 'explain', language = 'auto', teachingStyle = config.teachingStyle ?? 'moderate', learnerProfile, explanationFeedback, signal }, { fetchImpl = globalThis.fetch } = {}) {
   if (config.provider === 'mock') return dashboard ? mockDashboardReply(dashboard) : mockReply(question, message, mode)
   if (!config.apiKey) throw new ProviderError('GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY in the server .env file, then restart Cly. Use the clearly labelled mock mode only for interface testing.', 503)
   const timeout = AbortSignal.timeout(config.textTimeoutMs)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const body = JSON.stringify(dashboard ? buildDashboardTextRequest(dashboard, message, history, { language, teachingStyle, learnerProfile }) : buildTextRequest(question, message, history, { mode, language, teachingStyle, learnerProfile, explanationFeedback }))
+  const started = Date.now()
   try {
-    const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.textModel)}:generateContent`, {
-      method: 'POST', redirect: 'error', signal: combined,
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': config.apiKey },
-      body: JSON.stringify(dashboard ? buildDashboardTextRequest(dashboard, message, history, { language, teachingStyle, learnerProfile }) : buildTextRequest(question, message, history, { mode, language, teachingStyle, learnerProfile, explanationFeedback })),
-    })
-    if (!response.ok) {
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.textModel)}:generateContent`, {
+        method: 'POST', redirect: 'error', signal: combined,
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': config.apiKey },
+        body,
+      })
+      if (response.ok) return parseTextResponse(await boundedBody(response))
+      const retryAfter = response.headers?.get?.('retry-after')
       const facts = await readGeminiFailure(response)
-      logGeminiFailure('cly_text_provider_failure', facts, config.textModel)
+      logGeminiFailure('cly_text_provider_failure', { ...facts, attempt }, config.textModel)
       if (combined.aborted) throw new ProviderError(signal?.aborted ? 'CANCELLED' : 'GEMINI_TIMEOUT', signal?.aborted ? 'This reply was stopped.' : 'Gemini took too long to reply.', signal?.aborted ? 499 : 504)
-      throw safeProviderError(response.status, facts)
+      const wait = retryDelay(facts, attempt, retryAfter, config.textTimeoutMs - (Date.now() - started))
+      if (wait === null) throw safeProviderError(response.status, facts)
+      await sleep(wait, combined)
     }
-    return parseTextResponse(await boundedBody(response))
   } catch (error) {
     if (error instanceof ProviderError) throw error
     if (signal?.aborted) throw new ProviderError('CANCELLED', 'This reply was stopped.', 499)

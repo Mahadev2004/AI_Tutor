@@ -1,0 +1,52 @@
+# Phase 2 changes
+
+## 1.7.0: the testing site is built from this repository
+
+The Cloudflare Worker behind https://cly.clymber-lab.workers.dev used to be a separately
+packaged build. Its source is now in `cloudflare/cly-worker/src/`, running the same tutor API
+as the Node service (`server/api.mjs`). Every push to `main` builds and deploys the site through
+Cloudflare Workers Builds. See [cloudflare/README.md](../cloudflare/README.md).
+
+## 1.8.0: VARC and DILR teaching, busy-time handling, model comparison
+
+**VARC and DILR.** [server/sections.mjs](../server/sections.mjs) detects the question kind
+from the supplied question and adds teaching rules for it:
+
+| Kind | How Cly teaches it |
+| --- | --- |
+| Reading comprehension | Finds the paragraph, separates stated / implied / not said, and labels why each wrong option fails (not stated, too broad, too extreme, distorted, opposite, irrelevant). |
+| Para jumble | Opening sentence, then mandatory pairs from pronouns, connectors, example-after-claim and time order; TITA answer as digits. |
+| Odd one out | The common theme of the others, then why the odd sentence breaks it. |
+| Sentence placement | What the sentence needs before and after it, checked at each slot. |
+| Summary | Main point in one line; rejects too narrow, too broad, new idea or changed stance. |
+| DILR set | Clues as a grid or table filled step by step with the clue number for each deduction; named cases; must-be-true versus could-be-true. Text replies show a Markdown table; voice describes the grid row by row. |
+
+Hint mode points to where to look or the first deduction only. VARC never calls `show_math`.
+The website adapter (`integration/nextjs/resolve-cly-question.ts`) still accepts only QA practice
+and submitted CAT QA review; opening it to VARC/DILR needs the website's own VARC/DILR context
+loaders, which are not in this repository.
+
+**Busy times.** When Gemini answers a typed doubt with a rate limit (429) or a temporary failure
+(5xx), Cly retries up to twice, after `Retry-After` or a short backoff, and never past the reply
+timeout. Billing, key and request errors are not retried. The learner then sees "Cly is getting a
+lot of questions right now. Please ask again in a few seconds." An explicit HTTP status from
+Google now decides the error category before the message text, which fixes two long-failing
+voice error tests.
+
+**Cheaper text model test.** `npm run compare:models` sends the same CAT doubts (2 QA, 2 VARC,
+2 DILR by default) to each model and reports key matches, latency, tokens and USD per 1,000
+replies into `runtime/model-compare/`. It needs `GEMINI_API_KEY` in `.env` and spends real
+quota (questions x models requests). Example:
+
+```bash
+npm run compare:models -- --models gemini-3.5-flash-lite,gemini-3.8-flash --per-section 3 --price gemini-3.8-flash=0.50/3.00
+```
+
+Key matching is a rough check; read the answers in the report for explanation quality.
+
+## Not done yet
+
+- A shared cap on simultaneous voice sessions across all reviewers (a coordinating Durable
+  Object). Today each session that exceeds the Gemini Live limit is refused by Google and shows
+  the voice error message.
+- Friendlier wording of the voice rate-limit message in `server/live.mjs`.

@@ -26,7 +26,8 @@ test('the earlier concise explanation style is kept', () => {
 
 test('spoken replies keep the slower teaching pace and give a full solution in one reply', () => {
   const voice = buildTutorInstruction(question, { voice: true })
-  assert.match(voice, /calm, unhurried teaching pace, noticeably slower than casual conversation/)
+  assert.match(voice, /speak slowly, at a calm teaching pace of roughly 110 to 120 words a minute, clearly slower than casual conversation/)
+  assert.match(voice, /pause for about a second after each step/)
   assert.match(voice, /Slow down further for numbers, fractions, equations and the final answer/)
   assert.match(voice, /speak all of its steps in this reply without pausing to ask whether to continue/)
   assert.doesNotMatch(buildTutorInstruction(question, { voice: false }), /SPOKEN REPLY/)

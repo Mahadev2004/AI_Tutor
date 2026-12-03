@@ -76,6 +76,13 @@ are skipped. Every visual shown or dropped is logged as `cly_visual` (type and r
 Worker logs. Cly also reads through typos, shorthand and Hinglish spellings instead of asking for a
 clearer message.
 
+**1.9.3.** Geometry explanations draw the figure without being asked, then a `focus` step before
+each step of the working: the same figure, smaller, with the sides and points that step uses
+highlighted (a new line such as an altitude is added dashed). Focus works on a figure from an
+earlier reply too; up to six focus steps per reply. Voice is told to speak at roughly 110 to 120
+words a minute with a pause after each step; learners who want it slower still can save the slow
+pace in Personalise.
+
 ## Not done yet
 
 - A shared cap on simultaneous voice sessions across all reviewers (a coordinating Durable

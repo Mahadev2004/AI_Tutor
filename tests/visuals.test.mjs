@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeVisual, checkVisual, sanitizeVisuals, locateQuote, visualFence, VISUAL_LIMITS, SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS } from '../server/visuals.mjs'
+import { normalizeVisual, checkVisual, lastGeometryIn, sanitizeVisuals, locateQuote, visualFence, VISUAL_LIMITS, SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS } from '../server/visuals.mjs'
 import { attachLiveSession } from '../server/live.mjs'
 import { EventEmitter } from 'node:events'
 import { buildLiveSetup } from '../server/live.mjs'
@@ -68,7 +68,7 @@ test('voice gets the show_visual tool only for a question, and prompts describe 
 })
 
 test('the voice tool takes typed fields and stores accepted visuals in the transcript', async () => {
-  assert.equal(SHOW_VISUAL_DECLARATION.parameters.properties.type.enum.length, 6)
+  assert.equal(SHOW_VISUAL_DECLARATION.parameters.properties.type.enum.length, 7)
   assert.ok(SHOW_VISUAL_KEYS.includes('visual') && SHOW_VISUAL_KEYS.includes('segments'))
   class Socket extends EventEmitter { readyState = 1; bufferedAmount = 0; sent = []; send(value) { this.sent.push(JSON.parse(value)) } close() { this.readyState = 3 } terminate() { this.readyState = 3 } }
   const client = new Socket(); const upstream = new Socket(); const saved = []
@@ -91,4 +91,22 @@ test('the voice tool takes typed fields and stores accepted visuals in the trans
   const reply = saved.find(record => record.role === 'ASSISTANT')
   assert.equal((reply.text.match(/```cly-visual/g) || []).length, 2)
   await session.close('ended')
+})
+
+test('focus steps redraw the last figure with the sides of that step highlighted', () => {
+  const triangle = { type: 'geometry', points: [{ id: 'A', x: 40, y: 0 }, { id: 'B', x: 0, y: 30 }, { id: 'C', x: 80, y: 30 }, { id: 'D', x: 40, y: 30 }], segments: [{ from: 'A', to: 'B', label: '50' }, { from: 'A', to: 'C', label: '50' }, { from: 'B', to: 'C', label: '80' }] }
+  const answer = [fence(triangle), 'Drop the altitude.', fence({ type: 'focus', segments: ['AD', { from: 'C', to: 'B' }], points: [{ id: 'D' }], note: 'AD splits BC into 40 and 40' }), fence({ type: 'focus', segments: ['XY'] })].join('\n\n')
+  const blocks = [...sanitizeVisuals(answer, question).matchAll(/```cly-visual\n(.*)\n```/g)].map(match => JSON.parse(match[1]))
+  assert.equal(blocks.length, 2)
+  const step = blocks[1]
+  assert.equal(step.focus, true)
+  assert.equal(step.caption, 'AD splits BC into 40 and 40')
+  assert.deepEqual(step.segments.filter(segment => segment.highlight).map(segment => `${segment.from}${segment.to}`), ['BC', 'AD'])
+  assert.equal(step.segments.find(segment => segment.from === 'A' && segment.to === 'D').dashed, true)
+  assert.deepEqual(step.points.filter(point => point.highlight).map(point => point.id), ['D'])
+  // Without any figure there is nothing to focus; a figure from an earlier reply is used.
+  assert.equal(sanitizeVisuals(fence({ type: 'focus', segments: ['AB'] }), question), '')
+  const earlier = lastGeometryIn(['no figure', sanitizeVisuals(fence(triangle), question)])
+  assert.equal(earlier.points.length, 4)
+  assert.match(sanitizeVisuals(fence({ type: 'focus', segments: ['AB'] }), question, { previousGeometry: earlier }), /"highlight":true/)
 })

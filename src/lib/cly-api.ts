@@ -29,7 +29,7 @@ export type LearningProfile = {
   evidence: { ratedReplies: number; helpful: number; notHelpful: number; incorrect: number; approaches: Array<{ approach: ExplanationApproach; helpful: number; notHelpful: number }>; scope: 'account' | 'topic' }
   updatedAt: string | null
 }
-export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string; teachingStyle?: TeachingStyle; teachingStyles?: TeachingStylePreset[] }
+export type Health = { ok: boolean; version: string; mode: 'demo' | 'site'; provider: Provider; keyConfigured: boolean; textModel: string; liveModel: string; voices: string[]; voiceName: string; teachingStyle?: TeachingStyle; teachingStyles?: TeachingStylePreset[]; reviewMode?: boolean; geminiConfigured?: boolean }
 export type Session = { authenticated: boolean; mode: 'demo' | 'site'; provider: Provider; profile?: { id: string; displayName: string } }
 export type PaperSection = 'QA' | 'VARC' | 'DILR'
 export type TestBank = { id: string; title: string; description: string; sections: PaperSection[]; questionCount: number; reviewNeeded: number; sourceDocumentId?: string; sourcePageCount?: number }

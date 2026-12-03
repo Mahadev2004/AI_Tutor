@@ -1,0 +1,170 @@
+import { DurableObject } from 'cloudflare:workers'
+import { randomBytes } from 'node:crypto'
+import { createTutorApi, AppError } from '../../../server/api.mjs'
+import { createStore } from '../../../server/store.mjs'
+import { generateText, ProviderError } from '../../../server/provider.mjs'
+import { attachLiveSession } from '../../../server/live.mjs'
+import { publicConfig, VOICES } from '../../../server/public-config.mjs'
+import { normalizeTeachingStyle, defaultVoiceForStyle } from '../../../server/teaching-style.mjs'
+import { buildDemoCurriculum, DEMO_PAPER_PDF } from '../../../server/curriculum.mjs'
+import tutor15 from '../../../data/tutor15_questions.json' with { type: 'json' }
+import paper from '../../../data/papers/cat2025-slot1-full.json' with { type: 'json' }
+import { acceptClientSocket, connectUpstream } from './ws-shim.mjs'
+import { durableObjectDatabase, durableObjectVoiceTickets, nodeRequest, NodeResponse, providerFetch } from './runtime.mjs'
+
+/**
+ * Cly's shared review (testing) site on Cloudflare Workers.
+ *
+ * Each browser gets a random `cly_reviewer` cookie and its own ClyReviewer Durable Object, which
+ * runs the same tutor API as the Node service (server/api.mjs) on its own SQLite storage. Every
+ * Gemini call (text and Live voice) leaves through env.GEMINI_EGRESS when that relay is bound, so
+ * it comes from a region Gemini supports. See cloudflare/README.md.
+ */
+const PREFIX = '/api/cly'
+const REVIEWER_ID = /^[A-Za-z0-9_-]{43}$/
+const PAPER_ASSET = `/papers/${DEMO_PAPER_PDF}`
+const SECURITY_HEADERS = [
+  ['x-content-type-options', 'nosniff'],
+  ['referrer-policy', 'no-referrer'],
+  ['permissions-policy', 'microphone=(self), camera=()'],
+  ['x-frame-options', 'SAMEORIGIN'],
+]
+
+export function workerConfig(env) {
+  const publicOrigin = new URL(env.CLY_PUBLIC_ORIGIN || 'https://cly.clymber-lab.workers.dev').origin
+  const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : ''
+  const teachingStyle = normalizeTeachingStyle(env.CLY_TEACHING_STYLE || 'moderate')
+  const voiceName = VOICES.includes(env.CLY_VOICE) ? env.CLY_VOICE : defaultVoiceForStyle(teachingStyle)
+  return Object.freeze({
+    root: '/', mode: 'demo', publicReview: true, provider: 'gemini',
+    publicOrigin, allowedOrigins: new Set([publicOrigin]), apiKey,
+    textModel: env.CLY_TEXT_MODEL || 'gemini-3.5-flash-lite',
+    liveModel: env.CLY_LIVE_MODEL || 'gemini-3.8-live',
+    voiceName, teachingStyle, siteSecret: '', secureCookie: true,
+    textTimeoutMs: 60000, voiceMaxMs: 180000,
+  })
+}
+
+export function readReviewerCookie(request) {
+  const header = request.headers.get('cookie') || ''
+  if (header.length > 8192) return null
+  const values = header.split(';').map(part => part.trim()).filter(part => part.startsWith('cly_reviewer='))
+  if (values.length !== 1) return null
+  const value = values[0].slice('cly_reviewer='.length)
+  return REVIEWER_ID.test(value) ? value : null
+}
+
+function reviewerCookie(value, maxAge = 28800) {
+  return `cly_reviewer=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`
+}
+
+function errorResponse(status, code, message) {
+  return Response.json({ error: { code, message } }, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
+}
+
+function withHeaders(response, headers) {
+  const merged = new Headers(response.headers)
+  for (const [name, value] of headers) merged.append(name, value)
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: merged })
+}
+
+export class ClyReviewer extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env)
+    this.config = workerConfig(env)
+    this.egress = env.GEMINI_EGRESS ?? null
+    ctx.blockConcurrencyWhile(async () => {
+      this.store = createStore(durableObjectDatabase(ctx.storage), { transactionRunner: operation => ctx.storage.transactionSync(operation) })
+      this.api = createTutorApi({
+        config: this.config,
+        store: this.store,
+        curriculum: buildDemoCurriculum(tutor15, paper, PAPER_ASSET),
+        voiceTickets: durableObjectVoiceTickets(ctx.storage),
+        textProvider: async (config, args) => {
+          if (!config.apiKey) throw new ProviderError('GEMINI_KEY_MISSING', 'Cly’s live AI connection is not configured yet. The review site owner needs to enable it.', 503)
+          return generateText(config, args, { fetchImpl: (url, init) => providerFetch(url, init, this.egress) })
+        },
+        liveFactory: (client, options) => attachLiveSession(client, {
+          ...options,
+          upstreamFactory: (url, settings) => connectUpstream(url, { ...settings, fetcher: this.egress }),
+        }),
+        sourceResponse: async (req, res, assetPath) => {
+          const asset = env.ASSETS ? await env.ASSETS.fetch(new Request(new URL(assetPath, this.config.publicOrigin))) : null
+          if (!asset?.ok) throw new AppError(404, 'NOT_FOUND', 'The source paper is unavailable.')
+          res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${DEMO_PAPER_PDF}"`, 'cache-control': 'private, no-store' })
+          return res.end(asset.body)
+        },
+      })
+    })
+  }
+
+  async handleHttp(request) {
+    const response = new NodeResponse(request)
+    await this.api.handleRequest(nodeRequest(request), response)
+    return response.toResponse()
+  }
+
+  async fetch(request) {
+    if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return this.handleHttp(request)
+    let live
+    let client
+    try {
+      live = this.api.prepareLive(nodeRequest(request), () => client?.terminate())
+      const [browser, server] = Object.values(new WebSocketPair())
+      server.binaryType = 'arraybuffer'
+      server.accept()
+      client = acceptClientSocket(server, { maxPayload: 49152 })
+      live.start(client)
+      return new Response(null, { status: 101, webSocket: browser })
+    } catch (error) {
+      live?.release()
+      return error instanceof AppError
+        ? errorResponse(error.status, error.code, error.message)
+        : errorResponse(503, 'LIVE_UNAVAILABLE', 'Voice could not start. Please try again.')
+    }
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      const url = new URL(request.url)
+      const config = workerConfig(env)
+      if (url.origin !== config.publicOrigin) return errorResponse(403, 'HOST_DENIED', 'Open the shared Cly review link.')
+      if (!url.pathname.startsWith(PREFIX + '/') && url.pathname !== PREFIX) {
+        if (!['GET', 'HEAD'].includes(request.method)) return errorResponse(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+        if (!env.ASSETS) return errorResponse(503, 'ASSETS_UNAVAILABLE', 'The review interface is temporarily unavailable.')
+        return withHeaders(await env.ASSETS.fetch(request), SECURITY_HEADERS)
+      }
+      if (request.method === 'GET' && url.pathname === `${PREFIX}/health`) {
+        return Response.json(publicConfig(config), { headers: { 'cache-control': 'no-store' } })
+      }
+      const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
+      if ((request.method === 'POST' || upgrade) && request.headers.get('origin') !== config.publicOrigin) {
+        return errorResponse(403, 'ORIGIN_DENIED', 'Open Cly from the shared review page.')
+      }
+      let reviewer = readReviewerCookie(request)
+      const login = request.method === 'POST' && url.pathname === `${PREFIX}/review/login`
+      if (!reviewer && login) {
+        if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) return errorResponse(415, 'JSON_REQUIRED', 'Send a JSON request.')
+        if (Number(request.headers.get('content-length')) > 2048) return errorResponse(413, 'REQUEST_TOO_LARGE', 'The display name is too long.')
+        reviewer = randomBytes(32).toString('base64url')
+      }
+      if (!reviewer) {
+        return request.method === 'GET' && url.pathname === `${PREFIX}/session`
+          ? Response.json({ authenticated: false, mode: 'demo', provider: 'gemini' }, { headers: { 'cache-control': 'no-store' } })
+          : errorResponse(401, 'SIGN_IN_REQUIRED', 'Start your own review session before continuing.')
+      }
+      const stub = env.REVIEWERS.getByName(reviewer)
+      if (upgrade) return await stub.fetch(request)
+      let response = await stub.handleHttp(request)
+      if (login && response.ok) response = withHeaders(response, [['set-cookie', reviewerCookie(reviewer)]])
+      if (request.method === 'POST' && url.pathname === `${PREFIX}/logout` && response.ok) response = withHeaders(response, [['set-cookie', reviewerCookie('', 0)]])
+      return response
+    } catch {
+      // Never log request content, cookies or provider details.
+      console.error(JSON.stringify({ event: 'cly_review_request_failed' }))
+      return errorResponse(500, 'INTERNAL_ERROR', 'Cly could not complete this request. Please try again.')
+    }
+  },
+}

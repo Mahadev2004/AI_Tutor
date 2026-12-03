@@ -1,12 +1,15 @@
 {
-  // Configuration of the deployed `cly` review Worker (version 1.6.3), as live on
-  // https://cly.clymber-lab.workers.dev. The Worker entry file itself (the code that
-  // exports `ClyReviewer` and the default fetch handler) is not in this repository yet;
-  // see ../README.md for the change that entry needs.
+  // The `cly` review (testing) Worker at https://cly.clymber-lab.workers.dev.
+  // Built from this repository: the Worker entry is src/worker.mjs and it runs the same tutor
+  // API as the Node service (server/api.mjs). Deploy from the repository root after
+  // `npm run build:worker`:
+  //   npx wrangler deploy -c cloudflare/cly-worker/wrangler.jsonc
   "name": "cly",
-  "main": "worker.js",
+  "main": "src/worker.mjs",
   "compatibility_date": "2026-12-02",
   "compatibility_flags": ["nodejs_compat"],
+  // live.mjs imports the `ws` package; on Workers it uses the Workers WebSocket wrapper instead.
+  "alias": { "ws": "./src/ws-shim.mjs" },
   "assets": {
     "directory": "../../dist",
     "binding": "ASSETS",
@@ -16,12 +19,12 @@
   "vars": {
     "CLY_PUBLIC_ORIGIN": "https://cly.clymber-lab.workers.dev"
   },
-  // GEMINI_API_KEY is a secret: npx wrangler secret put GEMINI_API_KEY
+  // GEMINI_API_KEY is a secret: npx wrangler secret put GEMINI_API_KEY -c cloudflare/cly-worker/wrangler.jsonc
   "durable_objects": {
     "bindings": [{ "name": "REVIEWERS", "class_name": "ClyReviewer" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClyReviewer"] }],
-  // All Gemini calls (text and Live) must go through this binding. See ../README.md.
+  // All Gemini calls (text and Live) go through this binding. See ../README.md.
   "services": [{ "binding": "GEMINI_EGRESS", "service": "cly-gemini-egress" }],
   "observability": { "enabled": true }
 }

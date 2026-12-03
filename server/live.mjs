@@ -4,7 +4,7 @@ import { normalizeMath, MATH_LIMITS } from './math.mjs';
 import { normalizeDashboardToolFacts } from './dashboard.mjs';
 import { assessTutorMessage } from './conduct.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
-import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, VISUAL_LIMITS, checkVisual, logVisual, visualFence } from './visuals.mjs';
+import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker } from './visuals.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -285,7 +285,8 @@ export function attachLiveSession(client, options) {
   // display call can arrive across several captions, including inside a TeX command.
   let assistantRawText = '';
   let assistantMath = [];
-  let assistantVisuals = 0;
+  // A focus step can point at a figure from this session or from the saved conversation.
+  const visuals = visualTracker(lastGeometryIn(Array.isArray(history) ? history.map(item => item?.text) : []));
   let cancelledAssistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
@@ -339,7 +340,7 @@ export function attachLiveSession(client, options) {
 
   async function flushTranscripts(interrupted = false) {
     const user = userText; const assistant = assistantRawText; const math = assistantMath; const cancelledMath = cancelledAssistantMath;
-    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = []; assistantVisuals = 0;
+    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = []; visuals.reset();
     // Save the learner before the answer even when captions arrived out of order.
     if (user) await persist('USER', user, false);
     if (assistant || math.length) await persist('ASSISTANT', assistant, interrupted, math, cancelledMath);
@@ -428,12 +429,10 @@ export function attachLiveSession(client, options) {
           if (discardAssistant) throw new Error('interrupted');
           // Typed fields since 1.9.2; a single JSON string ("visual") is still accepted.
           spec = typeof args.visual === 'string' ? JSON.parse(args.visual) : args;
-          if (assistantVisuals >= VISUAL_LIMITS.perReply) throw new Error('too_many');
-          const checked = checkVisual(spec, visualQuestion);
+          const checked = visuals.check(spec, visualQuestion);
           if (!checked.visual) throw new Error(checked.reason);
           const visual = checked.visual;
-          assistantVisuals += 1;
-          logVisual('voice', 'shown', { type: visual.type });
+          logVisual('voice', 'shown', { type: spec.type });
           // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
           outputActive = true;

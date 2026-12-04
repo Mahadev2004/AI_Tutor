@@ -157,7 +157,7 @@ export function protectMath(content: string) {
  */
 const mathOperand = /(?:\d+(?:\.\d+)?[a-zA-Z]?|[a-zA-Z])(?:\s+(?:squared|cubed)|\s*\^\s*\d+)?/.source
 const mathOperator = /(?:\s+(?:minus|plus|times|multiplied by|divided by|over|equals|is equal to|equal to)\s+|\s*[=+−×÷≤≥≠]\s*|\s*-\s*(?=[a-zA-Z](?![\p{L}\p{N}_])))/u.source
-const expression = new RegExp(/(?<![\p{L}\p{N}_\\])/u.source + mathOperand + '(?:' + mathOperator + mathOperand + ')+' + /(?![\p{L}\p{N}_])/u.source, 'giu')
+const expression = new RegExp(/(?<![\p{L}\p{N}_\\.,/^*])/u.source + mathOperand + '(?:' + mathOperator + mathOperand + ')+' + /(?![\p{L}\p{N}_/^*]|\.\d|,\d)/u.source, 'giu')
 const fragment = /^(?:[a-zA-Z]|\d+(?:\.\d+)?[a-zA-Z]?|[=+−×÷≤≥≠-]|minus|plus|times|equals)$/i
 
 function symbolic(value: string) {
@@ -189,7 +189,7 @@ function formatPlainMath(text: string, final: boolean) {
     else output.push(...run)
     i = end
   }
-  return output.join('\n').replace(expression, wrapExpression)
+  return output.map(line => rawMath(line) || /\\/.test(line) ? line : line.replace(expression, wrapExpression)).join('\n')
 }
 export function formatMathProse(content: string, final = true) {
   // Also keep unfinished code fences literal. Complete visual/code blocks

@@ -158,3 +158,9 @@ test('formatting preserves existing LaTeX, visual JSON, code and ordinary prose'
   assert.equal(equations(markdown(fence+'js\nconst text = "y minus x";\n'+fence)), 0)
   assert.equal(equations(markdown('The price is $5 to $10.')), 0)
 })
+
+
+test('existing complete fraction equations and complex numeric expressions are not partially rewritten', () => {
+  assert.equal(equations(markdown('1/6 + 1/3 = 1/2')), 1)
+  assert.equal((markdown('1/6 + 1/3 = 1/2').match(/<mfrac>/g) ?? []).length, 3)
+})

@@ -43,17 +43,11 @@ export function ClyGuidedStage({steps,index,voiceActive,paused,finished,pause,re
     }catch{stopReplay()}
   }
   if(!selected)return null
-  const label=figure?.caption??equation?.caption??'Follow Cly’s explanation'
+  const label=(figure && 'caption' in figure ? figure.caption : undefined)??equation?.caption??'Follow Cly’s explanation'
   return <section aria-label="Guided visual stage" className="shrink-0 min-w-0 border-y border-line bg-paper px-3 py-2" style={{maxHeight:expanded?'66%':'44%',display:'flex',flexDirection:'column'}}>
-    <div className="flex flex-wrap items-center justify-between gap-1 text-xs"><span className="font-semibold text-ink">Guided visual · {current+1}/{steps.length}</span><div className="flex gap-2"><button type="button" className="text-indigo" onClick={()=>{setPinned(!pinned);onPinnedChange(!pinned)}}>{pinned?'Unpin':'Pin'}</button>{pinned?<button type="button" className="text-indigo" onClick={()=>setExpanded(v=>!v)}>{expanded?'Shrink':'Expand'}</button>:null}</div></div>
+    <div className="flex flex-wrap items-center justify-between gap-1 text-xs"><span className="font-semibold text-ink">Teaching board</span><div className="flex gap-2"><button type="button" className="text-indigo" onClick={()=>{setPinned(!pinned);onPinnedChange(!pinned)}}>{pinned?'Unpin':'Pin'}</button>{pinned?<button type="button" className="text-indigo" onClick={()=>setExpanded(v=>!v)}>{expanded?'Shrink':'Expand'}</button>:null}</div></div>
     {pinned?<><div className="min-h-0 overflow-auto overscroll-contain" aria-label={label}>{figure?<ClyVisual visual={figure} onAsk={onAsk}/>:null}</div>{equation?<div className="shrink-0 max-h-[40%] overflow-auto rounded-lg bg-indigo-tint p-2 ring-1 ring-indigo/30"><ClyMathText text={"\\["+equation.latex+"\\]"} />{equation.caption?<p className="text-xs text-ink-2">{equation.caption}</p>:null}</div>:null}<div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px]">
-    {voiceActive?<button type="button" className="cly-chip !py-1 !text-xs" disabled={finished} onClick={paused?resume:pause}>{paused?'Resume':'Pause'}</button>:<>
-      <button type="button" className="cly-chip !py-1 !text-xs" disabled={current===0||replaying} onClick={()=>setReview(current-1)}>Previous</button>
-      <button type="button" className="cly-chip !py-1 !text-xs" disabled={current>=steps.length-1||replaying} onClick={()=>setReview(current+1)}>Next</button>
-      <button type="button" className="cly-chip !py-1 !text-xs" disabled={!canReplay||!selected.buffers.length||replaying} onClick={()=>void replay(false)}>Replay step</button>
-      <button type="button" className="cly-chip !py-1 !text-xs" disabled={!canReplay||replaying} onClick={()=>void replay(true)}>Replay all</button>
-      {replaying?<button type="button" className="text-indigo" onClick={stopReplay}>Stop replay</button>:null}
-    </>}
-    </div>{voiceActive?<p className="text-center text-[10px] text-ink-muted">{paused?'Paused briefly; resumes automatically to protect the live connection.':'Tap a highlighted part to ask about it. End voice to review or replay steps.'}</p>:null}</>:<p className="text-xs text-ink-muted">Visual hidden. Pin to follow the explanation.</p>}
+    {!voiceActive?<><button type="button" className="cly-chip !py-1 !text-xs" disabled={current===0} onClick={()=>setReview(current-1)}>Previous step</button><button type="button" className="cly-chip !py-1 !text-xs" disabled={current>=steps.length-1} onClick={()=>setReview(current+1)}>Next step</button></>:null}
+    </div>{voiceActive?<p className="text-center text-[10px] text-ink-muted">{paused?'Paused briefly; resumes automatically to protect the live connection.':'Tap a highlighted part to ask about it. Speak to ask a follow-up.'}</p>:null}</>:<p className="text-xs text-ink-muted">Visual hidden. Pin to follow the explanation.</p>}
   </section>
 }

@@ -20,3 +20,5 @@ test('recognize exact stop controls without intercepting ordinary academic phras
  for(const s of ['Stop.','Stop stop','Please stop','Wait','Ruk jao','Bas karo','रुक जाओ।','बस','स्टॉप'])assert.equal(isStopCommand(s),true,s)
  for(const s of ['How does the train stop?','Stop at the second step and explain why','What is the stopping distance?','बस का किराया','five','No'])assert.equal(isStopCommand(s),false,s)
 })
+
+test('stop and observed foreign-caption controls remain narrow',()=>{assert.equal(isStopCommand('Chup'),true);assert.equal(isStopCommand('चुप हो जाओ'),true);assert.equal(isStopCommand('Explain chup in Hindi'),false)})

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { publicConfig, VOICES } from './public-config.mjs'
+import { publicConfig, VOICES, DEFAULT_VOICE } from './public-config.mjs'
 import { createMemoryVoiceTickets, sessionHash } from './voice-tickets.mjs'
 import { verifySiteToken, readCookie, sessionCookie } from './auth.mjs'
 import { generateText, ProviderError } from './provider.mjs'
@@ -52,7 +52,7 @@ function resolvePreferences(body, config, profile, { tone } = {}) {
   const savedVoice = saved?.voice && saved.voice !== 'auto' ? saved.voice : undefined
   const style = teachingStyle(body.teachingStyle ?? tone ?? 'soft', config)
   const selectedLanguage = language(body.language ?? saved?.language)
-  const voice = body.voice ?? savedVoice ?? body.fallbackVoice ?? config.voiceName ?? 'Charon'
+  const voice = body.voice ?? savedVoice ?? body.fallbackVoice ?? config.voiceName ?? DEFAULT_VOICE
   return { selectedLanguage, style, voice }
 }
 export function json(res, status, data) {

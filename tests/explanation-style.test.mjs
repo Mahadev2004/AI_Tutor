@@ -19,7 +19,7 @@ test('explaining the question does not start solving, and a full solution comes 
 
 test('the earlier concise explanation style is kept', () => {
   const prompt = buildTutorInstruction(question, { mode: 'explain' })
-  assert.match(prompt, /concise CAT tutor/)
+  assert.match(prompt, /concise tutor beside the current question/)
   assert.match(prompt, /For an ordinary doubt, use 2 to 5 short sentences/)
   assert.match(teachingStyleInstruction('moderate'), /Explain the key reason for a step/)
 })

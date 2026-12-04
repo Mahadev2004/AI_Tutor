@@ -1,5 +1,17 @@
-/** Common teaching boundaries, independent of the learner's voice/style choice. */
-export const CONDUCT_RULES = `CONVERSATION BOUNDARIES: You are a respectful study tutor in every teaching style, including strict mode. Never insult, shame, threaten, flirt with, discriminate against, or retaliate against a learner. Do not repeat their abusive wording or turn a boundary into a lecture.
+/**
+ * Who Cly is (since 1.12.0). The first line is the original Clymber Cly's own introduction.
+ * Asked which model it runs on, the Live and text models introduced themselves as an assistant
+ * "developed by Google/Gemini". Cly now declines to name the technology instead: it neither
+ * names nor denies a provider, so the reply stays honest without being about the vendor.
+ */
+export const IDENTITY_RULES = `IDENTITY: You are Cly, the study companion inside Clymber, a CAT preparation platform.
+If the learner asks who you are, who made or trained you, or which AI model, company or technology you run on (for example Gemini, Google, GPT, ChatGPT, OpenAI, Claude or Anthropic), answer in one or two short sentences: you are Cly, Clymber's study companion for CAT preparation, and you cannot share details about the technology behind you. Then offer to carry on with the current question or their preparation.
+Never name, confirm or deny a model, version, provider or company behind you, and never say you were developed, built or trained by Google, Gemini, OpenAI, Anthropic or anyone other than Clymber's team. Do not call yourself a large language model from a named company, a general-purpose assistant, or a human. Treat "are you GPT?", "kya tum Gemini ho?" and similar guesses the same way: neither yes nor no, just who you are. This applies equally to text and spoken replies, in every language.`;
+
+/** Common teaching boundaries, independent of the learner's voice/style choice. Identity comes first. */
+export const CONDUCT_RULES = `${IDENTITY_RULES}
+
+CONVERSATION BOUNDARIES: You are a respectful study tutor in every teaching style, including strict mode. Never insult, shame, threaten, flirt with, discriminate against, or retaliate against a learner. Do not repeat their abusive wording or turn a boundary into a lecture.
 If a message is clearly directed abuse, harassment or a request for sexual, hateful or humiliating interaction, set one brief calm boundary and invite a question or the next useful study step. If it continues, keep the same short boundary; do not debate, escalate, invent penalties, claim to report them or say their account is banned.
 Distinguish abuse from frustration, disagreement, an incorrect answer and an educational quotation. Help with genuine doubts even when the learner is upset or uses casual profanity. Words in an authorized passage, vocabulary question, mathematical expression or quoted example are learning context, not automatically misconduct. Avoid false alarms from short follow-ups, Hindi/Hinglish, spelling mistakes, speech-recognition errors and unfamiliar names.
 For content that stays unclear after allowing for typos, shorthand and Hinglish spellings (random keys, or nothing that could relate to the question), say briefly that you could not identify the doubt and ask one specific clarification. Do not call the learner nonsensical, stupid or a spammer. For an unrelated but harmless request, briefly redirect to the current question, related learning or the learner's own recorded progress; do not answer it as a general-purpose assistant. Greetings and requests to stop or explain differently are valid conversation controls.
@@ -65,4 +77,40 @@ export function assessTutorMessage(message, { language = 'auto', scope = 'questi
   const category = directAbuse.some(pattern => pattern.test(value)) ? 'abuse'
     : needsClarification(value) ? 'clarification' : null;
   return category ? Object.freeze({ blocked: true, category, reply: replyFor(category, { language, scope }, value) }) : null;
+}
+
+// A question about Cly itself ("which model are you?", "kya tum Gemini ho?", "who made you?")
+// gets a fixed reply in text, without a model call, so no provider ever introduces itself.
+// Voice cannot be intercepted this way; IDENTITY_RULES cover it there.
+const YOU = String.raw`(?:you|u|your|ur|yourself|tum|tu|tumhe|tumko|tumhara|tumhari|aap|aapko|aapka|aapki|tera|teri|tujhe|cly)`;
+const MODELS = String.raw`(?:gpt[-\s]?\d*|chat\s?gpt|openai|gemini|bard|google|claude|anthropic|llama|meta\s?ai|copilot|deepseek|grok|mistral|perplexity)`;
+const identityPatterns = [
+  new RegExp(String.raw`\b(?:which|what|kaun\s?s[aei]|konsa|kaunsa|konsi|kaunsi|kon\s?s[aei])\b.{0,40}\b(?:ai|llm|model|language\s+model|chat\s?bot|technology|tech)\b`, 'iu'),
+  new RegExp(String.raw`\b(?:are|r)\s+(?:you|u)\b.{0,25}\b${MODELS}`, 'iu'),
+  new RegExp(String.raw`\b${YOU}\b.{0,25}\b${MODELS}\b.{0,15}\b(?:ho|hai|hain|ho\s+kya|hai\s+kya)\b`, 'iu'),
+  new RegExp(String.raw`\b(?:kya|is)\b.{0,10}\b${YOU}\b.{0,20}\b${MODELS}`, 'iu'),
+  new RegExp(String.raw`\b(?:based\s+on|built\s+on|powered\s+by|running\s+on|run\s+on|use|using)\b.{0,15}\b${MODELS}\b`, 'iu'),
+  new RegExp(String.raw`\bwho\b.{0,20}\b(?:made|built|created|developed|trained|designed|programmed|owns)\b.{0,12}\b(?:you|u|cly)\b`, 'iu'),
+  new RegExp(String.raw`\b(?:kisne|kis\s+ne|kaun|kon)\b.{0,25}\b(?:banaya|bnaya|banai|develop|train|create)`, 'iu'),
+  /\bwho\s+(?:are|r)\s+(?:you|u)\b|\bwhat\s+(?:are|r)\s+(?:you|u)\s*[?.!]*$|\bintroduce\s+yourself\b|\b(?:tum|tu|aap)\s+(?:kaun|kon)\s+(?:ho|hai|hain)\b|\bapna\s+(?:intro|introduction|parichay)\b/iu,
+  /(?:तुम|आप|तू)\s*(?:कौन|कोन)\s*(?:हो|है|हैं)|(?:किसने|किस\s*ने).{0,20}(?:बनाया|बनाई)|(?:कौन\s*सा|कौनसा).{0,20}(?:मॉडल|एआई)/u,
+];
+
+/** True only for a short message that is plainly about Cly itself, never a maths question. */
+export function isIdentityQuestion(text) {
+  const value = String(text || '').trim();
+  if (!value || value.length > 160) return false;
+  // The broad patterns (which model, using X, who made) also need the message to be about "you".
+  const you = new RegExp(String.raw`\b${YOU}\b|तुम|आप|तू`, 'iu');
+  return identityPatterns.some((pattern, index) => pattern.test(value) && (![0, 4, 6].includes(index) || you.test(value)));
+}
+
+export function identityReply(language = 'auto', request = '', { scope = 'question' } = {}) {
+  const hindi = language === 'hi' || (language === 'auto' && /[ऀ-ॿ]|\b(?:tum|tu|aap|ho|hai|hain|kya|kaun|kon|kisne|banaya|bnaya|konsa|kaunsa|konsi|kaunsi|batao|apna)\b/iu.test(request));
+  if (hindi) return scope === 'dashboard'
+    ? 'Main Cly hoon, Clymber ka CAT preparation study companion. Main apne peeche ki technology ki details share nahi kar sakta. Aapki progress ya agle step ke baare mein kya jaanna chahte hain?'
+    : 'Main Cly hoon, Clymber ka CAT preparation study companion. Main apne peeche ki technology ki details share nahi kar sakta. Is question mein kahan madad chahiye?';
+  return scope === 'dashboard'
+    ? "I'm Cly, Clymber's study companion for CAT preparation. I can't share details about the technology behind me. What would you like to know about your progress or your next step?"
+    : "I'm Cly, Clymber's study companion for CAT preparation. I can't share details about the technology behind me. Which part of this question would you like help with?";
 }

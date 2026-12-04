@@ -1,7 +1,7 @@
 import { TEACHING_STYLES } from './teaching-style.mjs'
 
 /** Runtime-neutral constants shared by the Node service and the Cloudflare Worker. */
-export const VERSION = '1.12.0'
+export const VERSION = '1.12.1'
 export const VOICES = Object.freeze(['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr', 'Achernar'])
 
 /** The health response. It never contains the API key or any secret. */

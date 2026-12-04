@@ -18,7 +18,8 @@ test('invalid PCM rates, lengths and payloads are rejected', () => {
 test('playback queue uses actual current time and rejects excessive backlog', () => {
   assert.equal(nextPlaybackTime(10, 8, 1), 10)
   assert.equal(nextPlaybackTime(10, 12, 1), 12)
-  assert.throws(() => nextPlaybackTime(0, 25, 6))
+  assert.equal(nextPlaybackTime(0, 25, 6),25)
+  assert.throws(() => nextPlaybackTime(0, 175, 6))
   assert.throws(() => nextPlaybackTime(0, 0, NaN))
 })
 test('voice tickets remain same-origin and on the authorized websocket path', () => {

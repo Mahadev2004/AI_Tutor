@@ -67,6 +67,7 @@ export function parseClientMessage(raw, isBinary = false) {
   if (!plainObject(value)) throw new LiveInputError();
   if (value.type === 'stop' && exactKeys(value, ['type'])) return { type: 'stop' };
   if(value.type==='stop_reply'&&exactKeys(value,['type']))return {type:'stop_reply'};
+  if(value.type==='voice_diagnostic'&&exactKeys(value,['type','code','queuedMs'])&&['playback_backlog','invalid_audio','playback_exception','tab_hidden'].includes(value.code)&&Number.isSafeInteger(value.queuedMs)&&value.queuedMs>=0&&value.queuedMs<=180000)return {type:'voice_diagnostic',code:value.code,queuedMs:value.queuedMs};
   if (value.type === 'question_activity' && exactKeys(value, ['type', 'activeSeconds']) && validActiveSeconds(value.activeSeconds)) return { type: 'question_activity', activeSeconds: value.activeSeconds };
   if (value.type === 'text' && exactKeys(value, ['type', 'text']) && typeof value.text === 'string') {
     const text = value.text.trim();
@@ -296,6 +297,7 @@ export function attachLiveSession(client, options) {
     getTeachingTone, initialActiveSeconds, onTranscript, onDone, upstreamFactory = (url, config) => new WebSocket(url, config),
   } = options;
   let upstream;
+  const startedAt=Date.now();let readyAt=null;let usageReports=0;let diagnosticCount=0;
   let closing = false;
   let closed = false;
   let ready = false;
@@ -443,6 +445,7 @@ export function attachLiveSession(client, options) {
     if (finishPromise) return finishPromise;
     closing = true;
     ready = false;
+    try{console.info(JSON.stringify({event:'cly_voice_end',model,reason,errorCode:error?.code,elapsedMs:Date.now()-startedAt,readyMs:readyAt===null?0:Date.now()-readyAt,usageReports}))}catch{}
     clearTimeout(setupTimer); clearTimeout(sessionTimer);
     if (error) sendClient({ type: 'error', ...error });
     sendClient({ type: 'interrupted' });
@@ -630,7 +633,8 @@ export function attachLiveSession(client, options) {
     if (event.usageMetadata) {
       const usage = event.usageMetadata;
       const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-      try { console.info(JSON.stringify({ event: 'cly_usage', surface: 'voice', promptTokens: count(usage.promptTokenCount), outputTokens: count(usage.responseTokenCount ?? usage.candidatesTokenCount), totalTokens: count(usage.totalTokenCount), cachedTokens: count(usage.cachedContentTokenCount) })) } catch {}
+      const details=value=>Array.isArray(value)?value.slice(0,12).flatMap(d=>['TEXT','AUDIO','IMAGE','VIDEO','DOCUMENT'].includes(d?.modality)&&count(d.tokenCount)!==undefined?[{modality:d.modality,tokens:d.tokenCount}]:[]):undefined;
+      try { console.info(JSON.stringify({ event: 'cly_usage', surface: 'voice', model, report:++usageReports, promptTokens: count(usage.promptTokenCount), outputTokens: count(usage.responseTokenCount ?? usage.candidatesTokenCount), totalTokens: count(usage.totalTokenCount), cachedTokens: count(usage.cachedContentTokenCount), thinkingTokens:count(usage.thoughtsTokenCount),toolUsePromptTokens:count(usage.toolUsePromptTokenCount),promptDetails:details(usage.promptTokensDetails),outputDetails:details(usage.responseTokensDetails??usage.candidatesTokensDetails),toolDetails:details(usage.toolUsePromptTokensDetails) })) } catch {}
     }
     if (Array.isArray(event.toolCallCancellation?.ids)) {
       const ids = event.toolCallCancellation.ids.filter(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,160}$/.test(id)).slice(0, 48);
@@ -646,7 +650,7 @@ export function attachLiveSession(client, options) {
       if (ready) { void finish('duplicate_setup', safeLiveError()); return; }
       clearTimeout(setupTimer);
       if (setupData.turns.length) sendUpstream({ clientContent: { turns: setupData.turns, turnComplete: true } });
-      ready = true;
+      ready = true;readyAt=Date.now();
       sendClient({ type: 'ready', model: setupData.setup.model.replace(/^models\//, ''), voice });
     }
     if (!ready && (event.serverContent || event.toolCall)) {
@@ -716,6 +720,7 @@ export function attachLiveSession(client, options) {
     catch { void finish('invalid_client_input', { code: 'LIVE_INVALID_INPUT', message: 'The voice message was not valid. Start voice again to continue.' }); return; }
     if (input.type === 'stop') { void finish('user_stop'); return; }
     if (!ready) { void finish('not_ready', { code: 'LIVE_NOT_READY', message: 'Wait until voice is connected before speaking or sending a message.' }); return; }
+    if(input.type==='voice_diagnostic'){if(diagnosticCount++<8)try{console.info(JSON.stringify({event:'cly_voice_client',code:input.code,queuedMs:input.queuedMs}))}catch{};return;}
     if(input.type==='stop_reply'){stopCurrentReply(true);return;}
     if (input.type === 'question_activity') {
       if (adaptiveTone) activeSeconds = input.activeSeconds;
@@ -810,7 +815,7 @@ export function attachLiveSession(client, options) {
       }
     });
     setupTimer = timer(() => { void finish('setup_timeout', { code: 'LIVE_SETUP_TIMEOUT', message: 'Gemini voice did not become ready in time. Check your key, model access and connection, then try again.' }); }, boundedDuration(options.setupTimeoutMs, 15000, 60000));
-    sessionTimer = timer(() => { void finish('session_limit'); }, boundedDuration(options.maxSessionMs, 180000, 600000));
+    sessionTimer = timer(() => { void finish('session_limit'); }, Math.min(180000,boundedDuration(options.maxSessionMs, 180000, 600000)));
   } catch {
     void finish('configuration_failed', { code: 'LIVE_CONFIGURATION', message: 'Voice could not start with the server configuration. Check the configured model and voice.' });
   }

@@ -454,6 +454,7 @@ export function attachLiveSession(client, options) {
           // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
           outputActive = true;
+          sendClient({ type: 'guided_cue', id: call.id, visual });
           publishAssistantTranscript();
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
         } catch (error) {
@@ -472,6 +473,7 @@ export function attachLiveSession(client, options) {
           if (next.length > MATH_LIMITS.items) throw new Error('Too many equations.');
           assistantMath = next;
           outputActive = true;
+          sendClient({ type: 'guided_cue', id: call.id, equation: next.at(-1) });
           sendClient({ type: 'math', ...next.at(-1) });
           // Replace any recovered copy now that the actual display tool owns it.
           if (assistantRawText) publishAssistantTranscript();

@@ -506,7 +506,7 @@ export function createTutorApi({
       const messages = store.listMessages(session.userId, item.conversationId)
       liveContext = {
         systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }),
-        visualQuestion: question,
+        visualQuestion: effectiveMode(question, item.mode) === 'hint' ? { ...question, mode: 'hint' } : question,
         ...(item.preferenceInputs?.teachingStyle === undefined ? {
           initialActiveSeconds: item.preferenceInputs?.activeSeconds,
           getTeachingTone: seconds => resolveQuestionTone(store, session.userId, question.id, seconds).style,

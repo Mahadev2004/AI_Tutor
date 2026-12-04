@@ -213,12 +213,40 @@ export function lastGeometryIn(texts) {
   return found
 }
 
+
+/** Stable addresses for every part of a normalized figure; focus cannot invent content. */
+export function visualTargetIds(v) {
+  switch(v?.type) {
+    case 'geometry': return [...v.points.map(p=>'point:'+p.id), ...v.segments.map(s=>'line:'+s.from+':'+s.to), ...v.circles.map((_,i)=>'circle:'+i)]
+    case 'steps': return v.steps.map((_,i)=>'step:'+i)
+    case 'number_line': return [...v.points.map((_,i)=>'point:'+i), ...v.ranges.map((_,i)=>'range:'+i)]
+    case 'venn': return [...v.sets.map((_,i)=>'set:'+i), ...v.regions.map((_,i)=>'region:'+i), ...(v.outside?['outside']:[])]
+    case 'bar_chart': return v.bars.map((_,i)=>'bar:'+i)
+    case 'table': return v.rows.flatMap((r,i)=>r.map((_,j)=>'cell:'+i+':'+j))
+    case 'arrangement': return v.items.map((_,i)=>'item:'+i)
+    case 'ratio': return v.groups.flatMap((g,i)=>g.parts.map((_,j)=>'part:'+i+':'+j))
+    case 'equation': return v.terms.map((_,i)=>'term:'+i)
+    case 'highlight': return ['quote']
+    default: return []
+  }
+}
+function guidedTargets(value, valid) {
+  if (value === undefined) return []
+  return [...new Set(list(value,0,24).map(id=>text(id,40,{required:true})))].filter(id=>valid.includes(id))
+}
+function decorateGuided(v, spec) {
+  const valid = visualTargetIds(v)
+  const targets = guidedTargets(spec.targets, valid)
+  const hiddenTargets = guidedTargets(spec.hide, valid)
+  return {...v, ...(targets.length?{focusTargets:targets}:{}), ...(hiddenTargets.length?{hiddenTargets}:{} )}
+}
+
 /** Validates one visual for this question; returns { visual } or { reason } (a short code, never content). */
 export function checkVisual(spec, question, context = {}) {
   try {
     if (!plain(spec)) return { reason: 'not_object' }
     if (!VISUAL_TYPES.includes(spec.type)) return { reason: 'unknown_type' }
-    const visual = NORMALIZERS[spec.type](spec, question, context)
+    const visual = decorateGuided(NORMALIZERS[spec.type](spec, question, context), spec)
     const title = caption(spec.caption)
     return { visual: title && spec.type !== 'highlight' && spec.type !== 'focus' ? { ...visual, caption: title } : visual }
   } catch (error) { return { reason: String(error?.message || 'invalid').slice(0, 60) } }
@@ -234,16 +262,25 @@ export function normalizeVisual(spec, question, context) {
  * later focus step points at. `geometry` may start from an earlier reply.
  */
 export function visualTracker(geometry = null) {
-  const state = { geometry, figures: 0, focuses: 0 }
+  const state = { geometry, last: null, figures: 0, focuses: 0 }
   return {
     get geometry() { return state.geometry },
     reset() { state.figures = 0; state.focuses = 0 },
     check(spec, question) {
       const focus = spec?.type === 'focus'
       if (focus ? state.focuses >= VISUAL_LIMITS.focusPerReply : state.figures >= VISUAL_LIMITS.perReply) return { reason: 'too_many' }
-      const checked = checkVisual(spec, question, { geometry: state.geometry })
+      let checked
+      if (focus && Array.isArray(spec.targets) && spec.targets.length && state.last) {
+        const valid = visualTargetIds(state.last)
+        let targets, reveal
+        try { targets = guidedTargets(spec.targets, valid); reveal = guidedTargets(spec.reveal, valid) } catch { return {reason:'invalid_targets'} }
+        if (!targets.length) return {reason:'unknown_focus_target'}
+        const hiddenTargets = (state.last.hiddenTargets || []).filter(id=>!targets.includes(id)&&!reveal.includes(id))
+        checked = {visual:{...state.last, focusTargets:targets, hiddenTargets, ...(caption(spec.note ?? spec.caption)?{caption:caption(spec.note ?? spec.caption)}:{})}}
+      } else checked = checkVisual(spec, question, { geometry: state.geometry })
       if (!checked.visual) return checked
       if (focus) state.focuses += 1; else state.figures += 1
+      state.last = checked.visual
       if (checked.visual.type === 'geometry' && !checked.visual.focus) state.geometry = { points: checked.visual.points, segments: checked.visual.segments, circles: checked.visual.circles }
       return checked
     },
@@ -320,7 +357,7 @@ const VOICE_FIELDS = `show_visual fields by type:
 - ratio: groups (label, parts each label and nonnegative value), unit.
 - equation: terms (label and active boolean, literal mathematical fragments).
 - focus: segments (each from, to: the sides this step uses), points (each id), note (what this step does, one short line). It redraws the last figure with those highlighted.
-Every type may have a short caption.`
+Every type may have a short caption. For guided delivery, targets is an array of exact element IDs to highlight. Use type focus with targets and optional reveal to update the last visual without drawing another. IDs: geometry point:A, line:A:B, circle:0; steps step:0; number line point:0 or range:0; venn set:0 or region:0 or outside; bar bar:0; table cell:0:1; arrangement item:0; ratio part:0:1; equation term:0; highlight quote. Indices are zero-based. A base visual may use hide for answer elements to reveal progressively (never hide given data). Call focus immediately BEFORE speaking the corresponding step, one short phrase or step per focus. Do not call future focus steps in a batch. Explicit diagram requests require a spoken explanation as well.`
 
 const STRING = { type: 'STRING' }
 const NUMBER = { type: 'NUMBER' }
@@ -339,6 +376,7 @@ export const SHOW_VISUAL_DECLARATION = Object.freeze({
       caption: STRING,
       target: { type: 'STRING', enum: ['question', 'passage', 'option'] },
       option: STRING, quote: STRING, note: STRING,
+      targets: array(STRING), hide: array(STRING), reveal: array(STRING),
       steps: array(STRING),
       min: NUMBER, max: NUMBER,
       points: array(object({ id: STRING, label: STRING, value: NUMBER, x: NUMBER, y: NUMBER })),

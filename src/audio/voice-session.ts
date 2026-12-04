@@ -132,6 +132,13 @@ export class ClyVoiceSession {
     }
   }
 
+  reportActivity(activeSeconds: number) {
+    const live = this.live
+    if (!live?.ready || live.socket?.readyState !== 1 || !Number.isSafeInteger(activeSeconds) || activeSeconds < 0 || activeSeconds > 21600) return
+    // Best-effort presentation metadata, never stop voice if it cannot be delivered.
+    try { live.socket.send(JSON.stringify({ type: 'question_activity', activeSeconds })) } catch {}
+  }
+
   sendText(text: string): boolean {
     const live = this.live
     if (!live?.ready || live.socket?.readyState !== 1 || !text.trim() || text.length > 2000) return false

@@ -8,7 +8,7 @@ import { attachLiveSession } from './live.mjs'
 import { loadDemoCurriculum } from './curriculum.mjs'
 import { buildDashboardOverview, buildDashboardInstruction, dashboardProgressForTool } from './dashboard.mjs'
 import { normalizeTeachingStyle } from './teaching-style.mjs'
-import { questionTone } from './tone.mjs'
+import { resolveQuestionTone, validActiveSeconds } from './tone.mjs'
 import { assessTutorMessage } from './conduct.mjs'
 import { latestExplanationFeedback } from './personalization.mjs'
 
@@ -31,7 +31,7 @@ function teachingStyle(value, config) {
   catch { throw new AppError(400, 'INVALID_TEACHING_STYLE', 'Choose strict, moderate or soft teaching style.') }
 }
 function preferenceInputs(body) {
-  return Object.fromEntries(['language', 'teachingStyle', 'voice', 'fallbackTeachingStyle', 'fallbackVoice']
+  return Object.fromEntries(['language', 'teachingStyle', 'voice', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds']
     .filter(key => body[key] !== undefined).map(key => [key, body[key]]))
 }
 /**
@@ -41,6 +41,7 @@ function preferenceInputs(body) {
  * follows the tone: one voice for the whole solution (an explicit or saved voice, else the site's).
  */
 function resolvePreferences(body, config, profile, { tone } = {}) {
+  if (body.activeSeconds !== undefined && !validActiveSeconds(body.activeSeconds)) throw new AppError(400, 'INVALID_INPUT', 'Invalid active question time.')
   // Validate even an unused fallback. Browser data may only select fixed enums;
   // it cannot supply another learner's identity or a free-text memory prompt.
   language(body.language)
@@ -386,12 +387,12 @@ export function createTutorApi({
       return json(res, 200, store.setMessageFeedback(session.userId, value.id, messageId, body.rating))
     }
     if (match[2] === 'retry') {
-      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
+      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds'])
       const messageId = string(body.messageId, 128, 'Message identifier')
       const clientTurnId = string(body.clientTurnId, 100, 'Retry identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid retry identifier.')
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
-      const { selectedLanguage, style } = resolvePreferences(body, config, learnerProfile, { tone: questionTone(store, session.userId, question.id).style })
+      const { selectedLanguage, style } = resolvePreferences(body, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, body.activeSeconds).style })
       const replay = store.getReplyRetry(session.userId, value.id, clientTurnId)
       if (replay) {
         if (replay.messageId !== messageId) throw new AppError(400, 'INVALID_INPUT', 'Retry identifier already used for another reply.')
@@ -424,13 +425,13 @@ export function createTutorApi({
       }
     }
     if (match[2] === 'turns') {
-      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
+      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds'])
       const message = string(body.message, 2000, 'Message')
       const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
       const requestedMode = mode(body.mode)
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
-      const { selectedLanguage, style } = resolvePreferences(body, config, learnerProfile, { tone: questionTone(store, session.userId, question.id).style })
+      const { selectedLanguage, style } = resolvePreferences(body, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, body.activeSeconds).style })
       if (body.intent !== undefined && !['ask', 'summary'].includes(body.intent)) throw new AppError(400, 'INVALID_INPUT', 'Invalid request intent.')
       if (store.getTurnResult(session.userId, value.id, clientTurnId)) return json(res, 200, view(session.userId, value))
       available(session.userId); rate(`turn:${session.userId}`, 30)
@@ -456,10 +457,10 @@ export function createTutorApi({
       }
     }
     if (match[2] === 'voice-ticket') {
-      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice'])
+      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds'])
       const selectedMode = mode(body.mode)
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
-      const { selectedLanguage, style, voice } = resolvePreferences(body, config, learnerProfile, { tone: questionTone(store, session.userId, question.id).style })
+      const { selectedLanguage, style, voice } = resolvePreferences(body, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, body.activeSeconds).style })
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved references. Set CLY_PROVIDER=gemini and a Gemini API key to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', keyMissingMessage)
@@ -501,11 +502,15 @@ export function createTutorApi({
       const { question } = conversation(session.userId, item.conversationId)
       questionAccess(session, question.id)
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
-      settings = resolvePreferences(item.preferenceInputs || {}, config, learnerProfile, { tone: questionTone(store, session.userId, question.id).style })
+      settings = resolvePreferences(item.preferenceInputs || {}, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, item.preferenceInputs?.activeSeconds).style })
       const messages = store.listMessages(session.userId, item.conversationId)
       liveContext = {
         systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }),
         visualQuestion: question,
+        ...(item.preferenceInputs?.teachingStyle === undefined ? {
+          initialActiveSeconds: item.preferenceInputs?.activeSeconds,
+          getTeachingTone: seconds => resolveQuestionTone(store, session.userId, question.id, seconds).style,
+        } : {}),
         history: boundedHistory(messages, { hint: effectiveMode(question, item.mode) === 'hint' }),
         getProgress: () => store.getProgress(session.userId),
         onTranscript: record => store.appendMessage(session.userId, item.conversationId, {

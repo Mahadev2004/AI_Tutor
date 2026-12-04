@@ -1,4 +1,5 @@
 import { GuidedTimeline } from './guided-timeline'
+import { NearVoiceGate } from './near-voice-gate'
 import { decodePcm16, encodePcm16, MAX_INPUT_BACKLOG, MAX_SKIPPED_CHUNKS, nextPlaybackTime, voiceSocketUrl } from './pcm'
 
 export type VoiceState = 'idle' | 'starting' | 'listening' | 'thinking' | 'speaking' | 'ending'
@@ -17,7 +18,7 @@ type Runtime = {
 }
 type Resources = { stream: MediaStream | null; input: AudioContext | null; output: AudioContext | null; source: MediaStreamAudioSourceNode | null; worklet: AudioWorkletNode | null; micMeter: AnalyserNode | null; replyMeter: AnalyserNode | null; socket: WebSocket | null; sources: Set<AudioBufferSourceNode>; nextPlayAt: number; frame: number; ready: boolean; timeout: ReturnType<typeof setTimeout> | null; unwatch: (() => void) | null; skipped: number }
 const runtime: Runtime = {
-  getMedia: () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
+  getMedia: () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false } }),
   context: rate => new AudioContext(rate ? { sampleRate: rate } : undefined),
   worklet: context => new AudioWorkletNode(context, 'cly-pcm16', { processorOptions: { targetRate: 16000, chunkSamples: 1600 } }),
   socket: url => new WebSocket(url), pageUrl: () => window.location.href,
@@ -40,11 +41,15 @@ export class ClyVoiceSession {
   guided = new GuidedTimeline(event => this.callbacks.onEvent(event))
   private pauseTimer: ReturnType<typeof setTimeout> | null = null
   paused = false
+  private micGate = new NearVoiceGate()
+  private micOverrideUntil = 0
   constructor(callbacks: VoiceCallbacks, dependencies: Partial<Runtime> = {}) { this.callbacks = callbacks; this.runtime = { ...runtime, ...dependencies } }
 
   async start(getTicket: () => Promise<{ wsPath: string }>): Promise<void> {
     if (this.live || this.ending) return
     this.guided.reset()
+    this.micGate = new NearVoiceGate()
+    this.micOverrideUntil = 0
     const generation = ++this.generation
     const live: Resources = { stream: null, input: null, output: null, source: null, worklet: null, micMeter: null, replyMeter: null, socket: null, sources: new Set(), nextPlayAt: 0, frame: 0, ready: false, timeout: null, unwatch: null, skipped: 0 }
     this.live = live
@@ -75,7 +80,11 @@ export class ClyVoiceSession {
           return
         }
         live.skipped = 0
-        try { socket.send(JSON.stringify({ type: 'audio', data: encodePcm16(event.data as ArrayBuffer), sampleRate: 16000 })) }
+        try {
+          const pcm=event.data as ArrayBuffer
+          const filtered=this.micGate.filter(pcm,live.sources.size>0,Date.now()<this.micOverrideUntil)
+          socket.send(JSON.stringify({type:'audio',data:encodePcm16(filtered),sampleRate:16000}))
+        }
         catch { this.fail('The microphone connection stopped. Please reconnect.') }
       }
       live.source = live.input.createMediaStreamSource(stream)
@@ -143,6 +152,13 @@ export class ClyVoiceSession {
       const name = error instanceof Error ? error.name : ''
       this.fail(name === 'ClyApiError' && error instanceof Error ? error.message : name === 'NotAllowedError' ? 'Microphone permission was blocked. Allow it in your browser, then try again.' : name === 'NotFoundError' ? 'No microphone was found. Connect one, then try again.' : 'Voice could not start. Check the microphone, server and Gemini key, then try again.')
     }
+  }
+
+  focusMic() {
+    if(!this.live?.ready)return
+    this.resumePlayback()
+    this.micOverrideUntil=Date.now()+8000
+    this.callbacks.onEvent({type:'mic_focus'})
   }
 
   pausePlayback() {

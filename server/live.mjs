@@ -200,7 +200,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [], 
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     realtimeInputConfig: {
-      automaticActivityDetection: { disabled: false, prefixPaddingMs: 200, silenceDurationMs: 650 },
+      automaticActivityDetection: { disabled: false, startOfSpeechSensitivity: 'START_SENSITIVITY_LOW', endOfSpeechSensitivity: 'END_SENSITIVITY_LOW', prefixPaddingMs: 300, silenceDurationMs: 1000 },
       activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
     },
     contextWindowCompression: { slidingWindow: {} },
@@ -266,6 +266,28 @@ function progressForTool(progress) {
  * conversation, profile and one-active-operation lock before calling this.
  * Returns close(reason), which stops I/O now and resolves after bounded saving.
  */
+
+// Convert validated teacher-board pointing to the same stable IDs as guided cues.
+function boardCue(visual, focus) {
+  if (!focus) return visual;
+  const targets=[];
+  const add=(key,prefix)=>{for(const i of focus[key]??[]) targets.push(prefix+':'+i)};
+  let next={...visual};
+  if(visual.type==='geometry'){
+    const segments=[...visual.segments];
+    for(const i of focus.segments??[]){const s=segments[i];if(s)targets.push('line:'+s.from+':'+s.to)}
+    for(const s of focus.extra??[]){segments.push({from:s.from,to:s.to,dashed:!s.solid});targets.push('line:'+s.from+':'+s.to)}
+    next.segments=segments;
+    add('points','point');add('circles','circle');
+  }
+  add('steps','step');add('marks','point');add('ranges','range');add('sets','set');add('regions','region');add('bars','bar');add('items','item');add('terms','term');
+  for(const c of focus.cells??[])targets.push('cell:'+c.row+':'+c.col);
+  if(visual.type==='table')for(const c of focus.columns??[])for(let r=0;r<visual.rows.length;r++)targets.push('cell:'+r+':'+c);
+  for(const p of focus.parts??[])targets.push('part:'+p.group+':'+p.part);
+  if(visual.type==='ratio')for(const g of focus.groups??[])for(let i=0;i<(visual.groups[g]?.parts.length??0);i++)targets.push('part:'+g+':'+i);
+  return {...next,focusTargets:[...new Set(targets)],hiddenTargets:(visual.hiddenTargets??[]).filter(id=>!targets.includes(id)),...(focus.note?{caption:focus.note}:{})};
+}
+
 export function attachLiveSession(client, options) {
   const {
     apiKey, model, voice, systemInstruction, history = [], getProgress, visualQuestion = null,
@@ -456,6 +478,7 @@ export function attachLiveSession(client, options) {
           const focus = normalizePointAt(args, boardVisual);
           // The panel lights this up when the audio queued before it has played: as the sentence starts.
           sendClient({ type: 'board', visual: boardVisual, focus });
+          sendClient({ type: 'guided_cue', id: call.id, visual: boardCue(boardVisual, focus) });
           logVisual('voice', 'pointed', { type: boardVisual.type });
           response = { id: call.id, name: POINT_TOOL_NAME, response: { highlighted: true } };
         } catch (error) {
@@ -476,9 +499,10 @@ export function attachLiveSession(client, options) {
           // Typed fields since 1.9.2; a single JSON string ("visual") is still accepted.
           spec = typeof args.visual === 'string' ? JSON.parse(args.visual) : args;
           // On the voice board a focus step lights up the pinned figure instead of drawing it again.
-          if (spec?.type === 'focus' && visualQuestion.mode !== 'hint' && boardVisual?.type === 'geometry') {
+          if (spec?.type === 'focus' && !spec.targets?.length && visualQuestion.mode !== 'hint' && boardVisual?.type === 'geometry') {
             const focus = normalizePointAt({ segments: spec.segments ?? [], points: spec.points ?? [], ...(spec.note ? { note: spec.note } : {}) }, boardVisual);
             sendClient({ type: 'board', visual: boardVisual, focus });
+          sendClient({ type: 'guided_cue', id: call.id, visual: boardCue(boardVisual, focus) });
             logVisual('voice', 'pointed', { type: 'geometry' });
             response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
             toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
@@ -494,6 +518,7 @@ export function attachLiveSession(client, options) {
           outputActive = true;
           publishAssistantTranscript();
           if (POINTABLE.includes(visual.type) && !visual.focus) { boardVisual = visual; sendClient({ type: 'board', visual, focus: null }); }
+          sendClient({ type: 'guided_cue', id: call.id, visual });
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
         } catch (error) {
           logVisual('voice', 'dropped', { type: spec?.type, reason: String(error?.message || 'invalid').slice(0, 60) });

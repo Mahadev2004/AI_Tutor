@@ -209,3 +209,40 @@ test('HTTP adapter preserves the server nested safe error message and code', asy
   try { await assert.rejects(api('/progress'), error => error instanceof ClyApiError && error.code === 'ORIGIN_DENIED' && /configured website/.test(error.message)) }
   finally { globalThis.fetch = original }
 })
+
+
+test('mic sends original speech bytes during Cly playback, including quiet speech', async () => {
+  const browser = fakeBrowser()
+  await browser.start(); await browser.ready()
+  try {
+    await browser.emit({type:'audio',data:encodePcm16(new Int16Array(2400).buffer),sampleRate:24000})
+    const chunk=Int16Array.from({length:1600},(_,i)=>i%2?80:-80).buffer
+    browser.worklet.port.onmessage({data:chunk})
+    assert.deepEqual(browser.sockets[0].sent.at(-1),{type:'audio',data:encodePcm16(chunk),sampleRate:16000})
+    assert.equal(browser.sources[0].stopped,false)
+    await browser.emit({type:'interrupted'})
+    assert.equal(browser.sources[0].stopped,true)
+    assert.equal(browser.stops,0)
+    browser.worklet.port.onmessage({data:chunk})
+    assert.equal(browser.sockets[0].sent.at(-1).data,encodePcm16(chunk))
+    await browser.emit({type:'audio',data:encodePcm16(new Int16Array(240).buffer),sampleRate:24000})
+    assert.equal(browser.sources.at(-1).started,true)
+  } finally { browser.instance.stop() }
+})
+
+test('fresh learner caption cuts off buffered completed reply, not saved transcript echo', async () => {
+  const browser=fakeBrowser()
+  await browser.start();await browser.ready()
+  try {
+    await browser.emit({type:'audio',data:encodePcm16(new Int16Array(2400).buffer),sampleRate:24000})
+    await browser.emit({type:'turn_complete'})
+    await browser.emit({type:'transcript',role:'USER',text:'old question',final:true,id:'old'})
+    assert.equal(browser.sources[0].stopped,false)
+    await browser.emit({type:'transcript',role:'USER',text:'wait',final:false})
+    assert.equal(browser.sources[0].stopped,true)
+    assert.equal(browser.stops,0)
+    assert.equal(browser.states.at(-1),'thinking')
+    await browser.emit({type:'audio',data:encodePcm16(new Int16Array(240).buffer),sampleRate:24000})
+    assert.equal(browser.sources.at(-1).started,true)
+  } finally {browser.instance.stop()}
+})

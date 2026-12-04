@@ -42,10 +42,10 @@ export function useClyVoice({ conversationId, conversationBase = '/conversations
     controller.current = session
     return () => { ++lifetime.current; session.stop(false); if (controller.current === session) controller.current = null }
   }, [conversationId, conversationBase])
-  const start = useCallback((voice?: string, language?: string, teachingStyle?: TeachingStyle, fallbacks?: { fallbackTeachingStyle?: TeachingStyle; fallbackVoice?: string }) => {
+  const start = useCallback((voice?: string, language?: string, teachingStyle?: TeachingStyle, fallbacks?: { fallbackTeachingStyle?: TeachingStyle; fallbackVoice?: string; activeSeconds?: number }) => {
     if (!conversationId) return
     setTurns([]); setError(null)
     void controller.current?.start(() => api<{ wsPath: string }>(`${conversationBase}/${encodeURIComponent(conversationId)}/voice-ticket`, { method: 'POST', body: { voice, language, teachingStyle, ...fallbacks } }))
   }, [conversationId, conversationBase])
-  return { state, turns, error, levelRef, start, end: () => controller.current?.stop(), sendText: (text: string) => { setError(null); return controller.current?.sendText(text) ?? false }, clearTurns: () => setTurns([]), clearError: () => setError(null) }
+  return { state, turns, error, levelRef, start, end: () => controller.current?.stop(), sendText: (text: string) => { setError(null); return controller.current?.sendText(text) ?? false }, reportActivity: (seconds: number) => controller.current?.reportActivity(seconds), clearTurns: () => setTurns([]), clearError: () => setError(null) }
 }

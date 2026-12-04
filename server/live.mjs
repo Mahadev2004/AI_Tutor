@@ -3,6 +3,8 @@ import WebSocket from 'ws';
 import { normalizeMath, MATH_LIMITS } from './math.mjs';
 import { normalizeDashboardToolFacts } from './dashboard.mjs';
 import { assessTutorMessage } from './conduct.mjs';
+import { validActiveSeconds } from './tone.mjs';
+import { teachingStyleInstruction } from './teaching-style.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
 import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker } from './visuals.mjs';
 
@@ -18,6 +20,7 @@ const MAX_PENDING_EVENTS = 64;
 const TOOL_NAME = 'get_progress_summary';
 const MATH_TOOL_NAME = 'show_math';
 const VISUAL_TOOL_NAME = SHOW_VISUAL_DECLARATION.name;
+const TONE_TOOL_NAME = 'get_teaching_tone';
 
 class LiveInputError extends Error {
   constructor(message = 'The voice message was not valid.') {
@@ -60,6 +63,7 @@ export function parseClientMessage(raw, isBinary = false) {
   catch { throw new LiveInputError(); }
   if (!plainObject(value)) throw new LiveInputError();
   if (value.type === 'stop' && exactKeys(value, ['type'])) return { type: 'stop' };
+  if (value.type === 'question_activity' && exactKeys(value, ['type', 'activeSeconds']) && validActiveSeconds(value.activeSeconds)) return { type: 'question_activity', activeSeconds: value.activeSeconds };
   if (value.type === 'text' && exactKeys(value, ['type', 'text']) && typeof value.text === 'string') {
     const text = value.text.trim();
     if (text && text.length <= 2000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) return { type: 'text', text };
@@ -175,12 +179,13 @@ function normalizeHistory(history = []) {
   return turns;
 }
 
-export function buildLiveSetup({ model, voice, systemInstruction, history = [], visuals = false }) {
+export function buildLiveSetup({ model, voice, systemInstruction, history = [], visuals = false, adaptiveTone = false }) {
   const id = String(model ?? '').replace(/^models\//, '');
   if (!/^gemini-[a-z0-9.-]+$/.test(id) || id.length > 100) throw new TypeError('Invalid model.');
   if (!/^[A-Za-z]{2,30}$/.test(voice ?? '')) throw new TypeError('Invalid voice.');
   if (typeof systemInstruction !== 'string' || !systemInstruction.trim() || systemInstruction.length > 65536) throw new TypeError('Invalid tutor instructions.');
   const turns = normalizeHistory(history);
+  if (adaptiveTone) systemInstruction += '\nAdaptive tone: call get_teaching_tone once before each genuine learner response. Its latest style overrides earlier delivery style instructions only; keep the same speaker, pace, question access and accuracy. If show_math or show_visual returns teachingTone, apply it at the next natural explanation boundary. Never announce the timer or tool. Never interrupt the learner or restart audio merely to change tone.';
   const setup = {
     model: `models/${id}`,
     generationConfig: {
@@ -209,7 +214,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [], 
         latex: { type: 'STRING', description: 'Valid LaTeX math without delimiters; use aligned for related steps. At most 2000 characters.' },
         caption: { type: 'STRING', description: 'Optional short plain-text label, at most 160 characters.' },
       }, required: ['latex'] },
-    }, ...(visuals ? [SHOW_VISUAL_DECLARATION] : [])] }],
+    }, ...(visuals ? [SHOW_VISUAL_DECLARATION] : []), ...(adaptiveTone ? [{ name: TONE_TOOL_NAME, description: 'Read the current time-based teaching attitude for this question. Call once before answering a new learner doubt. Apply its delivery instructions without changing the speaker or announcing the tool. Math and visual tool responses also carry the current tone; apply any change at the next natural step.', behavior: 'BLOCKING', parameters: { type: 'OBJECT', properties: {} } }] : [])] }],
   };
   if (turns.length) setup.historyConfig = { initialHistoryInClientContent: true };
   return { setup, turns };
@@ -261,7 +266,7 @@ function progressForTool(progress) {
 export function attachLiveSession(client, options) {
   const {
     apiKey, model, voice, systemInstruction, history = [], getProgress, visualQuestion = null,
-    onTranscript, onDone, upstreamFactory = (url, config) => new WebSocket(url, config),
+    getTeachingTone, initialActiveSeconds, onTranscript, onDone, upstreamFactory = (url, config) => new WebSocket(url, config),
   } = options;
   let upstream;
   let closing = false;
@@ -293,6 +298,13 @@ export function attachLiveSession(client, options) {
   let setupTimer;
   let sessionTimer;
   let toolCalls = 0;
+  let toneCalls = 0;
+  let activeSeconds = validActiveSeconds(initialActiveSeconds) ? initialActiveSeconds : undefined;
+  const adaptiveTone = typeof getTeachingTone === 'function';
+  function currentTone() {
+    if (!adaptiveTone) return {};
+    try { const style = getTeachingTone(activeSeconds); return { teachingTone: style, delivery: teachingStyleInstruction(style) }; } catch { return {}; }
+  }
   let progressCalls = 0;
   const toolResults = new Map();
   const cancelledTools = new Set();
@@ -399,14 +411,14 @@ export function attachLiveSession(client, options) {
   }
 
   async function handleTools(toolCall) {
-    if (!Array.isArray(toolCall?.functionCalls) || toolCall.functionCalls.length > 4 || toolCalls + toolCall.functionCalls.length > 48) {
+    if (!Array.isArray(toolCall?.functionCalls) || toolCall.functionCalls.length > 4 || toolCalls + toolCall.functionCalls.filter(call => call?.name !== TONE_TOOL_NAME || !adaptiveTone).length > 48 || toneCalls + toolCall.functionCalls.filter(call => call?.name === TONE_TOOL_NAME && adaptiveTone).length > 32) {
       void finish('tool_limit', { code: 'LIVE_TOOL_LIMIT', message: 'The voice session requested too many display or progress operations. Start voice again to continue.' });
       return;
     }
     const responses = [];
     for (const call of toolCall.functionCalls) {
-      toolCalls += 1;
-      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || ![TOOL_NAME, MATH_TOOL_NAME, ...(visualQuestion ? [VISUAL_TOOL_NAME] : [])].includes(call.name)) {
+      if (adaptiveTone && call?.name === TONE_TOOL_NAME) toneCalls += 1; else toolCalls += 1;
+      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || ![TOOL_NAME, MATH_TOOL_NAME, ...(visualQuestion ? [VISUAL_TOOL_NAME] : []), ...(adaptiveTone ? [TONE_TOOL_NAME] : [])].includes(call.name)) {
         void finish('invalid_tool', { code: 'LIVE_TOOL_REJECTED', message: 'The voice session requested an unsupported action. Start voice again to continue.' });
         return;
       }
@@ -421,6 +433,12 @@ export function attachLiveSession(client, options) {
         continue;
       }
       const args = call.args ?? {};
+      if (call.name === TONE_TOOL_NAME) {
+        const response = { id: call.id, name: TONE_TOOL_NAME, response: plainObject(args) && !Object.keys(args).length ? currentTone() : { error: 'No arguments accepted.' } };
+        toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
+        responses.push(response);
+        continue;
+      }
       if (call.name === VISUAL_TOOL_NAME) {
         let response;
         let spec = null;
@@ -437,7 +455,7 @@ export function attachLiveSession(client, options) {
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
           outputActive = true;
           publishAssistantTranscript();
-          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true } };
+          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
         } catch (error) {
           logVisual('voice', 'dropped', { type: spec?.type, reason: String(error?.message || 'invalid').slice(0, 60) });
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: { error: 'The visual was not displayed. Use a supported type with its fields; a highlight must copy words that are in the question, passage or option. Do not claim it was shown.' } };
@@ -457,7 +475,7 @@ export function attachLiveSession(client, options) {
           sendClient({ type: 'math', ...next.at(-1) });
           // Replace any recovered copy now that the actual display tool owns it.
           if (assistantRawText) publishAssistantTranscript();
-          response = { id: call.id, name: MATH_TOOL_NAME, response: { displayed: true } };
+          response = { id: call.id, name: MATH_TOOL_NAME, response: { displayed: true, ...currentTone() } };
         } catch {
           response = { id: call.id, name: MATH_TOOL_NAME, response: { error: 'The equation was not displayed. Use a short valid LaTeX expression without delimiters or custom commands, at most four equations per turn. Do not claim it was shown.' } };
         }
@@ -570,6 +588,10 @@ export function attachLiveSession(client, options) {
     catch { void finish('invalid_client_input', { code: 'LIVE_INVALID_INPUT', message: 'The voice message was not valid. Start voice again to continue.' }); return; }
     if (input.type === 'stop') { void finish('user_stop'); return; }
     if (!ready) { void finish('not_ready', { code: 'LIVE_NOT_READY', message: 'Wait until voice is connected before speaking or sending a message.' }); return; }
+    if (input.type === 'question_activity') {
+      if (adaptiveTone) activeSeconds = input.activeSeconds;
+      return;
+    }
     if (input.type === 'audio') {
       const now = Date.now();
       inputBudget = Math.min(64000, inputBudget + Math.max(0, now - budgetAt) * 32);
@@ -614,7 +636,7 @@ export function attachLiveSession(client, options) {
       return { close: finish };
     }
     if (typeof getProgress !== 'function' || typeof onTranscript !== 'function') throw new TypeError('Missing callbacks.');
-    setupData = buildLiveSetup({ model, voice, systemInstruction, history, visuals: Boolean(visualQuestion) });
+    setupData = buildLiveSetup({ model, voice, systemInstruction, history, visuals: Boolean(visualQuestion), adaptiveTone });
     // The key is used only by this server connection. Never log this URL or
     // forward provider error text, which can include connection details.
     upstream = upstreamFactory(`${LIVE_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {

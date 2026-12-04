@@ -103,6 +103,10 @@ The voice no longer follows the tone: it is the learner's saved voice, else the 
 (`CLY_VOICE`, Charon by default). A saved teaching style is no longer used, and Personalise no
 longer offers one. The test page's testing controls can still force a tone ("Auto" by default).
 
+### 1.11.1 follow-up
+
+The current frontend estimates foreground question activity before Cly opens and during explanations, pauses when hidden or idle, and retains the clock across voice reconnects on the same mounted question. The Live tone tool updates delivery at natural boundaries without changing the speaker. See [adaptive tone details](ADAPTIVE_TONE.md); the message-based estimate above is now only the legacy fallback.
+
 ## Not done yet
 
 - A shared cap on simultaneous voice sessions across all reviewers (a coordinating Durable

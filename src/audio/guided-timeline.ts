@@ -1,7 +1,7 @@
 import type { VoiceEvent } from './voice-session'
 
 export type GuidedStep = { id:string; visual?:unknown; equation?:unknown; start:number; end:number; buffers:AudioBuffer[]; captionAligned?:boolean }
-const MAX_STEPS=48
+const MAX_STEPS=96
 const MAX_REPLAY_SECONDS=120
 
 /** Server cues precede the associated PCM. Use the output clock, never websocket arrival time. */
@@ -19,7 +19,9 @@ export class GuidedTimeline {
     this.tick(now)
     let carry:unknown;
     if(this.nextTurn) {carry=this.steps.slice(0,this.active+1).reverse().find(s=>s.visual)?.visual;this.reset()}
-    const boundary=Math.max(now,queuedUntil-(event.captionAligned?0.8:0));
+    // A newly queued turn must not be marked finished at the previous turn's audio boundary.
+    this.completeAt=null
+    const boundary=Math.max(now,this.steps.at(-1)?.start??0,queuedUntil-(event.captionAligned?0.8:0));
     if(this.steps.length>=MAX_STEPS) return
     const step:GuidedStep={id:event.id,visual:event.visual??carry,equation:event.equation,start:boundary,end:boundary,buffers:[],captionAligned:event.captionAligned===true}
     // Several cues may precede the same audio chunk; commit the earlier cue at the shared boundary rather than blocking the queue.

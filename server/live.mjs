@@ -323,7 +323,7 @@ export function attachLiveSession(client, options) {
   const historyTexts = Array.isArray(history) ? history.map(item => item?.text) : [];
   const visuals = visualTracker(lastGeometryIn(historyTexts));
   // The visual on the board: the one point_at lights up parts of (since 1.14.0).
-  let boardVisual = lastVisualIn(historyTexts);
+  let boardVisual = reconcileGeometryVisual(visualQuestion,lastVisualIn(historyTexts));
   let cancelledAssistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
@@ -348,7 +348,7 @@ export function attachLiveSession(client, options) {
     const focus=inferCaptionFocus(boardVisual,delta,captionTail);
     captionTail=(captionTail+delta).slice(-120);
     if(!focus)return;
-    const visual=boardCue(boardVisual,focus),key=JSON.stringify(visual.focusTargets);
+    const visual=boardCue(boardVisual,focus),key=JSON.stringify([...visual.focusTargets].sort());
     if(!visual.focusTargets?.length||key===lastFocusKey)return;
     lastFocusKey=key;
     sendClient({type:'guided_cue',id:'caption-focus-'+(++autoCueCount)+'-'+Date.now(),visual,captionAligned:true});
@@ -527,7 +527,7 @@ export function attachLiveSession(client, options) {
           if (visualQuestion.mode === 'hint') throw new Error('hint_visual_restricted');
           const focus = normalizePointAt(args, boardVisual);
           explicitPointed=true;
-          lastFocusKey=JSON.stringify(boardCue(boardVisual,focus).focusTargets);
+          lastFocusKey=JSON.stringify([...boardCue(boardVisual,focus).focusTargets].sort());
           // The panel lights this up when the audio queued before it has played: as the sentence starts.
           sendClient({ type: 'board', visual: boardVisual, focus });
           sendClient({ type: 'guided_cue', id: call.id, visual: boardCue(boardVisual, focus) });
@@ -556,7 +556,7 @@ export function attachLiveSession(client, options) {
           if (spec?.type === 'focus' && !spec.targets?.length && visualQuestion.mode !== 'hint' && boardVisual?.type === 'geometry') {
             const focus = normalizePointAt({ segments: spec.segments ?? [], points: spec.points ?? [], ...(spec.note ? { note: spec.note } : {}) }, boardVisual);
             explicitPointed=true;
-            lastFocusKey=JSON.stringify(boardCue(boardVisual,focus).focusTargets);
+            lastFocusKey=JSON.stringify([...boardCue(boardVisual,focus).focusTargets].sort());
             sendClient({ type: 'board', visual: boardVisual, focus });
           sendClient({ type: 'guided_cue', id: call.id, visual: boardCue(boardVisual, focus) });
             logVisual('voice', 'pointed', { type: 'geometry' });
@@ -678,6 +678,7 @@ export function attachLiveSession(client, options) {
       if(typeof content.outputTranscription?.text==='string'&&!holdOutput&&(!discardAssistant||content.interrupted)){
         if (!content.interrupted) outputActive = true;
         appendTranscript('ASSISTANT', content.outputTranscription.text);
+        if(!discardAssistant)ensureRequestedDiagram();
         captionPoint(content.outputTranscription.text);
       }
       if (!discardAssistant && !holdOutput && Array.isArray(content.modelTurn?.parts)) {

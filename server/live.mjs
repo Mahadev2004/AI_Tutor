@@ -7,6 +7,7 @@ import { validActiveSeconds } from './tone.mjs';
 import { teachingStyleInstruction } from './teaching-style.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
 import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker } from './visuals.mjs';
+import { BOARD_INSTRUCTION, POINT_AT_DECLARATION, POINT_AT_KEYS, POINT_LIMITS, POINTABLE, lastVisualIn, normalizePointAt, pointableParts } from './board.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -21,6 +22,7 @@ const TOOL_NAME = 'get_progress_summary';
 const MATH_TOOL_NAME = 'show_math';
 const VISUAL_TOOL_NAME = SHOW_VISUAL_DECLARATION.name;
 const TONE_TOOL_NAME = 'get_teaching_tone';
+const POINT_TOOL_NAME = POINT_AT_DECLARATION.name;
 
 class LiveInputError extends Error {
   constructor(message = 'The voice message was not valid.') {
@@ -185,6 +187,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [], 
   if (!/^[A-Za-z]{2,30}$/.test(voice ?? '')) throw new TypeError('Invalid voice.');
   if (typeof systemInstruction !== 'string' || !systemInstruction.trim() || systemInstruction.length > 65536) throw new TypeError('Invalid tutor instructions.');
   const turns = normalizeHistory(history);
+  if (visuals) systemInstruction += `\n${BOARD_INSTRUCTION}`;
   if (adaptiveTone) systemInstruction += '\nAdaptive tone: call get_teaching_tone once before each genuine learner response. Its latest style overrides earlier delivery style instructions only; keep the same speaker, pace, question access and accuracy. If show_math or show_visual returns teachingTone, apply it at the next natural explanation boundary. Never announce the timer or tool. Never interrupt the learner or restart audio merely to change tone.';
   const setup = {
     model: `models/${id}`,
@@ -214,7 +217,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [], 
         latex: { type: 'STRING', description: 'Valid LaTeX math without delimiters; use aligned for related steps. At most 2000 characters.' },
         caption: { type: 'STRING', description: 'Optional short plain-text label, at most 160 characters.' },
       }, required: ['latex'] },
-    }, ...(visuals ? [SHOW_VISUAL_DECLARATION] : []), ...(adaptiveTone ? [{ name: TONE_TOOL_NAME, description: 'Read the current time-based teaching attitude for this question. Call once before answering a new learner doubt. Apply its delivery instructions without changing the speaker or announcing the tool. Math and visual tool responses also carry the current tone; apply any change at the next natural step.', behavior: 'BLOCKING', parameters: { type: 'OBJECT', properties: {} } }] : [])] }],
+    }, ...(visuals ? [SHOW_VISUAL_DECLARATION, POINT_AT_DECLARATION] : []), ...(adaptiveTone ? [{ name: TONE_TOOL_NAME, description: 'Read the current time-based teaching attitude for this question. Call once before answering a new learner doubt. Apply its delivery instructions without changing the speaker or announcing the tool. Math and visual tool responses also carry the current tone; apply any change at the next natural step.', behavior: 'BLOCKING', parameters: { type: 'OBJECT', properties: {} } }] : [])] }],
   };
   if (turns.length) setup.historyConfig = { initialHistoryInClientContent: true };
   return { setup, turns };
@@ -290,8 +293,11 @@ export function attachLiveSession(client, options) {
   // display call can arrive across several captions, including inside a TeX command.
   let assistantRawText = '';
   let assistantMath = [];
-  // A focus step can point at a figure from this session or from the saved conversation.
-  const visuals = visualTracker(lastGeometryIn(Array.isArray(history) ? history.map(item => item?.text) : []));
+  // A focus step or point_at can point at a visual from this session or from the saved conversation.
+  const historyTexts = Array.isArray(history) ? history.map(item => item?.text) : [];
+  const visuals = visualTracker(lastGeometryIn(historyTexts));
+  // The visual on the board: the one point_at lights up parts of (since 1.14.0).
+  let boardVisual = lastVisualIn(historyTexts);
   let cancelledAssistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
@@ -299,6 +305,7 @@ export function attachLiveSession(client, options) {
   let sessionTimer;
   let toolCalls = 0;
   let toneCalls = 0;
+  let pointCalls = 0;
   let activeSeconds = validActiveSeconds(initialActiveSeconds) ? initialActiveSeconds : undefined;
   const adaptiveTone = typeof getTeachingTone === 'function';
   function currentTone() {
@@ -411,14 +418,15 @@ export function attachLiveSession(client, options) {
   }
 
   async function handleTools(toolCall) {
-    if (!Array.isArray(toolCall?.functionCalls) || toolCall.functionCalls.length > 4 || toolCalls + toolCall.functionCalls.filter(call => call?.name !== TONE_TOOL_NAME || !adaptiveTone).length > 48 || toneCalls + toolCall.functionCalls.filter(call => call?.name === TONE_TOOL_NAME && adaptiveTone).length > 32) {
+    const counted = call => !(adaptiveTone && call?.name === TONE_TOOL_NAME) && !(visualQuestion && call?.name === POINT_TOOL_NAME);
+    if (!Array.isArray(toolCall?.functionCalls) || toolCall.functionCalls.length > 4 || toolCalls + toolCall.functionCalls.filter(counted).length > 48 || toneCalls + toolCall.functionCalls.filter(call => call?.name === TONE_TOOL_NAME && adaptiveTone).length > 32 || pointCalls + toolCall.functionCalls.filter(call => visualQuestion && call?.name === POINT_TOOL_NAME).length > POINT_LIMITS.perSession) {
       void finish('tool_limit', { code: 'LIVE_TOOL_LIMIT', message: 'The voice session requested too many display or progress operations. Start voice again to continue.' });
       return;
     }
     const responses = [];
     for (const call of toolCall.functionCalls) {
-      if (adaptiveTone && call?.name === TONE_TOOL_NAME) toneCalls += 1; else toolCalls += 1;
-      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || ![TOOL_NAME, MATH_TOOL_NAME, ...(visualQuestion ? [VISUAL_TOOL_NAME] : []), ...(adaptiveTone ? [TONE_TOOL_NAME] : [])].includes(call.name)) {
+      if (adaptiveTone && call?.name === TONE_TOOL_NAME) toneCalls += 1; else if (visualQuestion && call?.name === POINT_TOOL_NAME) pointCalls += 1; else toolCalls += 1;
+      if (!plainObject(call) || !/^[A-Za-z0-9_.:-]{1,160}$/.test(call.id ?? '') || ![TOOL_NAME, MATH_TOOL_NAME, ...(visualQuestion ? [VISUAL_TOOL_NAME, POINT_TOOL_NAME] : []), ...(adaptiveTone ? [TONE_TOOL_NAME] : [])].includes(call.name)) {
         void finish('invalid_tool', { code: 'LIVE_TOOL_REJECTED', message: 'The voice session requested an unsupported action. Start voice again to continue.' });
         return;
       }
@@ -439,6 +447,26 @@ export function attachLiveSession(client, options) {
         responses.push(response);
         continue;
       }
+      if (call.name === POINT_TOOL_NAME) {
+        let response;
+        try {
+          if (!plainObject(args) || !exactKeys(args, POINT_AT_KEYS) || JSON.stringify(args).length > 2000) throw new Error('invalid_arguments');
+          if (discardAssistant) throw new Error('interrupted');
+          if (visualQuestion.mode === 'hint') throw new Error('hint_visual_restricted');
+          const focus = normalizePointAt(args, boardVisual);
+          // The panel lights this up when the audio queued before it has played: as the sentence starts.
+          sendClient({ type: 'board', visual: boardVisual, focus });
+          logVisual('voice', 'pointed', { type: boardVisual.type });
+          response = { id: call.id, name: POINT_TOOL_NAME, response: { highlighted: true } };
+        } catch (error) {
+          const reason = String(error?.message || 'invalid').slice(0, 60);
+          logVisual('voice', 'point_missed', { type: boardVisual?.type, reason });
+          response = { id: call.id, name: POINT_TOOL_NAME, response: { error: reason === 'no_visual_on_board' ? 'No visual is on the board. Show one with show_visual first.' : 'Nothing with that name is on the board. Name a part exactly as it appears.', ...(reason === 'nothing_matched' ? { parts: pointableParts(boardVisual) } : {}) } };
+        }
+        toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
+        responses.push(response);
+        continue;
+      }
       if (call.name === VISUAL_TOOL_NAME) {
         let response;
         let spec = null;
@@ -447,6 +475,16 @@ export function attachLiveSession(client, options) {
           if (discardAssistant) throw new Error('interrupted');
           // Typed fields since 1.9.2; a single JSON string ("visual") is still accepted.
           spec = typeof args.visual === 'string' ? JSON.parse(args.visual) : args;
+          // On the voice board a focus step lights up the pinned figure instead of drawing it again.
+          if (spec?.type === 'focus' && visualQuestion.mode !== 'hint' && boardVisual?.type === 'geometry') {
+            const focus = normalizePointAt({ segments: spec.segments ?? [], points: spec.points ?? [], ...(spec.note ? { note: spec.note } : {}) }, boardVisual);
+            sendClient({ type: 'board', visual: boardVisual, focus });
+            logVisual('voice', 'pointed', { type: 'geometry' });
+            response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
+            toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
+            responses.push(response);
+            continue;
+          }
           const checked = visualQuestion.mode === 'hint' && spec?.type !== 'highlight' ? { reason: 'hint_visual_restricted' } : visuals.check(spec, visualQuestion);
           if (!checked.visual) throw new Error(checked.reason);
           const visual = checked.visual;
@@ -454,8 +492,8 @@ export function attachLiveSession(client, options) {
           // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
           outputActive = true;
-          sendClient({ type: 'guided_cue', id: call.id, visual });
           publishAssistantTranscript();
+          if (POINTABLE.includes(visual.type) && !visual.focus) { boardVisual = visual; sendClient({ type: 'board', visual, focus: null }); }
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
         } catch (error) {
           logVisual('voice', 'dropped', { type: spec?.type, reason: String(error?.message || 'invalid').slice(0, 60) });
@@ -473,7 +511,6 @@ export function attachLiveSession(client, options) {
           if (next.length > MATH_LIMITS.items) throw new Error('Too many equations.');
           assistantMath = next;
           outputActive = true;
-          sendClient({ type: 'guided_cue', id: call.id, equation: next.at(-1) });
           sendClient({ type: 'math', ...next.at(-1) });
           // Replace any recovered copy now that the actual display tool owns it.
           if (assistantRawText) publishAssistantTranscript();

@@ -20,6 +20,7 @@ export class GuidedTimeline {
     if(this.nextTurn) {this.reset()}
     if(this.steps.length>=MAX_STEPS) return
     const step:GuidedStep={id:event.id,visual:event.visual,equation:event.equation,start:Math.max(now,queuedUntil),end:Math.max(now,queuedUntil),buffers:[]}
+    // Several cues may precede the same audio chunk; commit the earlier cue at the shared boundary rather than blocking the queue.
     this.steps.push(step);this.pending=step
     // Initial diagram is visible before speech. Later cues wait for their audio boundary.
     if(this.active<0 && queuedUntil<=now) this.activate(this.steps.length-1)

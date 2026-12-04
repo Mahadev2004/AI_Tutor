@@ -7,7 +7,7 @@ function equation(value: string, fallback: string, display: boolean, key: string
   try {
     if (value.length > 12_000) throw new Error('Equation is too long.')
     const html = katex.renderToString(normalizeLatex(value), { displayMode: display, throwOnError: true, strict: 'ignore', trust: false, maxExpand: 300, maxSize: 12, output: 'htmlAndMathml' })
-    return <span key={key} className={display ? 'cly-math-display' : 'cly-math-inline'} dangerouslySetInnerHTML={{ __html: html }} />
+    return <span key={key} className={display ? 'cly-math-display' : 'cly-math-inline'} style={{ whiteSpace: 'nowrap', overflowWrap: 'normal', wordBreak: 'normal', ...(display ? { display: 'block', maxWidth: '100%', overflowX: 'auto' } : { display: 'inline-block', maxWidth: '100%', verticalAlign: 'middle', overflowX: 'auto', overflowY: 'hidden' }) }} dangerouslySetInnerHTML={{ __html: html }} />
   } catch {
     // Preserve the source safely if the equation is incomplete or unsupported.
     return <span key={key} className="cly-math-fallback">{fallback}</span>

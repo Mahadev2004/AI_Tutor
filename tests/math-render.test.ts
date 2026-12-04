@@ -133,3 +133,28 @@ test('pending tool-shaped transcript and structured-card duplicates do not leak 
   assert.match(html, /Explanation/)
   assert.doesNotMatch(html, /show_math/)
 })
+
+
+test('spoken operators inside assistant Markdown become inline symbolic math', () => {
+  for (const source of ['Subtract to get y minus x.', 'So x equals 5.', 'Use x squared plus y squared.', 'The answer is x = 2.']) {
+    const html = markdown(source)
+    assert.equal(equations(html), 1, source)
+    assert.doesNotMatch(html, /cly-math-fallback/)
+  }
+  assert.doesNotMatch(markdown('Subtract to get y minus x.'), /y minus x/)
+})
+
+test('fragmented answer stays one complete equation without joining unrelated options', () => {
+  const html = markdown('Answer:\nx\n=\n5')
+  assert.equal(equations(html), 1)
+  assert.equal(equations(markdown('A\nB\nC\nD')), 0)
+  assert.equal(equations(markdown('1\n2\n3')), 0)
+})
+
+test('formatting preserves existing LaTeX, visual JSON, code and ordinary prose', () => {
+  assert.equal(equations(markdown('Use \\(y-x\\).')), 1)
+  assert.equal(equations(markdown('It is minus the fee.')), 0)
+  const fence = String.fromCharCode(96).repeat(3)
+  assert.equal(equations(markdown(fence+'js\nconst text = "y minus x";\n'+fence)), 0)
+  assert.equal(equations(markdown('The price is $5 to $10.')), 0)
+})

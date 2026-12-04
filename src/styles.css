@@ -44,7 +44,9 @@ button:disabled { cursor: not-allowed; }
   .cly-icon-button { @apply inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-35; }
 }
 .cly-math-display { display: block; max-width: 100%; overflow-x: auto; padding-block: .2rem; }
-.cly-math-inline { max-width: 100%; }
+.cly-math-inline { display: inline-block; max-width: 100%; vertical-align: middle; overflow-x: auto; overflow-y: hidden; white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.cly-math-display, .cly-math-inline, .cly-math-display .katex, .cly-math-inline .katex { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.cly-math-display .katex-display > .katex { min-width: max-content; }
 .cly-reply { overflow-wrap: anywhere; }
 .cly-reply .katex-display { margin-block: .5em; overflow-x: auto; overflow-y: hidden; }
 @media (max-width: 1023px) { main { margin-right: 0 !important; } }

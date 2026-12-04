@@ -5,7 +5,7 @@ import { normalizeMathTranscript } from '../../lib/math-transcript.mjs'
 
 import { ClyMathText as MathText } from './ClyMathText'
 import { ClyVisual, parseClyVisual } from './ClyVisual'
-import { protectMath } from './cly-math-segments'
+import { protectMath, formatMathProse } from './cly-math-segments'
 import { cn } from '@/lib/utils'
 
 /**
@@ -31,7 +31,7 @@ function tableCells(value: string) {
 }
 
 export function ClyMarkdown({ content, className, final = true, knownMath, mark, onVisualAsk }: { content: string; className?: string; final?: boolean; knownMath?: readonly { latex: string }[]; mark?: string; onVisualAsk?: (label: string) => void }) {
-  const protectedMath = protectMath(normalizeMathTranscript(content, { final, knownMath }))
+  const protectedMath = protectMath(formatMathProse(normalizeMathTranscript(content, { final, knownMath }), final))
   const lines = protectedMath.text.split('\n')
   const restore = protectedMath.restore
   const blocks: ReactNode[] = []

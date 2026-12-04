@@ -144,7 +144,8 @@ export async function runVoiceDiagnostic(config, { connect = false, compareVoice
     connectionRequested: connect, probes: [],
   }
   if (connect) {
-    const voices = compareVoices ? [...new Set([config.voiceName, 'Puck'])] : [config.voiceName]
+    // The configured voice, then the first other voice learners can choose.
+    const voices = compareVoices ? [config.voiceName, VOICES.find(name => name !== config.voiceName)] : [config.voiceName]
     for (const voice of voices) report.probes.push(await probeVoiceConnection({ config, voice, upstreamFactory, timeoutMs }))
   }
   return report
@@ -155,7 +156,7 @@ export function formatVoiceDiagnostic(report) {
     `Cly version: ${report.version}`, `Provider: ${report.provider}`, `Live model: ${report.model}`,
     `Default voice: ${report.voice}`, `Gemini key configured: ${report.keyConfigured ? 'yes (access not yet proven)' : 'no'}`,
   ]
-  if (!report.connectionRequested) lines.push('No provider connection was requested. Use --connect for one setup-only check; add --compare-voices to check Charon and Puck sequentially.')
+  if (!report.connectionRequested) lines.push('No provider connection was requested. Use --connect for one setup-only check; add --compare-voices to check the configured voice and one alternative sequentially.')
   for (const probe of report.probes) {
     lines.push('', `${probe.voice}: ${probe.outcome}`, `Stage: ${probe.stage}`)
     if (probe.handshakeStatus !== null) lines.push(`HTTP handshake status: ${probe.handshakeStatus}`)
@@ -181,7 +182,7 @@ const HELP = `Cly Gemini Live connection diagnostic\n\n` +
   `node scripts/check-voice.mjs                         Show safe local configuration; no network.\n` +
   `node scripts/check-voice.mjs --connect               Check one Charon setup handshake.\n` +
   `node scripts/check-voice.mjs --connect --compare-voices\n` +
-  `                                                   Check Charon, then Puck; no fallback.\n\n` +
+  `                                                   Check the configured voice, then one alternative; no fallback.\n\n` +
   `This uses the Charon test profile and your existing model/key settings. Each\n` +
   `connection lasts at most 20 seconds and closes as soon as setup succeeds.\n` +
   `Connecting contacts Gemini and is subject to the project's access/quota rules.\n` +

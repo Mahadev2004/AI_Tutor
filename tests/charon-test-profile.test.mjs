@@ -53,7 +53,7 @@ test('Charon testing and explicit mock mode are incompatible in either argument 
 })
 
 test('ordinary startup keeps its original configuration and explicit mock behavior', () => {
-  const env = Object.freeze({ CLY_MODE: 'demo', CLY_PROVIDER: 'gemini', CLY_VOICE: 'Puck', CLY_DB_PATH: 'runtime/existing.sqlite' })
+  const env = Object.freeze({ CLY_MODE: 'demo', CLY_PROVIDER: 'gemini', CLY_VOICE: 'Kore', CLY_DB_PATH: 'runtime/existing.sqlite' })
   assert.equal(startupEnvironment(env, []), env)
   assert.deepEqual(startupEnvironment(env, ['--mock']), { ...env, CLY_PROVIDER: 'mock' })
   assert.equal(env.CLY_PROVIDER, 'gemini')

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeMathTranscript as normalize } from '../src/lib/math-transcript.mjs';
+// The server registers KaTeX for checking recovered equations; these tests run as the server does.
+import '../server/math.mjs';
 
 const screenshotCall = String.raw`\show_math{caption: "Calculating tickets starting before Station C", latex: "AE + BE = \frac{4}{7} \times 140 = 80"}`;
 
@@ -11,7 +13,7 @@ test('recovers the exact reported train-reservation equation without changing nu
   assert.match(result, /Calculating tickets starting before Station C/);
   assert.ok(result.includes(String.raw`\[AE + BE = \frac{4}{7} \times 140 = 80\]`));
   assert.match(result, /Since 30 tickets were booked from B to E, 50 were booked from A to E/);
-  assert.doesNotMatch(result, /show_math|caption:|latex:|[\u000c\t]/);
+  assert.doesNotMatch(result, /show_math|caption:|latex:|[\x0c\t]/);
   assert.equal(normalize(result), result);
 });
 

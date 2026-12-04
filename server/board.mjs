@@ -1,0 +1,182 @@
+/**
+ * The voice board (Cly 1.14.0): pointing at parts of the visual on the board.
+ *
+ * In voice, the visual Cly last showed stays pinned on a board above the conversation. Before
+ * each sentence about a part of it, Cly calls point_at with that part; the panel lights it up
+ * (and dims the rest) when that sentence starts playing, so the learner sees what they hear.
+ * A point_at never adds a figure or changes the saved reply. Visuals themselves are validated in
+ * server/visuals.mjs; this file only matches names against an already validated visual.
+ */
+import { VISUAL_FENCE, VISUAL_LIMITS } from './visuals.mjs'
+
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g
+const plain = value => value && typeof value === 'object' && !Array.isArray(value)
+function text(value, max) {
+  if (value === undefined || value === null || value === '') return undefined
+  if (typeof value !== 'string' && typeof value !== 'number') throw new TypeError('invalid_text')
+  const clean = String(value).replace(CONTROL, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim()
+  return clean ? clean.slice(0, max) : undefined
+}
+function number(value) {
+  const result = typeof value === 'string' && value.trim() ? Number(value) : value
+  if (typeof result !== 'number' || !Number.isFinite(result) || Math.abs(result) > 1e12) throw new TypeError('invalid_number')
+  return result
+}
+function list(value, min, max) {
+  if (!Array.isArray(value) || value.length < min || value.length > max) throw new TypeError('invalid_list')
+  return value
+}
+const caption = value => text(value, VISUAL_LIMITS.caption)
+
+/** A side named as { from, to }, "A-D", "A D" or "AD", for a figure with these point ids. */
+function segmentPair(value, ids) {
+  if (plain(value)) return [text(value.from, 6), text(value.to, 6)]
+  const raw = text(value, 13) ?? ''
+  const parts = raw.split(/[\s-]+/).filter(Boolean)
+  if (parts.length === 2) return parts
+  for (let i = 1; i < raw.length; i++) if (ids.has(raw.slice(0, i)) && ids.has(raw.slice(i))) return [raw.slice(0, i), raw.slice(i)]
+  return []
+}
+
+/** The last visual a learner was shown that can be pointed at (not a highlight or a step figure). */
+export function lastVisualIn(texts) {
+  let found = null
+  for (const value of Array.isArray(texts) ? texts : []) {
+    if (typeof value !== 'string' || !value.includes('```' + VISUAL_FENCE)) continue
+    for (const match of value.matchAll(/```cly-visual[^\n]*\n([\s\S]*?)\n```/g)) {
+      try { const visual = JSON.parse(match[1]); if (plain(visual) && POINTABLE.includes(visual.type) && !visual.focus) found = visual } catch {}
+    }
+  }
+  return found
+}
+export const POINTABLE = Object.freeze(['steps', 'number_line', 'venn', 'bar_chart', 'geometry', 'table', 'arrangement', 'ratio', 'equation'])
+export const POINT_LIMITS = Object.freeze({ perSession: 120, labels: 6, segments: 6, points: 8, cells: 8 })
+
+const squash = value => String(value ?? '').toLowerCase().normalize('NFKC').replace(/[\s·.,:;]+/g, ' ').replace(/[−–—]/g, '-').trim()
+
+/**
+ * Turns a point_at call into indices on the current visual. Throws when nothing named is on it,
+ * so the model is told and can try again rather than talking about a part that is not lit.
+ */
+export function normalizePointAt(spec, current) {
+  if (!plain(spec)) throw new TypeError('not_object')
+  if (!plain(current) || !POINTABLE.includes(current.type)) throw new TypeError('no_visual_on_board')
+  const wanted = list(spec.labels ?? [], 0, POINT_LIMITS.labels).map(value => squash(text(value, VISUAL_LIMITS.label))).filter(Boolean)
+  const named = value => value !== undefined && value !== null && wanted.includes(squash(value))
+  const step = spec.step === undefined || spec.step === null || spec.step === '' ? null : number(spec.step)
+  const focus = {}
+  const add = (key, value) => { const list = (focus[key] ??= []); if (!list.some(item => JSON.stringify(item) === JSON.stringify(value))) list.push(value) }
+  const byIndex = (key, length) => { if (step !== null && Number.isInteger(step) && step >= 1 && step <= length) add(key, step - 1) }
+  switch (current.type) {
+    case 'geometry': {
+      const ids = new Set(current.points.map(point => point.id))
+      const side = (from, to) => current.segments.findIndex(segment => (segment.from === from && segment.to === to) || (segment.from === to && segment.to === from))
+      for (const value of list(spec.segments ?? [], 0, POINT_LIMITS.segments)) {
+        const [from, to] = segmentPair(value, ids)
+        if (!ids.has(from) || !ids.has(to) || from === to) continue
+        const index = side(from, to)
+        // Part of a drawn side (BD on BC) is drawn solid over it; a new line (an altitude) dashed.
+        if (index >= 0) add('segments', index); else add('extra', { from, to, ...(onDrawnSide(current, from, to) ? { solid: true } : {}) })
+      }
+      for (const value of list(spec.points ?? [], 0, POINT_LIMITS.points)) {
+        const id = text(plain(value) ? value.id : value, 6)
+        if (ids.has(id)) add('points', id)
+      }
+      current.points.forEach(point => { if (named(point.id) || named(point.label)) add('points', point.id) })
+      current.segments.forEach((segment, i) => { if (named(segment.label) || named(segment.from + segment.to) || named(segment.to + segment.from)) add('segments', i) })
+      current.circles.forEach((circle, i) => { if (named(circle.label)) add('circles', i) })
+      break
+    }
+    case 'steps':
+      byIndex('steps', current.steps.length)
+      current.steps.forEach((item, i) => { if (named(item.title)) add('steps', i) })
+      break
+    case 'number_line':
+      current.points.forEach((point, i) => { if (named(point.label) || named(point.value)) add('marks', i) })
+      current.ranges.forEach((range, i) => { if (named(range.label)) add('ranges', i) })
+      break
+    case 'venn':
+      current.sets.forEach((set, i) => { if (named(set)) add('sets', i) })
+      current.regions.forEach((region, i) => { if (named(region.value)) add('regions', i) })
+      break
+    case 'bar_chart':
+      current.bars.forEach((bar, i) => { if (named(bar.label)) add('bars', i) })
+      break
+    case 'table':
+      for (const cell of list(spec.cells ?? [], 0, POINT_LIMITS.cells)) {
+        if (!plain(cell)) continue
+        const row = number(cell.row); const col = number(cell.col)
+        if (Number.isInteger(row) && Number.isInteger(col) && row >= 0 && row < current.rows.length && col >= 0 && col < current.columns.length) add('cells', { row, col })
+      }
+      current.columns.forEach((column, i) => { if (named(column)) add('columns', i) })
+      current.rows.forEach((row, r) => row.forEach((cell, c) => { if (cell && cell !== '?' && named(cell)) add('cells', { row: r, col: c }) }))
+      break
+    case 'arrangement':
+      byIndex('items', current.items.length)
+      current.items.forEach((item, i) => { if (item.label !== '?' && named(item.label)) add('items', i) })
+      break
+    case 'ratio':
+      current.groups.forEach((group, g) => {
+        if (named(group.label)) add('groups', g)
+        group.parts.forEach((part, j) => { if (named(part.label) || named(`${group.label} ${part.label}`)) add('parts', { group: g, part: j }) })
+      })
+      break
+    case 'equation':
+      byIndex('terms', current.terms.length)
+      current.terms.forEach((term, i) => { if (named(term.label)) add('terms', i) })
+      break
+  }
+  if (!Object.keys(focus).length) throw new TypeError('nothing_matched')
+  const note = caption(spec.note)
+  return note ? { ...focus, note } : focus
+}
+
+function onDrawnSide(figure, from, to) {
+  const at = new Map(figure.points.map(point => [point.id, point]))
+  const on = (p, a, b) => Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) <= 0.5 * Math.hypot(b.x - a.x, b.y - a.y)
+    && Math.min(a.x, b.x) - 0.5 <= p.x && p.x <= Math.max(a.x, b.x) + 0.5 && Math.min(a.y, b.y) - 0.5 <= p.y && p.y <= Math.max(a.y, b.y) + 0.5
+  return figure.segments.some(segment => on(at.get(from), at.get(segment.from), at.get(segment.to)) && on(at.get(to), at.get(segment.from), at.get(segment.to)))
+}
+
+/** A short list of what can be pointed at on the current visual, returned to the model on a miss. */
+export function pointableParts(current) {
+  if (!plain(current)) return []
+  const names = {
+    geometry: () => [...current.points.map(point => point.id), ...current.segments.map(segment => segment.from + segment.to), ...current.segments.map(segment => segment.label).filter(Boolean)],
+    steps: () => current.steps.map((item, i) => `step ${i + 1}`),
+    number_line: () => [...current.points.map(point => point.label ?? fmtNumber(point.value)), ...current.ranges.map(range => range.label).filter(Boolean)],
+    venn: () => [...current.sets, ...current.regions.map(region => region.value)],
+    bar_chart: () => current.bars.map(bar => bar.label),
+    table: () => current.columns,
+    arrangement: () => current.items.map(item => item.label).filter(label => label !== '?'),
+    ratio: () => current.groups.flatMap(group => [group.label, ...group.parts.map(part => part.label)]),
+    equation: () => current.terms.map(term => term.label),
+  }[current.type]
+  return names ? [...new Set(names())].slice(0, 20) : []
+}
+const fmtNumber = value => String(Number(Number(value).toFixed(3)))
+
+export const POINT_AT_DECLARATION = Object.freeze({
+  name: 'point_at',
+  description: 'Highlight a part of the visual already on the board (the last one you showed) while you talk about it: sides and points of a figure, a step, a mark or range on a number line, a set or region of a Venn diagram, a bar, table cells, an arrangement position, a ratio part or an equation term. Call it just before the sentence about that part; it lights up as you say it. It never draws a new visual. Invoke as a real function call; never say its name or arguments aloud.',
+  behavior: 'BLOCKING',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      segments: { type: 'ARRAY', items: { type: 'OBJECT', properties: { from: { type: 'STRING' }, to: { type: 'STRING' } } } },
+      points: { type: 'ARRAY', items: { type: 'STRING' } },
+      labels: { type: 'ARRAY', items: { type: 'STRING' } },
+      step: { type: 'NUMBER' },
+      cells: { type: 'ARRAY', items: { type: 'OBJECT', properties: { row: { type: 'NUMBER' }, col: { type: 'NUMBER' } } } },
+      note: { type: 'STRING' },
+    },
+  },
+})
+export const POINT_AT_KEYS = Object.freeze(Object.keys(POINT_AT_DECLARATION.parameters.properties))
+
+/** Voice instruction for the board; appended to the voice VISUALS rules. */
+export const BOARD_INSTRUCTION = `THE BOARD: the last visual you show stays pinned above the conversation while you speak, so the learner looks at it the whole time. Explain it part by part, and before each sentence about a particular part (a side, an angle's point, a length label, a step, a mark, a set or region, a bar, a cell, a seat, a ratio part or an equation term), call point_at with exactly that part so it lights up while you say it:
+- figure: segments (from, to) and points (ids), or labels (a side's label such as "8 cm"); a line not drawn yet (an altitude, a diagonal) appears dashed.
+- steps, arrangement or equation: step (1-based number); other visuals: labels (the exact label, set name, bar label, column name or cell text) or cells (zero-based row and col).
+- note: optional, a few words on what this part shows, such as "BD = 7, half of BC".
+Point at one thing per sentence, in the order you talk about it, and keep talking without pausing or announcing it. In voice use point_at instead of a focus visual for a figure that is already on the board; call show_visual only for a new visual. If point_at reports an error, name the part more simply or carry on without it.`

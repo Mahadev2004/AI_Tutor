@@ -25,21 +25,22 @@ test('three distinct teaching presets match the frontend and select supported pr
   }
 })
 
-test('legacy default remains moderate/Charon; configured style selects its voice unless explicitly overridden', () => {
+test('default voice is Achernar for every configured style unless CLY_VOICE picks Charon or Kore', () => {
   const defaults = loadConfig({ CLY_PROVIDER: 'mock' })
   assert.equal(defaults.teachingStyle, 'moderate')
-  assert.equal(defaults.voiceName, 'Charon')
-  for (const { id, voice } of TEACHING_STYLES) {
+  assert.equal(defaults.voiceName, 'Achernar')
+  for (const { id } of TEACHING_STYLES) {
     const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_TEACHING_STYLE: id })
     assert.equal(config.teachingStyle, id)
-    assert.equal(config.voiceName, voice)
+    assert.equal(config.voiceName, 'Achernar')
     const health = publicConfig(config)
     assert.equal(health.teachingStyle, id)
     assert.deepEqual(health.teachingStyles, TEACHING_STYLES)
     assert.equal(health.apiKey, undefined)
     assert.equal(health.siteSecret, undefined)
   }
-  assert.equal(loadConfig({ CLY_PROVIDER: 'mock', CLY_TEACHING_STYLE: 'soft', CLY_VOICE: 'Aoede' }).voiceName, 'Aoede')
+  assert.equal(loadConfig({ CLY_PROVIDER: 'mock', CLY_TEACHING_STYLE: 'soft', CLY_VOICE: 'Kore' }).voiceName, 'Kore')
+  assert.throws(() => loadConfig({ CLY_PROVIDER: 'mock', CLY_VOICE: 'Puck' }), /CLY_VOICE must be one of Achernar, Charon, Kore/)
   assert.throws(() => loadConfig({ CLY_PROVIDER: 'mock', CLY_TEACHING_STYLE: 'angry' }), /CLY_TEACHING_STYLE/)
   for (const invalid of ['angry', 'Soft', '', null, {}, []]) assert.throws(() => normalizeTeachingStyle(invalid), /strict, moderate or soft/)
 })

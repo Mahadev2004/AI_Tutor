@@ -144,7 +144,7 @@ test('voice comparison is exactly two sequential setup probes using the same mod
   assert.equal(fake.peak, 1)
   assert.equal(fake.active, 0)
   assert.equal(fake.calls[0].url, fake.calls[1].url)
-  assert.deepEqual(fake.sockets.map(socket => socket.sent[0].setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName), ['Charon', 'Puck'])
+  assert.deepEqual(fake.sockets.map(socket => socket.sent[0].setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName), ['Charon', 'Achernar'])
   assert.ok(fake.sockets.every(socket => socket.sent[0].setup.model === `models/${config.liveModel}`))
   assert.ok(report.probes.every(probe => probe.outcome === 'ready'))
 })

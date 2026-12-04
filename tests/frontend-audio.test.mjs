@@ -284,9 +284,9 @@ test('excessive playback backlog stops only the reply and records a diagnostic',
   assert.equal(b.sources.at(-1).started,true)
  }finally{b.instance.stop()}
 })
-test('normal three-minute expiry reports completion and releases capture',async()=>{
+test('host session expiry reports completion and releases capture',async()=>{
  const b=fakeBrowser();await b.start();await b.ready()
  await b.emit({type:'closed',reason:'session_limit'})
  assert.equal(b.stops,1)
- assert.match(b.errors.at(-1),/Three-minute voice session completed/)
+ assert.match(b.errors.at(-1),/Voice session completed/)
 })

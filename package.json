@@ -12,7 +12,7 @@
     "start:charon-test": "node server/index.mjs --charon-test",
     "dev": "node scripts/dev.mjs",
     "build": "tsc --noEmit && tsc -p integration/typecheck/tsconfig.json && vite build",
-    "build:worker": "node --import tsx --test tests/frontend-audio.test.mjs tests/board-focus.test.mjs tests/seating-diagram-fallback.test.mjs tests/seating-state-sync.test.mjs && node --import tsx --test --test-name-pattern='spoken stop command|manual stop reply|malformed circular arrangement' tests/live.test.mjs && npm run build && node scripts/build-worker-assets.mjs",
+    "build:worker": "node --import tsx --test tests/frontend-audio.test.mjs tests/board-focus.test.mjs tests/seating-diagram-fallback.test.mjs tests/seating-state-sync.test.mjs tests/guided-visual.test.mjs tests/diagram-labels.test.mjs && node --import tsx --test --test-name-pattern='spoken stop command|manual stop reply|malformed circular arrangement' tests/live.test.mjs && npm run build && node scripts/build-worker-assets.mjs",
     "deploy:worker": "npx wrangler@4 deploy -c cloudflare/cly-worker/wrangler.jsonc",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.mjs tests/*.test.ts",

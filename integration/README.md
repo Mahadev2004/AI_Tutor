@@ -236,3 +236,8 @@ The service keys questions, messages, transcripts and progress to the verified l
 Keep `runtime/cly.sqlite` on a persistent volume. The pilot is a single-process service; multiple replicas need coordinated persistence and sessions. Raw microphone recordings and the Gemini key are not written to SQLite. Text, authorized context and microphone audio are sent to Google in real Gemini mode.
 
 The store provides `deleteUserData(userId)` for a trusted account-erasure task. Connect it only through the host's authorized deletion workflow. It removes the learner's tutor records and sessions; it does not delete unrelated website records.
+
+
+### Voice limits and private diagnostics (1.15.0)
+
+There is no fixed three-minute product cap. The server still ends access when the authenticated website session expires, and preserves provider/session safety limits. `CLY_VOICE_MAX_SECONDS=0` (default) disables a separate global duration cap; a positive server-side setting is optional. A future plan allowance must be computed and enforced by the authenticated backend, not accepted from the browser. Provider token counts, modality usage and disconnect diagnostics are server logs only; do not expose them to students. The normal student activity panel is not an API cost report. Geometry requests use a complete figure with angle/length labels and continued caption-based focus even when the provider misses explicit pointing calls. Caption alignment remains approximate without word timestamps.

@@ -15,30 +15,30 @@ function profile(overrides: Partial<LearningProfile['preferences']> = {}): Learn
   }
 }
 
-test('saved Soft and Hindi defaults are displayed without being overridden by the host Charon fallback', () => {
+test('the tone shows as automatic and the voice comes from the host fallback, never from a saved style', () => {
   const value = profile()
   const before = structuredClone(value)
   const choice = displayedTeachingChoices(value, {}, { fallbackTeachingStyle: 'moderate', fallbackVoice: 'Charon' })
-  assert.deepEqual(choice, { language: 'hi', teachingStyle: 'soft', voice: 'Achernar' })
+  assert.deepEqual(choice, { language: 'hi', teachingStyle: 'auto', voice: 'Charon' })
   assert.deepEqual(value, before)
 })
 
-test('a deliberate temporary style or voice beats saved defaults and Match me can override saved Hindi', () => {
+test('a deliberate temporary tone or voice beats defaults, a tone never changes the voice, and Match me can override saved Hindi', () => {
   const value = profile({ voice: 'Aoede' })
-  assert.deepEqual(displayedTeachingChoices(value, { teachingStyle: 'strict', language: 'auto' }, {}), { language: 'auto', teachingStyle: 'strict', voice: 'Kore' })
+  assert.deepEqual(displayedTeachingChoices(value, { teachingStyle: 'strict', language: 'auto' }, {}), { language: 'auto', teachingStyle: 'strict', voice: 'Aoede' })
   assert.deepEqual(displayedTeachingChoices(value, { teachingStyle: 'strict', voice: 'Puck' }, {}), { language: 'hi', teachingStyle: 'strict', voice: 'Puck' })
 })
 
 test('pausing ignores stored preferences while explicit current controls still work', () => {
   const value = { ...profile({ voice: 'Aoede' }), enabled: false }
-  assert.deepEqual(displayedTeachingChoices(value, {}, { fallbackTeachingStyle: 'moderate', fallbackVoice: 'Charon' }), { language: 'auto', teachingStyle: 'moderate', voice: 'Charon' })
-  assert.deepEqual(displayedTeachingChoices(value, { teachingStyle: 'soft', language: 'en' }, {}), { language: 'en', teachingStyle: 'soft', voice: 'Achernar' })
+  assert.deepEqual(displayedTeachingChoices(value, {}, { fallbackTeachingStyle: 'moderate', fallbackVoice: 'Charon' }), { language: 'auto', teachingStyle: 'auto', voice: 'Charon' })
+  assert.deepEqual(displayedTeachingChoices(value, { teachingStyle: 'soft', language: 'en' }, {}), { language: 'en', teachingStyle: 'soft', voice: 'Charon' })
 })
 
 test('an unavailable profile uses display fallbacks without manufacturing an account choice', () => {
   const transient = {}
   const defaults = { fallbackTeachingStyle: 'strict' as const }
-  assert.deepEqual(displayedTeachingChoices(null, transient, defaults), { language: 'auto', teachingStyle: 'strict', voice: 'Kore' })
+  assert.deepEqual(displayedTeachingChoices(null, transient, defaults), { language: 'auto', teachingStyle: 'auto', voice: 'Charon' })
   assert.deepEqual(transient, {})
   assert.equal(Object.hasOwn(defaults, 'teachingStyle'), false)
 })

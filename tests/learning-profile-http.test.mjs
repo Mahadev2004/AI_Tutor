@@ -99,7 +99,7 @@ test('preferences survive login renewal while another account retains its own de
 for (const scope of ['question', 'dashboard']) test(`${scope} generation uses owned saved defaults and honors the current explicit override`, async t => {
   const f = await fixture(t)
   const cookie = await f.login()
-  assert.equal((await f.request('/learning-profile', { cookie, body: { preferences: { approach: 'example_first', language: 'hi', pace: 'slow', teachingStyle: 'soft' } } })).status, 200)
+  assert.equal((await f.request('/learning-profile', { cookie, body: { preferences: { approach: 'example_first', language: 'hi', pace: 'slow', teachingStyle: 'strict' } } })).status, 200)
   let id; let prefix
   if (scope === 'question') { id = await f.open(cookie); prefix = `/conversations/${id}` }
   else {
@@ -110,6 +110,7 @@ for (const scope of ['question', 'dashboard']) test(`${scope} generation uses ow
   const first = await f.request(`${prefix}/turns`, { cookie, body: { message, clientTurnId: 'remembered-default' } })
   assert.equal(first.status, 200, JSON.stringify(first.data))
   assert.equal(f.calls[0].language, 'hi')
+  // A saved style no longer applies: the tone is automatic, and a fresh start is soft.
   assert.equal(f.calls[0].teachingStyle, 'soft')
   assert.equal(f.calls[0].learnerProfile.preferences.approach, 'example_first')
   assert.equal(f.calls[0].learnerProfile.preferences.pace, 'slow')
@@ -117,13 +118,13 @@ for (const scope of ['question', 'dashboard']) test(`${scope} generation uses ow
   assert.equal(overridden.status, 200)
   assert.equal(f.calls[1].language, 'en')
   assert.equal(f.calls[1].teachingStyle, 'strict')
-  assert.equal((await f.request('/learning-profile', { cookie })).data.profile.preferences.teachingStyle, 'soft')
+  assert.equal((await f.request('/learning-profile', { cookie })).data.profile.preferences.teachingStyle, 'strict')
   const other = await f.login('learner-b')
   const otherChat = await f.open(other)
   await f.turn(other, otherChat, 'other-account')
   assert.equal(f.calls.at(-1).learnerProfile.preferences.approach, 'auto')
   assert.equal(f.calls.at(-1).language, 'auto')
-  assert.equal(f.calls.at(-1).teachingStyle, 'moderate')
+  assert.equal(f.calls.at(-1).teachingStyle, 'soft')
 })
 
 test('explicit explanation feedback changes the next recommendation without marking mastery or double counting', async t => {
@@ -206,7 +207,7 @@ test('pausing ignores saved defaults and blocks new learning while reset forgets
   await f.turn(cookie, id, 'paused-reply')
   assert.equal(f.calls.at(-1).learnerProfile.enabled, false)
   assert.equal(f.calls.at(-1).language, 'auto')
-  assert.equal(f.calls.at(-1).teachingStyle, 'moderate')
+  assert.equal(f.calls.at(-1).teachingStyle, 'soft')
   const beforeReset = (await f.request(`/conversations/${id}`, { cookie })).data
   const reset = await f.request('/learning-profile/reset', { cookie, body: {} })
   assert.equal(reset.status, 200)

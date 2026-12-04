@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, createContext, useContext, type ReactNode, type KeyboardEvent } from 'react'
+import { ClyMathText } from './ClyMathText'
 
 /**
  * Draws one validated Cly visual (server/visuals.mjs) inside a reply. Everything is plain SVG or
@@ -19,7 +20,10 @@ type TableVisual = { type: 'table'; columns: string[]; rows: string[][]; active:
 type Arrangement = { type: 'arrangement'; layout: 'row' | 'circle'; items: { label: string; active?: boolean }[]; caption?: string }
 type Ratio = { type: 'ratio'; groups: { label: string; parts: { label: string; value: number }[] }[]; unit?: string; caption?: string }
 type EquationVisual = { type: 'equation'; terms: { label: string; active?: boolean }[]; caption?: string }
-export type ClyVisualSpec = ClyHighlight | Steps | NumberLine | Venn | BarChart | Geometry | TableVisual | Arrangement | Ratio | EquationVisual
+export type ClyVisualSpec = (ClyHighlight | Steps | NumberLine | Venn | BarChart | Geometry | TableVisual | Arrangement | Ratio | EquationVisual) & { focusTargets?:string[]; hiddenTargets?:string[] }
+const PartContext = createContext<{focus:string[];hidden:string[];ask?:(label:string)=>void}>({focus:[],hidden:[]})
+function useParts(){const p=useContext(PartContext);return (id:string,label:string)=>({ 'data-cly-part':id, 'data-cly-focused':p.focus.includes(id)?'true':undefined, style:{opacity:p.hidden.includes(id)?0:p.focus.length&&!p.focus.includes(id)?0.36:1,visibility:p.hidden.includes(id)?'hidden' as const:undefined,cursor:p.ask?'pointer':undefined,transition:'opacity 140ms'}, ...(p.ask&&!p.hidden.includes(id)?{role:'button',tabIndex:0,'aria-label':'Ask about '+label,onClick:()=>p.ask?.(label),onKeyDown:(e:KeyboardEvent)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();p.ask?.(label)}}}:{})})}
+
 
 export const CLY_HIGHLIGHT_EVENT = 'cly:highlight'
 
@@ -31,7 +35,7 @@ const fmt = (value: number) => Number.isInteger(value) ? String(value) : String(
 
 function Frame({ caption, label, children }: { caption?: string; label: string; children: ReactNode }) {
   return (
-    <figure className="my-1 rounded-xl border border-line bg-paper px-3 py-2.5" aria-label={label}>
+    <figure className="my-1 min-w-0 rounded-xl border border-line bg-paper px-3 py-2.5 [&>svg]:mx-auto [&_[data-cly-focused=true]]:drop-shadow-sm [&_[data-cly-focused=true]]:font-semibold [&_[data-cly-focused=true]]:outline [&_[data-cly-focused=true]]:outline-1 [&_[data-cly-focused=true]]:outline-indigo/50" aria-label={label}>
       {children}
       {caption ? <figcaption className="mt-1.5 text-xs text-ink-muted">{caption}</figcaption> : null}
     </figure>
@@ -39,6 +43,7 @@ function Frame({ caption, label, children }: { caption?: string; label: string; 
 }
 
 function Highlight({ visual }: { visual: ClyHighlight }) {
+  const part = useParts()
   useEffect(() => {
     try { window.dispatchEvent(new CustomEvent(CLY_HIGHLIGHT_EVENT, { detail: visual })) } catch { /* no window */ }
   }, [visual])
@@ -47,7 +52,7 @@ function Highlight({ visual }: { visual: ClyHighlight }) {
     <Frame label={`${where}: highlighted text`}>
       <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-indigo">{where}</p>
       <p className="mt-1 text-[13px] leading-6 text-ink-2">
-        {visual.before}<mark className="rounded bg-indigo-tint px-0.5 font-medium text-ink">{visual.quote}</mark>{visual.after}
+        {visual.before}<mark {...part('quote',visual.quote)} className="rounded bg-indigo-tint px-0.5 font-medium text-ink">{visual.quote}</mark>{visual.after}
       </p>
       {visual.note ? <p className="mt-1 text-xs text-ink-muted">{visual.note}</p> : null}
     </Frame>
@@ -55,11 +60,12 @@ function Highlight({ visual }: { visual: ClyHighlight }) {
 }
 
 function StepFlow({ visual }: { visual: Steps }) {
+  const part = useParts()
   return (
     <Frame caption={visual.caption} label="Solution steps">
       <ol className="flex flex-wrap items-stretch gap-1.5 text-[12.5px]">
         {visual.steps.map((step, index) => (
-          <li key={index} className="flex items-center gap-1.5">
+          <li key={index} {...part("step:"+index,step.title)} className="flex items-center gap-1.5">
             <span className={`rounded-lg border px-2.5 py-1.5 ${index === visual.steps.length - 1 ? 'border-indigo bg-indigo-tint' : 'border-line-2 bg-paper-2'}`}>
               <span className="font-medium text-ink">{step.title}</span>
               {step.detail ? <span className="block text-[11.5px] text-ink-muted">{step.detail}</span> : null}
@@ -73,6 +79,7 @@ function StepFlow({ visual }: { visual: Steps }) {
 }
 
 function NumberLineView({ visual }: { visual: NumberLine }) {
+  const part = useParts()
   const x = (value: number) => 20 + ((value - visual.min) / (visual.max - visual.min)) * 280
   const ticks = Array.from({ length: 5 }, (_, i) => visual.min + ((visual.max - visual.min) * i) / 4)
   return (
@@ -80,14 +87,15 @@ function NumberLineView({ visual }: { visual: NumberLine }) {
       <svg viewBox="0 0 320 78" className="w-full max-w-sm" role="img">
         <line x1={14} x2={306} y1={40} y2={40} stroke={INK} strokeWidth={1.4} />
         {ticks.map((value, i) => <g key={i}><line x1={x(value)} x2={x(value)} y1={36} y2={44} stroke={MUTED} /><text x={x(value)} y={58} fontSize={10} textAnchor="middle" fill={MUTED}>{fmt(value)}</text></g>)}
-        {visual.ranges.map((range, i) => <g key={i}><line x1={x(range.from)} x2={x(range.to)} y1={40} y2={40} stroke={ACCENT} strokeWidth={5} strokeLinecap="round" opacity={0.75} />{range.label ? <text x={(x(range.from) + x(range.to)) / 2} y={74} fontSize={10} textAnchor="middle" fill={ACCENT}>{range.label}</text> : null}</g>)}
-        {visual.points.map((point, i) => <g key={i}><circle cx={x(point.value)} cy={40} r={4.5} fill={point.open ? 'white' : ACCENT} stroke={ACCENT} strokeWidth={1.6} />{point.label ? <text x={x(point.value)} y={26} fontSize={10.5} textAnchor="middle" fill={INK}>{point.label}</text> : null}</g>)}
+        {visual.ranges.map((range, i) => <g key={i} {...part("range:"+i,range.label ?? `${range.from} to ${range.to}`)}><line x1={x(range.from)} x2={x(range.to)} y1={40} y2={40} stroke={ACCENT} strokeWidth={5} strokeLinecap="round" opacity={0.75} />{range.label ? <text x={(x(range.from) + x(range.to)) / 2} y={74} fontSize={10} textAnchor="middle" fill={ACCENT}>{range.label}</text> : null}</g>)}
+        {visual.points.map((point, i) => <g key={i} {...part("point:"+i,point.label ?? String(point.value))}><circle cx={x(point.value)} cy={40} r={4.5} fill={point.open ? 'white' : ACCENT} stroke={ACCENT} strokeWidth={1.6} />{point.label ? <text x={x(point.value)} y={26} fontSize={10.5} textAnchor="middle" fill={INK}>{point.label}</text> : null}</g>)}
       </svg>
     </Frame>
   )
 }
 
 function VennView({ visual }: { visual: Venn }) {
+  const part = useParts()
   const three = visual.sets.length === 3
   const centers = three ? [[124, 56], [196, 56], [160, 108]] : [[125, 80], [195, 80]]
   const r = three ? 44 : 58
@@ -107,22 +115,23 @@ function VennView({ visual }: { visual: Venn }) {
     <Frame caption={visual.caption} label="Venn diagram">
       <svg viewBox="0 0 320 170" className="w-full max-w-sm" role="img">
         <rect x={4} y={4} width={312} height={162} rx={10} fill="none" stroke="rgb(var(--line-2, 221 221 225))" />
-        {centers.map(([cx, cy], i) => <circle key={i} cx={cx} cy={cy} r={r} fill={ACCENT} fillOpacity={0.08} stroke={ACCENT} strokeWidth={1.4} />)}
-        {visual.sets.map((name, i) => { const [cx, cy] = centers[i]!; const dx = three ? (i === 0 ? -1 : i === 1 ? 1 : 0) : (i === 0 ? -1 : 1); return <text key={i} x={i === 2 ? cx + r + 4 : cx + dx * (r - 6)} y={i === 2 ? cy + r - 6 : cy - r + 4} fontSize={10.5} fontWeight={600} textAnchor={i === 2 ? 'start' : dx < 0 ? 'end' : 'start'} fill={INK}>{name}</text> })}
-        {visual.regions.map((region, i) => { const [x, y] = spot(region.sets); return <text key={i} x={x} y={y! + 4} fontSize={12} fontWeight={600} textAnchor="middle" fill={INK}>{region.value}</text> })}
-        {visual.outside ? <text x={300} y={156} fontSize={11} textAnchor="end" fill={MUTED}>Neither: {visual.outside}</text> : null}
+        {centers.map(([cx, cy], i) => <circle key={i} {...part("set:"+i,visual.sets[i]!)} cx={cx} cy={cy} r={r} fill={ACCENT} fillOpacity={0.08} stroke={ACCENT} strokeWidth={1.4} />)}
+        {visual.sets.map((name, i) => { const [cx, cy] = centers[i]!; const dx = three ? (i === 0 ? -1 : i === 1 ? 1 : 0) : (i === 0 ? -1 : 1); return <text key={i} {...part("set:"+i,name)} x={i === 2 ? cx + r + 4 : cx + dx * (r - 6)} y={i === 2 ? cy + r - 6 : cy - r + 4} fontSize={10.5} fontWeight={600} textAnchor={i === 2 ? 'start' : dx < 0 ? 'end' : 'start'} fill={INK}>{name}</text> })}
+        {visual.regions.map((region, i) => { const [x, y] = spot(region.sets); return <text key={i} {...part("region:"+i,visual.sets.filter((_,j)=>region.sets.includes(j)).join(" and ")+": "+region.value)} x={x} y={y! + 4} fontSize={12} fontWeight={600} textAnchor="middle" fill={INK}>{region.value}</text> })}
+        {visual.outside ? <text {...part("outside","Neither: "+visual.outside)} x={300} y={156} fontSize={11} textAnchor="end" fill={MUTED}>Neither: {visual.outside}</text> : null}
       </svg>
     </Frame>
   )
 }
 
 function BarChartView({ visual }: { visual: BarChart }) {
+  const part = useParts()
   const max = Math.max(...visual.bars.map(bar => Math.abs(bar.value)), 1)
   return (
     <Frame caption={visual.caption} label="Bar chart">
       <div className="space-y-1.5">
         {visual.bars.map((bar, i) => (
-          <div key={i} className="grid grid-cols-[minmax(0,7rem)_1fr_auto] items-center gap-2 text-[12px]">
+          <div key={i} {...part("bar:"+i,bar.label+": "+bar.value)} className="grid grid-cols-[minmax(0,7rem)_1fr_auto] items-center gap-2 text-[12px]">
             <span className="truncate text-ink-2" title={bar.label}>{bar.label}</span>
             <span className="h-3 rounded-sm" style={{ width: `${Math.max(2, (Math.abs(bar.value) / max) * 100)}%`, background: bar.value < 0 ? MUTED : ACCENT }} />
             <span className="tabular-nums text-ink">{fmt(bar.value)}{visual.unit ? ` ${visual.unit}` : ''}</span>
@@ -133,47 +142,69 @@ function BarChartView({ visual }: { visual: BarChart }) {
   )
 }
 
-function GeometryView({ visual }: { visual: Geometry }) {
-  const at = new Map(visual.points.map(point => [point.id, point]))
-  const S = 2.6
-  const cx = visual.points.reduce((t, p) => t + p.x, 0) / visual.points.length
-  const cy = visual.points.reduce((t, p) => t + p.y, 0) / visual.points.length
-  // Segment labels sit just outside the figure, away from its centre, so they do not cover points.
-  const labelAt = (a: { x: number; y: number }, b: { x: number; y: number }) => {
-    const mx = (a.x + b.x) / 2; const my = (a.y + b.y) / 2
-    let nx = a.y - b.y; let ny = b.x - a.x
-    const length = Math.hypot(nx, ny) || 1
-    nx /= length; ny /= length
-    if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny }
-    return [(mx + nx * 6) * S, (my + ny * 6) * S + 4]
+function GeometryView({ visual }: { visual: Geometry & {focusTargets?:string[]} }) {
+  const part=useParts()
+  const at = new Map(visual.points.map(p=>[p.id,{x:p.x*2.6,y:p.y*2.6}]))
+  const cx=visual.points.reduce((t,p)=>t+p.x*2.6,0)/visual.points.length
+  const cy=visual.points.reduce((t,p)=>t+p.y*2.6,0)/visual.points.length
+  const lines=visual.segments.flatMap(s=>{const a=at.get(s.from),b=at.get(s.to);return a&&b?[{a,b}]:[]})
+  const boxes:{x:number;y:number;w:number;h:number}[]=[]
+  const labels:{id:string;label:string;x:number;y:number;active:boolean;ax:number;ay:number}[]=[]
+  const distance=(x:number,y:number,a:{x:number;y:number},b:{x:number;y:number})=>{const dx=b.x-a.x,dy=b.y-a.y;const t=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(x-a.x-t*dx,y-a.y-t*dy)}
+  function place(id:string,label:string,ax:number,ay:number,dx:number,dy:number,active:boolean){
+    const w=Math.min(156,Math.max(14,label.length*6.4)),h=15
+    const angle=Math.atan2(dy,dx)
+    let best={x:ax+18*Math.cos(angle),y:ay+18*Math.sin(angle),score:Infinity}
+    for(const radius of [16,25,38,52,68])for(const delta of [0,0.65,-0.65,1.3,-1.3,2,-2,Math.PI]){
+      const x=ax+radius*Math.cos(angle+delta),y=ay+radius*Math.sin(angle+delta)
+      const box={x:x-w/2,y:y-h/2,w,h}
+      const overlap=boxes.filter(b=>box.x<b.x+b.w+3&&box.x+w+3>b.x&&box.y<b.y+b.h+3&&box.y+h+3>b.y).length
+      const crossing=lines.filter(l=>distance(x,y,l.a,l.b)<Math.min(w/2,16)+5).length
+      const point=Array.from(at.values()).filter(p=>Math.abs(p.x-x)<w/2+5&&Math.abs(p.y-y)<h/2+5).length
+      const ring=visual.circles.filter(c=>{const p=at.get(c.center);return p&&Math.abs(Math.hypot(x-p.x,y-p.y)-c.radius*2.6)<10}).length
+      const score=overlap*1000+crossing*100+point*200+ring*80+radius+Math.abs(delta)*8
+      if(score<best.score)best={x,y,score}
+    }
+    boxes.push({x:best.x-w/2,y:best.y-h/2,w,h});labels.push({id,label,x:best.x,y:best.y,active,ax,ay})
   }
-  return (
-    <Frame caption={visual.caption ?? (visual.focus ? 'This step' : 'Sketch, not to scale')} label={visual.focus ? 'Figure for this step' : 'Geometry sketch'}>
-      <svg viewBox="-20 -20 300 300" className={`w-full ${visual.focus ? 'max-w-[12rem]' : 'max-w-[16rem]'}`} role="img">
-        {visual.circles.map((circle, i) => { const c = at.get(circle.center)!; return <g key={i}><circle cx={c.x * S} cy={c.y * S} r={circle.radius * S} fill={TINT} fillOpacity={0.5} stroke={ACCENT} strokeWidth={1.5} />{circle.label ? <text x={c.x * S} y={(c.y - circle.radius) * S - 5} fontSize={11} textAnchor="middle" fill={ACCENT}>{circle.label}</text> : null}</g> })}
-        {visual.segments.map((segment, i) => { const a = at.get(segment.from)!; const b = at.get(segment.to)!; return <g key={i}><line x1={a.x * S} y1={a.y * S} x2={b.x * S} y2={b.y * S} stroke={segment.highlight ? ACCENT : visual.focus ? MUTED : INK} strokeWidth={segment.highlight ? 4 : 1.6} strokeLinecap="round" strokeDasharray={segment.dashed ? '5 4' : undefined} />{segment.label ? <text x={labelAt(a, b)[0]} y={labelAt(a, b)[1]} fontSize={11} textAnchor="middle" fill={ACCENT} paintOrder="stroke" stroke="white" strokeWidth={3}>{segment.label}</text> : null}</g> })}
-        {visual.points.map(point => <g key={point.id}><circle cx={point.x * S} cy={point.y * S} r={point.highlight ? 5 : 3.2} fill={point.highlight ? ACCENT : INK} /><text x={point.x * S + 6} y={point.y * S - 6} fontSize={12} fontWeight={600} fill={point.highlight ? ACCENT : INK}>{point.label ?? point.id}</text></g>)}
-      </svg>
-    </Frame>
-  )
+  const selected=visual.focusTargets??[]
+  const isActive=(id:string,old?:boolean)=>selected.includes(id)||Boolean(old)
+  for(const p of visual.points){const q=at.get(p.id)!;place('point:'+p.id,p.label??p.id,q.x,q.y,q.x-cx||1,q.y-cy||-1,isActive('point:'+p.id,p.highlight))}
+  for(const s of visual.segments){if(!s.label)continue;const a=at.get(s.from),b=at.get(s.to);if(!a||!b)continue;const x=(a.x+b.x)/2,y=(a.y+b.y)/2;let dx=a.y-b.y,dy=b.x-a.x;if(dx*(x-cx)+dy*(y-cy)<0){dx=-dx;dy=-dy}place('line:'+s.from+':'+s.to,s.label,x,y,dx,dy,isActive('line:'+s.from+':'+s.to,s.highlight))}
+  for(const [i,c] of visual.circles.entries()){const p=at.get(c.center);if(p&&c.label)place('circle:'+i,c.label,p.x,p.y-c.radius*2.6,0,-1,isActive('circle:'+i))}
+  const minX=Math.min(-24,...boxes.map(b=>b.x-10),...visual.circles.map(c=>(at.get(c.center)?.x??0)-c.radius*2.6-10))
+  const minY=Math.min(-24,...boxes.map(b=>b.y-10),...visual.circles.map(c=>(at.get(c.center)?.y??0)-c.radius*2.6-10))
+  const maxX=Math.max(284,...boxes.map(b=>b.x+b.w+10),...visual.circles.map(c=>(at.get(c.center)?.x??0)+c.radius*2.6+10))
+  const maxY=Math.max(284,...boxes.map(b=>b.y+b.h+10),...visual.circles.map(c=>(at.get(c.center)?.y??0)+c.radius*2.6+10))
+  return <Frame caption={visual.caption??'Sketch, not to scale'} label="Geometry sketch"><svg viewBox={minX+' '+minY+' '+(maxX-minX)+' '+(maxY-minY)} className="mx-auto w-full max-w-[22rem]" role="img">
+    {visual.circles.map((c,i)=>{const p=at.get(c.center);return p?<g key={i} {...part('circle:'+i,c.label??'Circle')}><circle cx={p.x} cy={p.y} r={c.radius*2.6} fill={TINT} fillOpacity={.3} stroke={ACCENT} strokeWidth={isActive('circle:'+i)?4:1.5}/></g>:null})}
+    {visual.segments.map((s,i)=>{const a=at.get(s.from),b=at.get(s.to),id='line:'+s.from+':'+s.to;return a&&b?<g key={i} {...part(id,s.from+s.to+(s.label?': '+s.label:''))}><line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={isActive(id,s.highlight)?ACCENT:INK} strokeWidth={isActive(id,s.highlight)?4:1.6} strokeDasharray={s.dashed?'5 4':undefined} strokeLinecap="round"/><line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth={14}/></g>:null})}
+    {visual.points.map(p=>{const q=at.get(p.id)!,id='point:'+p.id;return <g key={p.id} {...part(id,p.label??p.id)}><circle cx={q.x} cy={q.y} r={isActive(id,p.highlight)?5:3.2} fill={isActive(id,p.highlight)?ACCENT:INK}/></g>})}
+    {labels.map((l,i)=><g key={i} {...part(l.id,l.label)}>{Math.hypot(l.x-l.ax,l.y-l.ay)>32?<line x1={l.ax} y1={l.ay} x2={l.x} y2={l.y} stroke={MUTED} strokeWidth={.7} strokeDasharray="2 3"/>:null}<text x={l.x} y={l.y+4} fontSize={11} fontWeight={l.active?800:600} textAnchor="middle" fill={l.active?ACCENT:INK} paintOrder="stroke" stroke="white" strokeWidth={5} strokeLinejoin="round">{l.label}</text></g>)}
+  </svg></Frame>
 }
 
 function TableView({ visual, ask }: { visual: TableVisual; ask?: (label: string) => void }) {
-  return <Frame caption={visual.caption} label="Assignment table"><div className="overflow-x-auto"><table className="w-full border-collapse text-left text-xs"><thead><tr>{visual.columns.map((col, i) => <th key={i} scope="col" className="border-b border-line bg-paper-2 p-2">{col}</th>)}</tr></thead><tbody>{visual.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} className={`border-b border-line p-2 ${visual.active.some(a => a.row === r && a.col === c) ? 'bg-indigo-tint font-semibold' : ''}`}><VisualItem label={cell || '—'} context={`row ${r + 1}, column ${visual.columns[c]}: ${cell || 'unknown'}`} ask={ask}/></td>)}</tr>)}</tbody></table></div></Frame>
+  const part = useParts()
+  return <Frame caption={visual.caption} label="Assignment table"><div className="overflow-x-auto"><table className="w-full border-collapse text-left text-xs"><thead><tr>{visual.columns.map((col, i) => <th key={i} scope="col" className="border-b border-line bg-paper-2 p-2">{col}</th>)}</tr></thead><tbody>{visual.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} {...part("cell:"+r+":"+c,`row ${r+1}, ${visual.columns[c]}: ${cell}`)} className={`border-b border-line p-2 ${visual.active.some(a => a.row === r && a.col === c) ? 'bg-indigo-tint font-semibold' : ''}`}><VisualItem label={cell || '—'} context={`row ${r + 1}, column ${visual.columns[c]}: ${cell || 'unknown'}`} ask={ask}/></td>)}</tr>)}</tbody></table></div></Frame>
 }
 function VisualItem({ label, context, ask }: { label: string; context?: string; ask?: (label: string) => void }) {
   return ask ? <button type="button" className="break-words rounded px-0.5 text-left hover:underline focus-visible:ring-2 focus-visible:ring-indigo" title="Ask Cly about this element" onClick={() => ask(context ?? label)}>{label}</button> : <span>{label}</span>
 }
 function ArrangementView({ visual, ask }: { visual: Arrangement; ask?: (label: string) => void }) {
-  return <Frame caption={visual.caption} label={visual.layout === 'circle' ? 'Clockwise seating arrangement' : 'Ordering arrangement'}>{visual.layout === 'circle' ? <svg viewBox="0 0 280 260" className="mx-auto w-full max-w-xs" aria-label="Clockwise arrangement" role="img"><circle cx={140} cy={130} r={79} fill="none" stroke={MUTED} strokeDasharray="4 4"/>{visual.items.map((item, i) => { const angle = -Math.PI/2 + i * 2 * Math.PI / visual.items.length; const x = 140 + 99*Math.cos(angle); const y = 130 + 99*Math.sin(angle); return <g key={i}><circle cx={x} cy={y} r={17} fill={item.active ? TINT : 'white'} stroke={item.active ? ACCENT : MUTED}/><text x={x} y={y+4} fontSize={10} textAnchor="middle" fill={INK}>{i+1}</text></g> })}</svg> : null}<ol className="flex flex-wrap gap-2">{visual.items.map((item,i) => <li key={i} className={`rounded-lg border px-2 py-1 text-xs ${item.active ? 'border-indigo bg-indigo-tint' : 'border-line-2'}`}><span className="mr-1 text-ink-muted">{i+1}.</span><VisualItem label={item.label} context={`position ${i+1}: ${item.label}`} ask={ask}/></li>)}</ol></Frame>
+  const part = useParts()
+  return <Frame caption={visual.caption} label={visual.layout === 'circle' ? 'Clockwise seating arrangement' : 'Ordering arrangement'}>{visual.layout === 'circle' ? <svg viewBox="0 0 280 260" className="mx-auto w-full max-w-xs" aria-label="Clockwise arrangement" role="img"><circle cx={140} cy={130} r={79} fill="none" stroke={MUTED} strokeDasharray="4 4"/>{visual.items.map((item, i) => { const angle = -Math.PI/2 + i * 2 * Math.PI / visual.items.length; const x = 140 + 99*Math.cos(angle); const y = 130 + 99*Math.sin(angle); return <g key={i} {...part("item:"+i,item.label)}><circle cx={x} cy={y} r={17} fill={item.active ? TINT : 'white'} stroke={item.active ? ACCENT : MUTED}/><text x={x} y={y+4} fontSize={10} textAnchor="middle" fill={INK}>{item.label.length<=5?item.label:i+1}</text></g> })}</svg> : null}<ol className="flex flex-wrap gap-2">{visual.items.map((item,i) => <li key={i} {...part("item:"+i,item.label)} className={`rounded-lg border px-2 py-1 text-xs ${item.active ? 'border-indigo bg-indigo-tint' : 'border-line-2'}`}><span className="mr-1 text-ink-muted">{i+1}.</span><VisualItem label={item.label} context={`position ${i+1}: ${item.label}`} ask={ask}/></li>)}</ol></Frame>
 }
+function RatioPart({id,label,value,color}:{id:string;label:string;value:number;color:string}) {const part=useParts()(id,label);return <div {...part} style={{...part.style,flexGrow:value,flexBasis:0,minWidth:0,background:color}} title={label}/>}
 function RatioView({ visual, ask }: { visual: Ratio; ask?: (label: string) => void }) {
+  const part = useParts()
   const palette = ['#4f46e5','#0f766e','#b45309','#be185d','#475569','#7c3aed']
   const max = Math.max(...visual.groups.map(g => g.parts.reduce((sum,p)=>sum+p.value,0)))
-  return <Frame caption={visual.caption} label="Ratio and mixture model"><div className="space-y-3">{visual.groups.map((group,i) => <div key={i}><div className="text-xs font-semibold">{group.label}</div><div className="my-1 flex h-5 overflow-hidden rounded border border-line" style={{width: `${group.parts.reduce((s,p)=>s+p.value,0)/max*100}%`}}>{group.parts.map((p,j)=><div key={j} style={{flexGrow:p.value,flexBasis:0,minWidth:0,background:palette[j]}} title={`${p.label}: ${p.value}`}/>)}</div><div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{group.parts.map((p,j)=><span key={j} className="flex items-center gap-1"><span aria-hidden style={{background:palette[j]}} className="inline-block h-2 w-2 rounded-sm"/><VisualItem label={`${p.label}: ${fmt(p.value)}${visual.unit ? ' '+visual.unit : ''}`} context={`${group.label}, ${p.label}: ${p.value} ${visual.unit ?? ''}`} ask={ask}/></span>)}</div></div>)}</div></Frame>
+  return <Frame caption={visual.caption} label="Ratio and mixture model"><div className="space-y-3">{visual.groups.map((group,i) => <div key={i}><div className="text-xs font-semibold">{group.label}</div><div className="my-1 flex h-5 overflow-hidden rounded border border-line" style={{width: `${group.parts.reduce((s,p)=>s+p.value,0)/max*100}%`}}>{group.parts.map((p,j)=><RatioPart key={j} id={"part:"+i+":"+j} label={`${group.label}, ${p.label}: ${p.value}`} value={p.value} color={palette[j]!}/>)}</div><div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{group.parts.map((p,j)=><span key={j} {...part("part:"+i+":"+j,`${group.label}, ${p.label}: ${p.value}`)} className="flex items-center gap-1"><span aria-hidden style={{background:palette[j]}} className="inline-block h-2 w-2 rounded-sm"/><VisualItem label={`${p.label}: ${fmt(p.value)}${visual.unit ? ' '+visual.unit : ''}`} context={`${group.label}, ${p.label}: ${p.value} ${visual.unit ?? ''}`} ask={ask}/></span>)}</div></div>)}</div></Frame>
 }
 function EquationView({ visual, ask }: { visual: EquationVisual; ask?: (label: string) => void }) {
-  return <Frame caption={visual.caption} label="Highlighted equation"><div className="flex flex-wrap items-baseline gap-1 font-mono text-sm">{visual.terms.map((term,i)=><span key={i} className={term.active ? 'rounded bg-indigo-tint px-1 font-semibold ring-1 ring-indigo/40' : ''}><VisualItem label={term.label} ask={ask}/></span>)}</div></Frame>
+  const part = useParts()
+  return <Frame caption={visual.caption} label="Highlighted equation"><div className="flex flex-wrap items-baseline gap-1 font-mono text-sm">{visual.terms.map((term,i)=><span key={i} {...part("term:"+i,term.label)} className={term.active ? 'rounded bg-indigo-tint px-1 font-semibold ring-1 ring-indigo/40' : ''}><ClyMathText text={"\\("+term.label+"\\)"} preserveWhitespace={false} /></span>)}</div></Frame>
 }
 
 /** Parses a ```cly-visual block; returns null for anything unexpected. */
@@ -184,12 +215,12 @@ export function parseClyVisual(source: string): ClyVisualSpec | null {
   } catch { return null }
 }
 
-export function ClyVisual({ visual, onAsk }: { visual: ClyVisualSpec; onAsk?: (label: string) => void }) {
+function ClyVisualBody({ visual }: { visual: ClyVisualSpec }) {
   try {
-    if (visual.type === 'table' && Array.isArray(visual.columns) && Array.isArray(visual.rows) && Array.isArray(visual.active) && visual.rows.every(row => Array.isArray(row) && row.length === visual.columns.length)) return <TableView visual={visual} ask={onAsk} />
-    if (visual.type === 'arrangement' && Array.isArray(visual.items) && visual.items.length > 1) return <ArrangementView visual={visual} ask={onAsk} />
-    if (visual.type === 'ratio' && Array.isArray(visual.groups) && visual.groups.length && visual.groups.every(g => Array.isArray(g.parts) && g.parts.length && g.parts.some(p => p.value > 0))) return <RatioView visual={visual} ask={onAsk} />
-    if (visual.type === 'equation' && Array.isArray(visual.terms)) return <EquationView visual={visual} ask={onAsk} />
+    if (visual.type === 'table' && Array.isArray(visual.columns) && Array.isArray(visual.rows) && Array.isArray(visual.active) && visual.rows.every(row => Array.isArray(row) && row.length === visual.columns.length)) return <TableView visual={visual} />
+    if (visual.type === 'arrangement' && Array.isArray(visual.items) && visual.items.length > 1) return <ArrangementView visual={visual} />
+    if (visual.type === 'ratio' && Array.isArray(visual.groups) && visual.groups.length && visual.groups.every(g => Array.isArray(g.parts) && g.parts.length && g.parts.some(p => p.value > 0))) return <RatioView visual={visual} />
+    if (visual.type === 'equation' && Array.isArray(visual.terms)) return <EquationView visual={visual} />
     if (visual.type === 'highlight') return <Highlight visual={visual} />
     if (visual.type === 'steps' && Array.isArray(visual.steps)) return <StepFlow visual={visual} />
     if (visual.type === 'number_line' && Array.isArray(visual.points)) return <NumberLineView visual={visual} />
@@ -198,4 +229,8 @@ export function ClyVisual({ visual, onAsk }: { visual: ClyVisualSpec; onAsk?: (l
     if (visual.type === 'geometry' && Array.isArray(visual.points)) return <GeometryView visual={visual} />
   } catch { /* fall through */ }
   return null
+}
+
+export function ClyVisual({visual,onAsk}:{visual:ClyVisualSpec;onAsk?:(label:string)=>void}){
+  return <PartContext.Provider value={{focus:visual.focusTargets??[],hidden:visual.hiddenTargets??[],ask:onAsk}}><ClyVisualBody visual={visual} /></PartContext.Provider>
 }

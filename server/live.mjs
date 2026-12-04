@@ -6,7 +6,7 @@ import { assessTutorMessage } from './conduct.mjs';
 import { validActiveSeconds } from './tone.mjs';
 import { teachingStyleInstruction } from './teaching-style.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
-import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker, coordinateDiagramFallback } from './visuals.mjs';
+import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker, requestedDiagramFallback } from './visuals.mjs';
 import { BOARD_INSTRUCTION, POINT_AT_DECLARATION, POINT_AT_KEYS, POINT_LIMITS, POINTABLE, lastVisualIn, normalizePointAt, pointableParts, inferCaptionFocus } from './board.mjs';
 import { isStopCommand } from './voice-controls.mjs';
 
@@ -345,12 +345,15 @@ export function attachLiveSession(client, options) {
   }
   let shownDiagram = false;
   let typedDiagramRequest = '';
-  function ensureRequestedDiagram() {
-    if(shownDiagram||discardAssistant)return false;
-    const visual=coordinateDiagramFallback(visualQuestion,userText||typedDiagramRequest);
+  function ensureRequestedDiagram(forceArrangement=false) {
+    if(shownDiagram||discardAssistant||holdOutput)return false;
+    const request=userText||typedDiagramRequest;
+    // A failed explicit arrangement tool is also evidence of visual intent.
+    const visual=requestedDiagramFallback(visualQuestion,forceArrangement ? request+' diagram' : request);
     if(!visual)return false;
-    boardVisual=visual;shownDiagram=true;
+    boardVisual=visual;shownDiagram=true;captionTail='';lastFocusKey='';explicitPointed=false;
     assistantRawText += '\n\n'+visualFence(visual)+'\n\n';
+    sendClient({type:'board',visual,focus:null});
     sendClient({type:'guided_cue',id:'fallback-'+Date.now(),visual});
     publishAssistantTranscript();
     logVisual('voice','fallback',{type:visual.type});
@@ -548,7 +551,7 @@ export function attachLiveSession(client, options) {
           const checked = visualQuestion.mode === 'hint' && spec?.type !== 'highlight' ? { reason: 'hint_visual_restricted' } : visuals.check(spec, visualQuestion);
           if (!checked.visual) throw new Error(checked.reason);
           const visual = checked.visual;
-          if(visual.type==='geometry')shownDiagram=true;
+          if(['geometry','arrangement','number_line','venn','bar_chart','ratio'].includes(visual.type))shownDiagram=true;
           logVisual('voice', 'shown', { type: spec.type });
           // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
@@ -559,7 +562,9 @@ export function attachLiveSession(client, options) {
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed:true,parts:pointableParts(visual),...currentTone() } };
         } catch (error) {
           logVisual('voice', 'dropped', { type: spec?.type, reason: String(error?.message || 'invalid').slice(0, 60) });
-          response = { id: call.id, name: VISUAL_TOOL_NAME, response: ensureRequestedDiagram() ? {displayed:true, ...currentTone(), note:'A coordinate diagram is visible. Explain it using the given vertices.'} : { error: 'The visual was not displayed. Retry once with a simpler valid visual; a highlight must copy exact question words. Do not claim it was shown.' } };
+          const recovered=ensureRequestedDiagram(spec?.type==='arrangement');
+          const reason=String(error?.message||'invalid').slice(0,60);
+          response = { id: call.id, name: VISUAL_TOOL_NAME, response: recovered ? {displayed:true, ...currentTone(), parts:pointableParts(boardVisual), note:boardVisual.type==='arrangement'?'A validated circular seating diagram is visible: '+boardVisual.caption+'. Explain the positions and movements and point at the relevant chairs.':'A validated coordinate diagram is visible. Explain it using the given vertices.'} : { error: 'Visual rejected: '+reason+'. Retry with the correct fields. For arrangement, items must be an array of 2-12 chair entries, including empty chairs. Do not claim display success.' } };
         }
         toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
         responses.push(response);

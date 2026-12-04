@@ -111,7 +111,13 @@ const NORMALIZERS = {
     return { type: 'table', columns, rows, active }
   },
   arrangement(spec) {
-    const items = list(spec.items, 2, 12).map(item => {
+    // A malformed array must identify its field, rather than the generic "Invalid list."
+    let raw = spec.items
+    if (typeof raw === 'string' && raw.length <= 1800) {
+      try { raw = JSON.parse(raw) } catch { throw new TypeError('arrangement.items: expected JSON array') }
+    }
+    if (!Array.isArray(raw) || raw.length < 2 || raw.length > 12) throw new TypeError('arrangement.items: expected 2-12 entries')
+    const items = raw.map(item => {
       const value = text(plain(item) ? item.label : item, 32) ?? '?'
       return { label: value, ...(plain(item) && item.active === true ? { active: true } : {}) }
     })
@@ -230,14 +236,15 @@ export function visualTargetIds(v) {
     default: return []
   }
 }
-function guidedTargets(value, valid) {
-  if (value === undefined) return []
-  return [...new Set(list(value,0,24).map(id=>text(id,40,{required:true})))].filter(id=>valid.includes(id))
+function guidedTargets(value, valid, field = 'targets') {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value) || value.length > 24) throw new TypeError(field + ': expected array of up to 24 IDs')
+  return [...new Set(value.map(id=>text(id,40,{required:true})))].filter(id=>valid.includes(id))
 }
 function decorateGuided(v, spec) {
   const valid = visualTargetIds(v)
   const targets = guidedTargets(spec.targets, valid)
-  const hiddenTargets = guidedTargets(spec.hide, valid)
+  const hiddenTargets = guidedTargets(spec.hide, valid, 'hide')
   return {...v, ...(targets.length?{focusTargets:targets}:{}), ...(hiddenTargets.length?{hiddenTargets}:{} )}
 }
 
@@ -353,7 +360,7 @@ const VOICE_FIELDS = `show_visual fields by type:
 - bar_chart: bars (each label and value), unit (optional).
 - geometry: points (each id, x, y; real lengths are fine, the sketch is fitted automatically; y grows downward), segments (each from, to, label), circles (each center, radius, label).
 - table: columns (names), rows (arrays of cell strings), active (zero-based row and col).
-- arrangement: layout ("row" or "circle"), items (label and optional active boolean).
+- arrangement: layout ("row" or "circle"), items (an array of 2 to 12 objects, each with label and optional active boolean). For seven chairs use exactly seven entries ordered clockwise, including empty seats; e.g. {"type":"arrangement","layout":"circle","items":[{"label":"Empty"},{"label":"Davies"},{"label":"Empty"},{"label":"Bashir"},{"label":"Empty"},{"label":"Aslam"},{"label":"Chhavi"}]}. Never omit items, put the entire list in a single label, or omit a person who moved. Use an actual arrangement rather than replacing a requested circle with a table.
 - ratio: groups (label, parts each label and nonnegative value), unit.
 - equation: terms (label and active boolean, literal mathematical fragments).
 - focus: segments (each from, to: the sides this step uses), points (each id), note (what this step does, one short line). It redraws the last figure with those highlighted.
@@ -431,4 +438,34 @@ export function coordinateDiagramFallback(question, request) {
     segments:[{from:'P',to:'Q'},{from:'Q',to:'R'},{from:'R',to:'S'},{from:'S',to:'P'},{from:'Q',to:'S',dashed:true,label:'QS'},{from:'X1',to:'X2'}],
     caption:'Parallelogram PQRS and the diagonal QS crossing the x-axis'};
   return normalizeVisual(spec,question);
+}
+
+/** Only the independently checked CAT 2025 seating set, with its exact reviewed context.
+ * Never use these positions for other seating problems or for hints.
+ * Each state is in the order Aslam, Bashir, Chhavi, Davies; the two paths
+ * differ only at turn 7. All states were enumerated using the first-empty rule.
+ */
+const REVIEWED_SEATING_CONTEXT = "A round table has seven chairs around it. The chairs are numbered 1 through 7 in a clockwise direction. Four friends, Aslam, Bashir, Chhavi, and Davies, sit on four of the chairs. In the starting position, Aslam and Chhavi are sitting next to each other, while for Bashir as well as Davies, there are empty chairs on either side of the chairs that are sitting on. The friends take turns moving either clockwise or counter clockwise from their chair. The friend who has to move in a turn occupies the first empty chair in whichever direction (s)he chooses to move. Aslam moves first (Turn 1), followed by Bashir, Chhavi, and Davies (Turns 2, 3, and 4, respectively). Then Aslam moves again followed by Bashir, and Chhavi (Turns 5, 6, and 7, respectively). The following information is known. 1. The four friends occupy adjacent chairs only at the end of Turn 2 and Turn 6. 2. Davies occupies Chair 2 after Turn 1 and Chair 4 after Turn 5, and Chhavi occupies Chair 7 after Turn 2"
+const REVIEWED_SEATING_STEMS = {"What is the number of the chair initially occupied by Bashir?":0,"Who sits on the chair numbered 4 at the end of Turn 3?":3,"Which of the chairs are occupied at the end of Turn 6?":6,"Which of the following BEST describes the friends sitting on chairs adjacent to the one occupied by Bashir at the end of Turn 7?":7}
+const REVIEWED_SEATING_STATES = [[6,4,7,2],[1,4,7,2],[1,3,7,2],[1,3,6,2],[1,3,6,4],[7,3,6,4],[7,5,6,4],[7,5,3,4]]
+const cleanSeatingText = value => String(value??'').replace(/\s+/g,' ').trim()
+export function seatingDiagramFallback(question, request) {
+  if (!question || question.mode==='hint' || question.referenceStatus==='needs_review' || question.reference_status==='needs_review' || !requestsDiagram(request)) return null
+  if (cleanSeatingText(question.context)!==REVIEWED_SEATING_CONTEXT) return null
+  const defaultTurn=REVIEWED_SEATING_STEMS[cleanSeatingText(question.stem)]
+  if(!Number.isInteger(defaultTurn))return null
+  const asked=String(request).normalize('NFKC').toLowerCase().replace(/[०-९]/g,d=>String(d.charCodeAt(0)-0x966))
+  const named=asked.match(/(?:\bturn\s*|टर्न\s*)([0-7])\b/u)
+  const word=asked.match(/\bturn\s+(zero|one|two|three|four|five|six|seven)\b/u)
+  const start=/\b(?:initial|starting|start)\b|शुरुआत|प्रारंभ|शुरू/iu.test(asked)
+  const turn=named?Number(named[1]):word?['zero','one','two','three','four','five','six','seven'].indexOf(word[1]):start?0:defaultTurn
+  const positions=[...REVIEWED_SEATING_STATES[turn]]
+  if(turn===7&&/\bclockwise\b|chair\s*(?:1|one)\b/i.test(asked)&&!/counter[ -]?clockwise/i.test(asked))positions[2]=1
+  const names=['Aslam','Bashir','Chhavi','Davies']
+  const items=Array.from({length:7},(_,i)=>({label:names[positions.indexOf(i+1)]??'Empty'}))
+  const caption=turn===0?'Starting positions':turn===7?'One valid Turn 7 arrangement; Chhavi can also occupy Chair '+(positions[2]===3?1:3):'Positions at the end of Turn '+turn
+  return normalizeVisual({type:'arrangement',layout:'circle',items,caption},question)
+}
+export function requestedDiagramFallback(question, request) {
+  return seatingDiagramFallback(question,request) ?? coordinateDiagramFallback(question,request)
 }

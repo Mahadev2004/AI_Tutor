@@ -200,7 +200,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [], 
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     realtimeInputConfig: {
-      automaticActivityDetection: { disabled: false, prefixPaddingMs: 250, silenceDurationMs: 650 },
+      automaticActivityDetection: { disabled: false, prefixPaddingMs: 200, silenceDurationMs: 650 },
       activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
     },
     contextWindowCompression: { slidingWindow: {} },

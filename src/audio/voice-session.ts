@@ -1,5 +1,4 @@
 import { GuidedTimeline } from './guided-timeline'
-import { NearVoiceGate } from './near-voice-gate'
 import { decodePcm16, encodePcm16, MAX_INPUT_BACKLOG, MAX_SKIPPED_CHUNKS, nextPlaybackTime, voiceSocketUrl } from './pcm'
 
 export type VoiceState = 'idle' | 'starting' | 'listening' | 'thinking' | 'speaking' | 'ending'
@@ -41,20 +40,13 @@ export class ClyVoiceSession {
   guided = new GuidedTimeline(event => this.callbacks.onEvent(event))
   private pauseTimer: ReturnType<typeof setTimeout> | null = null
   paused = false
-  private micGate = new NearVoiceGate()
-  private micOverrideUntil = 0
-  noisyRoom = false
   private providerFinished = false
-  private speechHits = 0
   constructor(callbacks: VoiceCallbacks, dependencies: Partial<Runtime> = {}) { this.callbacks = callbacks; this.runtime = { ...runtime, ...dependencies } }
 
   async start(getTicket: () => Promise<{ wsPath: string }>): Promise<void> {
     if (this.live || this.ending) return
     this.guided.reset()
-    this.micGate = new NearVoiceGate()
-    this.micOverrideUntil = 0
     this.providerFinished=false
-    this.speechHits=0
     const generation = ++this.generation
     const live: Resources = { stream: null, input: null, output: null, source: null, worklet: null, micMeter: null, replyMeter: null, socket: null, sources: new Set(), nextPlayAt: 0, frame: 0, ready: false, timeout: null, unwatch: null, skipped: 0 }
     this.live = live
@@ -78,26 +70,14 @@ export class ClyVoiceSession {
       // audio recorded while connecting would then flood the socket the moment voice is ready.
       live.worklet.port.onmessage = event => {
         const socket = live.socket
-        if (!current() || !live.ready || !socket || socket.readyState !== 1 || this.paused) return
+        if (!current() || !live.ready || !socket || socket.readyState !== 1) return
         if (socket.bufferedAmount > MAX_INPUT_BACKLOG) {
           // A slow upload skips a little audio instead of ending voice; stop only if it stays stuck.
           if (++live.skipped > MAX_SKIPPED_CHUNKS) this.fail('The connection is falling behind. Voice stopped; please reconnect.')
           return
         }
         live.skipped = 0
-        try {
-          const pcm=event.data as ArrayBuffer
-          const filtered=this.noisyRoom?this.micGate.filter(pcm,live.sources.size>0,Date.now()<this.micOverrideUntil):pcm
-          // Gemini may have finished generating while several seconds remain queued locally.
-          // In that case, confirmed nearby speech can interrupt the local queue directly.
-          if(this.providerFinished && live.sources.size){
-            const samples=new Int16Array(filtered);let power=0;for(const v of samples)power+=(v/32768)**2;
-            const strong=samples.length>0&&Math.sqrt(power/samples.length)>.025;
-            this.speechHits=strong?this.speechHits+1:0;
-            if(this.speechHits>=2){this.guided.interrupt(live.output?.currentTime??0);this.clearPlayback(live);this.callbacks.onState('listening');this.speechHits=0;}
-          }else this.speechHits=0
-          socket.send(JSON.stringify({type:'audio',data:encodePcm16(filtered),sampleRate:16000}))
-        }
+        try { socket.send(JSON.stringify({ type: 'audio', data: encodePcm16(event.data as ArrayBuffer), sampleRate: 16000 })) }
         catch { this.fail('The microphone connection stopped. Please reconnect.') }
       }
       live.source = live.input.createMediaStreamSource(stream)
@@ -138,12 +118,17 @@ export class ClyVoiceSession {
           try { this.play(live, message, current) }
           catch { this.fail('Cly could not play that audio safely. Please reconnect.'); return }
         } else if (message.type === 'interrupted') {
-          this.guided.interrupt(live.output?.currentTime ?? 0)
-          this.resumePlayback()
-          this.clearPlayback(live)
-          this.callbacks.onState('listening')
-        } else if (message.type === 'transcript' && message.role === 'USER' && !live.sources.size) {
-          this.callbacks.onState('thinking')
+          this.stopReply(live)
+        } else if (message.type === 'transcript' && message.role === 'USER') {
+          // Native VAD may not interrupt an already-completed provider turn,
+          // even though its audio is still playing locally. Only fresh speech
+          // captions (not a final persistence echo) can cancel that queue.
+          if (this.providerFinished && live.sources.size && message.final !== true &&
+              typeof message.text === 'string' && message.text.trim()) {
+            this.stopReply(live)
+            this.callbacks.onEvent({type:'interrupted', local:true})
+          }
+          if (!live.sources.size) this.callbacks.onState('thinking')
         } else if (message.type === 'math_cancelled' && Array.isArray(message.ids)) {
           this.guided.cancel(message.ids.filter((id):id is string=>typeof id==='string'),live.output?.currentTime??0)
         } else if (message.type === 'turn_complete') {
@@ -169,14 +154,13 @@ export class ClyVoiceSession {
     }
   }
 
-  toggleNoisyRoom() { this.noisyRoom=!this.noisyRoom; this.micGate=new NearVoiceGate(); this.callbacks.onEvent({type:'noisy_room',enabled:this.noisyRoom}) }
-
-  focusMic() {
-    if(!this.live?.ready)return
+  // Match the older resolver's immediate playback stop; the visual board is
+  // notified as well, but neither the socket nor microphone is closed.
+  private stopReply(live: Resources) {
+    this.guided.interrupt(live.output?.currentTime ?? 0)
     this.resumePlayback()
-    if(this.providerFinished && this.live.sources.size){this.guided.interrupt(this.live.output?.currentTime??0);this.clearPlayback(this.live);this.callbacks.onState('listening')}
-    this.micOverrideUntil=Date.now()+8000
-    this.callbacks.onEvent({type:'mic_focus'})
+    this.clearPlayback(live)
+    this.callbacks.onState('listening')
   }
 
   pausePlayback() {

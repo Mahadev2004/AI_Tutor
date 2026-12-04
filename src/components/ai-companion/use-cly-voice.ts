@@ -7,7 +7,6 @@ import { readMathSnippets } from '@/lib/math-types'
 
 export function useClyVoice({ conversationId, conversationBase = '/conversations', onEnded, onProgress }: { conversationId: string | null; conversationBase?: '/conversations' | '/dashboard/conversations'; onEnded: () => void; onProgress: (progress: Progress) => void }) {
   const [state, setState] = useState<VoiceState>('idle')
-  const [noisyRoom,setNoisyRoom]=useState(false)
   const [turns, setTurns] = useState<Transcript[]>([])
   const [error, setError] = useState<string | null>(null)
   const [guided, setGuided] = useState<{ steps: GuidedStep[]; index:number; paused:boolean; finished:boolean }>({steps:[],index:-1,paused:false,finished:false})
@@ -18,7 +17,7 @@ export function useClyVoice({ conversationId, conversationBase = '/conversations
   const lifetime = useRef(0)
   useEffect(() => {
     const generation = ++lifetime.current
-    setState('idle'); setTurns([]); setError(null); setNoisyRoom(false); setGuided({steps:[],index:-1,paused:false,finished:false})
+    setState('idle'); setTurns([]); setError(null); setGuided({steps:[],index:-1,paused:false,finished:false})
     const valid = () => lifetime.current === generation
     const session = new ClyVoiceSession({
       level: levelRef,
@@ -27,8 +26,7 @@ export function useClyVoice({ conversationId, conversationBase = '/conversations
       onEnd: () => { if (valid()) callbacks.current.onEnded() },
       onEvent: (event: VoiceEvent) => {
         if (!valid()) return
-        if(event.type==='noisy_room')setNoisyRoom(event.enabled===true)
-        else if (event.type === 'guided_reset') setGuided({steps:[],index:-1,paused:false,finished:false})
+        if (event.type === 'guided_reset') setGuided({steps:[],index:-1,paused:false,finished:false})
         else if (event.type === 'guided_active' && typeof event.index === 'number') setGuided(current=>({...current,steps:session.guided.steps.slice(0,(event.index as number)+1),index:event.index as number,finished:false}))
         else if (event.type === 'guided_finished') setGuided(current=>({...current,steps:session.guided.steps.slice(0,session.guided.active+1),finished:true}))
         else if (event.type === 'guided_pause') setGuided(current=>({...current,paused:event.paused===true}))
@@ -55,5 +53,5 @@ export function useClyVoice({ conversationId, conversationBase = '/conversations
     setTurns([]); setError(null)
     void controller.current?.start(() => api<{ wsPath: string }>(`${conversationBase}/${encodeURIComponent(conversationId)}/voice-ticket`, { method: 'POST', body: { voice, language, teachingStyle, ...fallbacks } }))
   }, [conversationId, conversationBase])
-  return { state, turns, error, levelRef, start, guided, noisyRoom, toggleNoisyRoom:()=>controller.current?.toggleNoisyRoom(), focusMic:()=>controller.current?.focusMic(), pausePlayback:()=>controller.current?.pausePlayback(), resumePlayback:()=>controller.current?.resumePlayback(), end: () => controller.current?.stop(), sendText: (text: string) => { setError(null); return controller.current?.sendText(text) ?? false }, reportActivity: (seconds: number) => controller.current?.reportActivity(seconds), clearTurns: () => { setTurns([]); controller.current?.guided.reset() }, clearError: () => setError(null) }
+  return { state, turns, error, levelRef, start, guided, pausePlayback:()=>controller.current?.pausePlayback(), resumePlayback:()=>controller.current?.resumePlayback(), end: () => controller.current?.stop(), sendText: (text: string) => { setError(null); return controller.current?.sendText(text) ?? false }, reportActivity: (seconds: number) => controller.current?.reportActivity(seconds), clearTurns: () => { setTurns([]); controller.current?.guided.reset() }, clearError: () => setError(null) }
 }

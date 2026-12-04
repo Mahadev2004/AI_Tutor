@@ -469,3 +469,32 @@ export function seatingDiagramFallback(question, request) {
 export function requestedDiagramFallback(question, request) {
   return seatingDiagramFallback(question,request) ?? coordinateDiagramFallback(question,request)
 }
+
+/** Resolve a stated turn in English, Hindi or mixed captions, including word numbers. */
+export function seatingTurnMention(value){
+ const s=String(value??'').normalize('NFKC').toLowerCase().replace(/[०-९]/g,d=>String(d.charCodeAt(0)-0x966))
+ const m=[...s.matchAll(/(?:\bturn\s*|टर्न\s*)([0-7]|zero|one|two|three|four|five|six|seven|एक|दो|तीन|चार|पाँच|पांच|छह|सात)(?![\p{L}\p{N}\p{M}])/giu)].at(-1)
+ if(m){const n=m[1];if(/^\d$/.test(n))return Number(n);const en=['zero','one','two','three','four','five','six','seven'].indexOf(n);if(en>=0)return en;return ['','एक','दो','तीन','चार','पाँच','छह','सात'].indexOf(n==='पांच'?'पाँच':n)}
+ if(/\b(?:initial|starting)\b|शुरुआत|प्रारंभ/iu.test(s))return 0
+ return null
+}
+export function verifiedSeatingState(question, turn, alternate=false){
+ if(!Number.isInteger(turn)||turn<0||turn>7)return null
+ return seatingDiagramFallback(question,'diagram turn '+turn+(alternate?' clockwise':''))
+}
+/** For the exact reviewed set, prevent a model-supplied circular board from inventing a state. */
+export function reconcileSeatingVisual(question,visual){
+ if(visual?.type!=='arrangement'||visual.layout!=='circle')return visual
+ const turn=seatingTurnMention(visual.caption)
+ const verified=verifiedSeatingState(question,turn)
+ if(verified)return {...verified,...(visual.focusTargets?.length?{focusTargets:visual.focusTargets}:{} )}
+ // Unlabelled state: accept only a complete verified arrangement; otherwise use the question's relevant state.
+ const baseline=seatingDiagramFallback(question,'diagram')
+ if(!baseline)return visual
+ const names=visual.items.map(i=>String(i.label).replace(/^\d+\s*\(([^)]+)\)$/u,'$1').trim().toLowerCase())
+ for(let i=0;i<=7;i++)for(const alt of i===7?[false,true]:[false]){
+  const state=verifiedSeatingState(question,i,alt)
+  if(state&&state.items.every((item,k)=>item.label.toLowerCase()===names[k])&&names.length===7)return state
+ }
+ return baseline
+}

@@ -6,9 +6,9 @@ import { assessTutorMessage } from './conduct.mjs';
 import { validActiveSeconds } from './tone.mjs';
 import { teachingStyleInstruction } from './teaching-style.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
-import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker, requestedDiagramFallback } from './visuals.mjs';
+import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker, requestedDiagramFallback, seatingTurnMention, verifiedSeatingState, reconcileSeatingVisual } from './visuals.mjs';
 import { BOARD_INSTRUCTION, POINT_AT_DECLARATION, POINT_AT_KEYS, POINT_LIMITS, POINTABLE, lastVisualIn, normalizePointAt, pointableParts, inferCaptionFocus } from './board.mjs';
-import { isStopCommand } from './voice-controls.mjs';
+import { isStopCommand, isUncertainForeignCaption } from './voice-controls.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -333,6 +333,15 @@ export function attachLiveSession(client, options) {
     if(holdOutput){holdOutput=false;holdBoundary=false;sendClient({type:'reply_resumed'});}
   }
   function captionPoint(delta){
+    // A known seating diagram is a single logical board; update only to reviewed states.
+    if(boardVisual?.type==='arrangement'&&boardVisual.layout==='circle'&&!holdOutput&&!discardAssistant){
+      const prior=seatingTail;seatingTail=(prior+delta).slice(-160);
+      const turn=seatingTurnMention(seatingTail);
+      if(turn!==null&&turn!==lastSeatingTurn&&seatingTurnMention(delta)!==null){
+        const state=verifiedSeatingState(visualQuestion,turn);
+        if(state){boardVisual=state;lastSeatingTurn=turn;lastFocusKey='';explicitPointed=false;captionTail='';sendClient({type:'guided_cue',id:'seating-state-'+turn+'-'+Date.now(),visual:state});logVisual('voice','state_update',{type:'arrangement'});}
+      }
+    }
     if(!boardVisual||visualQuestion?.mode==='hint'||explicitPointed||holdOutput||discardAssistant||autoCueCount>=24)return;
     const focus=inferCaptionFocus(boardVisual,delta,captionTail);
     captionTail=(captionTail+delta).slice(-120);
@@ -343,6 +352,7 @@ export function attachLiveSession(client, options) {
     sendClient({type:'guided_cue',id:'caption-focus-'+(++autoCueCount)+'-'+Date.now(),visual});
     logVisual('voice','caption_focus',{type:boardVisual.type});
   }
+  let lastSeatingTurn=null, seatingTail='', uncertainCaption=false;
   let shownDiagram = false;
   let typedDiagramRequest = '';
   function ensureRequestedDiagram(forceArrangement=false) {
@@ -351,7 +361,7 @@ export function attachLiveSession(client, options) {
     // A failed explicit arrangement tool is also evidence of visual intent.
     const visual=requestedDiagramFallback(visualQuestion,forceArrangement ? request+' diagram' : request);
     if(!visual)return false;
-    boardVisual=visual;shownDiagram=true;captionTail='';lastFocusKey='';explicitPointed=false;
+    boardVisual=visual;shownDiagram=true;captionTail='';lastFocusKey='';explicitPointed=false;lastSeatingTurn=seatingTurnMention(visual.caption);
     assistantRawText += '\n\n'+visualFence(visual)+'\n\n';
     sendClient({type:'board',visual,focus:null});
     sendClient({type:'guided_cue',id:'fallback-'+Date.now(),visual});
@@ -550,7 +560,8 @@ export function attachLiveSession(client, options) {
           }
           const checked = visualQuestion.mode === 'hint' && spec?.type !== 'highlight' ? { reason: 'hint_visual_restricted' } : visuals.check(spec, visualQuestion);
           if (!checked.visual) throw new Error(checked.reason);
-          const visual = checked.visual;
+          const visual = reconcileSeatingVisual(visualQuestion,checked.visual);
+          if(visual.type==='arrangement')lastSeatingTurn=seatingTurnMention(visual.caption);
           if(['geometry','arrangement','number_line','venn','bar_chart','ratio'].includes(visual.type))shownDiagram=true;
           logVisual('voice', 'shown', { type: spec.type });
           // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
@@ -652,6 +663,8 @@ export function attachLiveSession(client, options) {
       if(typeof content.inputTranscription?.text==='string'){
         appendTranscript('USER',content.inputTranscription.text);
         if(isStopCommand(userText))stopCurrentReply();
+        else if(isUncertainForeignCaption(userText)){uncertainCaption=true;stopCurrentReply();sendClient({type:'notice',code:'UNCERTAIN_SPEECH',message:'I may have picked up background speech. Please repeat your doubt in English or Hindi.'});}
+        else if(uncertainCaption&&!holdBoundary){uncertainCaption=false;resumeCurrentReply();}
         else if(holdOutput&&holdBoundary&&userText.trim()&&!/^[\s.!?।]+$/u.test(userText))resumeCurrentReply();
       }
       if(typeof content.outputTranscription?.text==='string'&&!holdOutput&&(!discardAssistant||content.interrupted)){
@@ -677,6 +690,7 @@ export function attachLiveSession(client, options) {
       if (content.turnComplete) {
         await flushTranscripts(discardAssistant||holdOutput);
         if(holdOutput)holdBoundary=true;
+        uncertainCaption=false;
         discardAssistant = false;
         outputActive = false;
         sendClient({ type: 'turn_complete' });

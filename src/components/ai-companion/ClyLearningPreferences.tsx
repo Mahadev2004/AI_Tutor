@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { api, errorMessage, EXPLANATION_APPROACHES, TEACHING_STYLE_PRESETS, type ExplanationApproach, type LearningFeedback, type LearningPreferences, type LearningProfile, type TeachingStyle } from '@/lib/cly-api'
+import { api, errorMessage, EXPLANATION_APPROACHES, type ExplanationApproach, type LearningFeedback, type LearningPreferences, type LearningProfile, type TeachingStyle } from '@/lib/cly-api'
 
 const field = 'mt-1.5 w-full min-w-0 rounded-lg border border-line-2 bg-paper px-3 py-2 text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-50'
 const link = 'shrink-0 rounded-sm font-medium text-indigo underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo disabled:opacity-40'
@@ -11,18 +11,18 @@ const approachLabel = (value: ExplanationApproach) => EXPLANATION_APPROACHES.fin
 export type TeachingOverrides = { language?: 'auto' | 'en' | 'hi'; teachingStyle?: TeachingStyle; voice?: string }
 export type TeachingFallbacks = { fallbackTeachingStyle?: TeachingStyle; fallbackVoice?: string }
 
-/** Display only: requests send explicit choices/fallbacks, never cached account defaults. */
+/**
+ * Display only: requests send explicit choices/fallbacks, never cached account defaults.
+ * Since 1.11.0 the tone is chosen by the server from time on the question ('auto' here) unless a
+ * tester overrides it, and the voice never follows the tone.
+ */
 export function displayedTeachingChoices(profile: LearningProfile | null, overrides: TeachingOverrides, fallbacks: TeachingFallbacks) {
   const preferences = profile?.enabled ? profile.preferences : null
-  const storedStyle = preferences?.teachingStyle && preferences.teachingStyle !== 'auto' ? preferences.teachingStyle : undefined
-  const style = overrides.teachingStyle ?? storedStyle ?? fallbacks.fallbackTeachingStyle ?? 'moderate'
-  const voiceFor = (choice: TeachingStyle) => TEACHING_STYLE_PRESETS.find(item => item.id === choice)?.voice ?? 'Charon'
+  const style: 'auto' | TeachingStyle = overrides.teachingStyle ?? 'auto'
   const voice = overrides.voice
-    ?? (overrides.teachingStyle ? voiceFor(overrides.teachingStyle) : undefined)
     ?? (preferences?.voice && preferences.voice !== 'auto' ? preferences.voice : undefined)
-    ?? (storedStyle ? voiceFor(storedStyle) : undefined)
     ?? fallbacks.fallbackVoice
-    ?? voiceFor(fallbacks.fallbackTeachingStyle ?? 'moderate')
+    ?? 'Charon'
   return { language: overrides.language ?? preferences?.language ?? 'auto', teachingStyle: style, voice }
 }
 
@@ -151,9 +151,9 @@ export function ClyLearningPreferencesButton({ resource, scope, disabled, voiceA
                 <label className="min-w-0 text-xs font-medium">Explanation approach<select className={field} value={draft.preferences.approach} onChange={event => setPreference('approach', event.target.value as LearningPreferences['approach'])}><option value="auto">Adapt from my feedback</option>{EXPLANATION_APPROACHES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
                 <label className="min-w-0 text-xs font-medium">Reply language<select className={field} value={draft.preferences.language} onChange={event => setPreference('language', event.target.value as LearningPreferences['language'])}><option value="auto">Match my request</option><option value="en">English</option><option value="hi">Hindi / Hinglish</option></select></label>
                 <label className="min-w-0 text-xs font-medium">Explanation pace<select className={field} value={draft.preferences.pace} onChange={event => setPreference('pace', event.target.value as LearningPreferences['pace'])}><option value="normal">Normal pace</option><option value="slow">Slower, smaller chunks</option></select></label>
-                <label className="min-w-0 text-xs font-medium">Teaching style<select className={field} value={draft.preferences.teachingStyle} onChange={event => setPreference('teachingStyle', event.target.value as LearningPreferences['teachingStyle'])}><option value="auto">Use the site's default</option>{TEACHING_STYLE_PRESETS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-                <label className="min-w-0 text-xs font-medium sm:col-span-2">Voice<select className={field} value={draft.preferences.voice} onChange={event => setPreference('voice', event.target.value)}><option value="auto">Follow teaching style / site default</option>{voices.map(name => <option key={name} value={name}>{name === 'Achernar' ? 'Achernar · soft' : name}</option>)}</select></label>
+                <label className="min-w-0 text-xs font-medium sm:col-span-2">Voice<select className={field} value={draft.preferences.voice} onChange={event => setPreference('voice', event.target.value)}><option value="auto">Site default</option>{voices.map(name => <option key={name} value={name}>{name === 'Achernar' ? 'Achernar · soft' : name}</option>)}</select></label>
               </div>
+              <p className="text-xs leading-5 text-ink-muted">Cly sets its tone by itself: gentle for your first 5 minutes on a question, balanced from 5 to 15 minutes, and more direct after that. The voice stays the same.</p>
               <p className="text-xs leading-5 text-ink-muted">Preferences apply to the next response or new voice session. Cly does not infer a fixed learning type or mark a question understood from these choices.</p>
               <button type="button" onClick={() => void save()} className="cly-chip !border-indigo !bg-indigo !text-paper">{resource.mutating ? 'Saving…' : 'Save preferences'}</button>
             </fieldset>

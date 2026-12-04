@@ -102,7 +102,7 @@ export function inferCaptionFocus(current,delta,prior=''){
    if(seen('(?:\\b(?:line|side|segment|diagonal|chord|radius|base|distance)\\s+|(?:रेखा|भुजा|विकर्ण)\\s*)'+pair+'(?![\\p{L}\\p{N}])')||seen('(?<![\\p{L}\\p{N}])'+pair+'(?![\\p{L}\\p{N}])','gu')||named(s.label))segments.push({from:s.from,to:s.to})
   }
   // Named polygons/triangles in captions: focus only edges present in the board.
-  for(const m of source.matchAll(/(?:triangle|त्रिभुज|ट्रायंगल|quadrilateral|trapezium|ट्रेपेज़ियम)\s+([A-Z]{3,4})(?![A-Z])/gu)){
+  for(const m of source.matchAll(/(?:triangle|त्रिभुज|ट्रायंगल|quadrilateral|trapezium|ट्रेपेज़ियम)\s+([A-Z]{3,4})(?![A-Z])/gu)){
    if((m.index??0)+m[0].length<=before.length)continue
    const ids=[...m[1]];if(!ids.every(id=>current.points.some(p=>p.id===id)))continue
    for(const id of ids)if(!points.includes(id))points.push(id)

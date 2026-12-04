@@ -91,7 +91,9 @@ const NORMALIZERS = {
     // Regions naming an unknown set or carrying no value are skipped, not fatal.
     const regions = list(spec.regions ?? [], 0, 8).flatMap(region => {
       if (!plain(region) || !Array.isArray(region.sets) || !region.sets.length) return []
-      const members = [...new Set(region.sets.map(name => sets.findIndex(set => set.toLowerCase() === key(name))))].sort()
+      // A set by name (model input) or by index (an already validated region, validated again).
+      const member = name => Number.isInteger(name) ? (name >= 0 && name < sets.length ? name : -1) : sets.findIndex(set => set.toLowerCase() === key(name))
+      const members = [...new Set(region.sets.map(member))].sort()
       const value = text(region.value ?? region.label, VISUAL_LIMITS.label)
       return members.includes(-1) || members.length > sets.length || value === undefined ? [] : [{ sets: members, value }]
     })
@@ -265,8 +267,10 @@ function guidedTargets(value, valid, field = 'targets') {
 }
 function decorateGuided(v, spec) {
   const valid = visualTargetIds(v)
-  const targets = guidedTargets(spec.targets, valid)
-  const hiddenTargets = guidedTargets(spec.hide, valid, 'hide')
+  // targets/hide from the model, or focusTargets/hiddenTargets of a visual validated before:
+  // validating a saved or signed visual again must keep what it lights and what it still hides.
+  const targets = guidedTargets(spec.targets ?? spec.focusTargets, valid)
+  const hiddenTargets = guidedTargets(spec.hide ?? spec.hiddenTargets, valid, 'hide')
   return {...v, ...(targets.length?{focusTargets:targets}:{}), ...(hiddenTargets.length?{hiddenTargets}:{} )}
 }
 

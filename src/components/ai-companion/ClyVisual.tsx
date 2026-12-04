@@ -191,10 +191,26 @@ function TableView({ visual, ask }: { visual: TableVisual; ask?: (label: string)
 function VisualItem({ label, context, ask }: { label: string; context?: string; ask?: (label: string) => void }) {
   return ask ? <button type="button" className="break-words rounded px-0.5 text-left hover:underline focus-visible:ring-2 focus-visible:ring-indigo" title="Ask Cly about this element" onClick={() => ask(context ?? label)}>{label}</button> : <span>{label}</span>
 }
-function ArrangementView({ visual, ask }: { visual: Arrangement; ask?: (label: string) => void }) {
-  const part = useParts()
-  return <Frame caption={visual.caption} label={visual.layout === 'circle' ? 'Clockwise seating arrangement' : 'Ordering arrangement'}>{visual.layout === 'circle' ? <svg viewBox="0 0 280 260" className="mx-auto w-full max-w-xs" aria-label="Clockwise arrangement" role="img"><circle cx={140} cy={130} r={79} fill="none" stroke={MUTED} strokeDasharray="4 4"/>{visual.items.map((item, i) => { const angle = -Math.PI/2 + i * 2 * Math.PI / visual.items.length; const x = 140 + 99*Math.cos(angle); const y = 130 + 99*Math.sin(angle); return <g key={i} {...part("item:"+i,item.label)}><circle cx={x} cy={y} r={17} fill={item.active ? TINT : 'white'} stroke={item.active ? ACCENT : MUTED}/><text x={x} y={y+4} fontSize={10} textAnchor="middle" fill={INK}>{item.label.length<=5?item.label:i+1}</text></g> })}</svg> : null}<ol className="flex flex-wrap gap-2">{visual.items.map((item,i) => <li key={i} {...part("item:"+i,item.label)} className={`rounded-lg border px-2 py-1 text-xs ${item.active ? 'border-indigo bg-indigo-tint' : 'border-line-2'}`}><span className="mr-1 text-ink-muted">{i+1}.</span><VisualItem label={item.label} context={`position ${i+1}: ${item.label}`} ask={ask}/></li>)}</ol></Frame>
+function ArrangementView({visual,ask}:{visual:Arrangement;ask?:(label:string)=>void}){
+ const part=useParts()
+ const {focus}=useContext(PartContext)
+ const active=(item:Arrangement['items'][number],i:number)=>focus.length?focus.includes('item:'+i):Boolean(item.active)
+ const person=(label:string)=>label.replace(/^\d+\s*\(([^)]+)\)$/u,'$1').replace(/^(?:chair|seat)?\s*\d+\s*[:.\-]\s*/iu,'')
+ const vacant=(s:string)=>/^(?:\?|empty|vacant|unoccupied|खाली)$/iu.test(s)
+ return <Frame caption={visual.caption} label={visual.layout==='circle'?'Clockwise seating arrangement':'Ordering arrangement'}>
+ {visual.layout==='circle'?<svg viewBox="0 0 300 280" className="mx-auto w-full max-w-xs" aria-label="Clockwise arrangement" role="img">
+ <circle cx={150} cy={140} r={76} fill="none" stroke={MUTED} strokeDasharray="4 4"/>
+ {visual.items.map((item,i)=>{
+ const angle=-Math.PI/2+i*2*Math.PI/visual.items.length,x=150+100*Math.cos(angle),y=140+100*Math.sin(angle)
+ const on=active(item,i),name=person(item.label),empty=vacant(name)
+ return <g key={i} {...part('item:'+i,'Chair '+(i+1)+': '+name)}>
+ <circle cx={x} cy={y} r={22} fill={on?ACCENT:empty?'white':TINT} stroke={on?ACCENT:MUTED} strokeWidth={on?3:1.2}/>
+ <text x={x} y={y-2} fontSize={11} fontWeight={700} textAnchor="middle" fill={on?'white':INK}>{i+1}</text>
+ <text x={x} y={y+11} fontSize={9} fontWeight={on?700:500} textAnchor="middle" fill={on?'white':MUTED}>{empty?'Empty':name.length>10?name.slice(0,9)+'…':name}</text>
+ </g>})}</svg>:null}
+ <ol className="flex flex-wrap justify-center gap-1.5">{visual.items.map((item,i)=><li key={i} {...part('item:'+i,item.label)} className={'rounded-lg border px-2 py-1 text-xs '+(active(item,i)?'border-indigo bg-indigo-tint font-semibold':'border-line-2')}><span className="mr-1 text-ink-muted">{i+1}.</span><VisualItem label={person(item.label)} context={'position '+(i+1)+': '+item.label} ask={ask}/></li>)}</ol></Frame>
 }
+
 function RatioPart({id,label,value,color}:{id:string;label:string;value:number;color:string}) {const part=useParts()(id,label);return <div {...part} style={{...part.style,flexGrow:value,flexBasis:0,minWidth:0,background:color}} title={label}/>}
 function RatioView({ visual, ask }: { visual: Ratio; ask?: (label: string) => void }) {
   const part = useParts()

@@ -54,6 +54,47 @@ export const POINT_LIMITS = Object.freeze({ perSession: 120, labels: 6, segments
 
 const squash = value => String(value ?? '').toLowerCase().normalize('NFKC').replace(/[\s·.,:;]+/g, ' ').replace(/[−–—]/g, '-').trim()
 
+
+const CHAIR_NUMBERS=['one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve']
+const HINDI_CHAIRS=['एक','दो','तीन','चार','पाँच','छह','सात','आठ','नौ','दस','ग्यारह','बारह']
+const ROMAN_CHAIRS=['ek','do','teen','chaar','paanch','chhe','saat','aath','nau','das','gyarah','barah']
+function seatNumber(value){
+ const v=String(value??'').normalize('NFKC').toLowerCase().replace(/[०-९]/g,d=>String(d.charCodeAt(0)-0x966)).replace(/^(?:chair|seat|position|कुर्सी|सीट)\s*(?:number|no\.?|नंबर|संख्या)?\s*/u,'').trim()
+ if(/^\d{1,2}$/.test(v))return Number(v)
+ if(v==='पांच'||v==='panch')return 5
+ if(v==='char')return 4
+ for(const names of [CHAIR_NUMBERS,HINDI_CHAIRS,ROMAN_CHAIRS]){const i=names.indexOf(v);if(i>=0)return i+1}
+ return null
+}
+function occupant(value){
+ const s=String(value??'').trim()
+ return (s.match(/^\d+\s*\(([^)]+)\)$/u)?.[1]??s.match(/^(?:chair|seat)?\s*\d+\s*[:.\-]\s*(.+)$/iu)?.[1]??s).trim()
+}
+const emptyName=s=>/^(?:\?|empty|vacant|unoccupied|खाली)$/iu.test(s)
+const literal=s=>String(s).replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&')
+/** Caption-only fallback. Match existing parts, never invent diagram content.
+ * Caption arrival lacks word timestamps, so alignment is approximate.
+ */
+export function inferCaptionFocus(current,delta,prior=''){
+ if(!plain(current)||!POINTABLE.includes(current.type)||typeof delta!=='string'||!delta.trim())return null
+ const before=String(prior).slice(-120),source=before+delta,labels=[]
+ const seen=(pattern,flags='giu')=>Array.from(source.matchAll(new RegExp(pattern,flags))).some(m=>(m.index??0)+m[0].length>before.length)
+ const named=value=>{const name=String(value??'').trim();return name.length>=2&&!emptyName(name)&&!/^\d+(?:\.\d+)?$/.test(name)&&seen('(?<![\\p{L}\\p{N}\\p{M}])'+literal(name)+'(?![\\p{L}\\p{N}\\p{M}])')}
+ if(current.type==='arrangement'){
+  const pattern=/(?:\b(?:chair|seat|position)\s*(?:number|no\.?)?\s*|(?:कुर्सी|सीट)\s*(?:नंबर|संख्या)?\s*)([0-9०-९]{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|ek|do|teen|chaar|char|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|ग्यारह|बारह)(?![\p{L}\p{N}\p{M}])/giu
+  for(const m of source.matchAll(pattern)){if((m.index??0)+m[0].length<=before.length)continue;const i=seatNumber(m[1]);if(i>=1&&i<=current.items.length)labels.push('chair '+i)}
+  for(const item of current.items){const person=occupant(item.label);if(named(person))labels.push(person)}
+ }else if(current.type==='geometry'){
+  const points=[],segments=[]
+  for(const p of current.points)if(seen('(?:\\b(?:point|vertex|angle)\\s+|(?:बिंदु|कोण)\\s*)'+literal(p.id)+'(?![\\p{L}\\p{N}])'))points.push(p.id)
+  for(const s of current.segments){const a=literal(s.from),b=literal(s.to);if(seen('(?:\\b(?:line|side|segment|diagonal)\\s+|(?:रेखा|भुजा|विकर्ण)\\s*)(?:'+a+'\\s*[-–]?\\s*'+b+'|'+b+'\\s*[-–]?\\s*'+a+')(?![\\p{L}\\p{N}])')||named(s.label))segments.push({from:s.from,to:s.to})}
+  if(points.length||segments.length){try{return normalizePointAt({points:points.slice(0,8),segments:segments.slice(0,6)},current)}catch{return null}}
+  return null
+ }else for(const name of pointableParts(current))if(named(name))labels.push(name)
+ if(!labels.length)return null
+ try{return normalizePointAt({labels:[...new Set(labels)].slice(0,6)},current)}catch{return null}
+}
+
 /**
  * Turns a point_at call into indices on the current visual. Throws when nothing named is on it,
  * so the model is told and can try again rather than talking about a part that is not lit.
@@ -113,7 +154,7 @@ export function normalizePointAt(spec, current) {
       break
     case 'arrangement':
       byIndex('items', current.items.length)
-      current.items.forEach((item, i) => { if (item.label !== '?' && named(item.label)) add('items', i) })
+      current.items.forEach((item,i)=>{const person=occupant(item.label);if(named(item.label)||(!emptyName(person)&&named(person))||wanted.some(value=>seatNumber(value)===i+1))add('items',i)})
       break
     case 'ratio':
       current.groups.forEach((group, g) => {
@@ -148,7 +189,7 @@ export function pointableParts(current) {
     venn: () => [...current.sets, ...current.regions.map(region => region.value)],
     bar_chart: () => current.bars.map(bar => bar.label),
     table: () => current.columns,
-    arrangement: () => current.items.map(item => item.label).filter(label => label !== '?'),
+    arrangement: () => current.items.flatMap((item,i)=>['chair '+(i+1),...(emptyName(occupant(item.label))?[]:[occupant(item.label)])]),
     ratio: () => current.groups.flatMap(group => [group.label, ...group.parts.map(part => part.label)]),
     equation: () => current.terms.map(term => term.label),
   }[current.type]
@@ -179,4 +220,4 @@ export const BOARD_INSTRUCTION = `THE BOARD: the last visual you show stays pinn
 - figure: segments (from, to) and points (ids), or labels (a side's label such as "8 cm"); a line not drawn yet (an altitude, a diagonal) appears dashed.
 - steps, arrangement or equation: step (1-based number); other visuals: labels (the exact label, set name, bar label, column name or cell text) or cells (zero-based row and col).
 - note: optional, a few words on what this part shows, such as "BD = 7, half of BC".
-Point at one thing per sentence, in the order you talk about it, and keep talking without pausing or announcing it. In voice use point_at instead of a focus visual for a figure that is already on the board; call show_visual only for a new visual. If point_at reports an error, name the part more simply or carry on without it.`
+Point at one thing per sentence, in the order you talk about it, and keep talking without pausing or announcing it. In voice use point_at instead of a focus visual for a figure that is already on the board; call show_visual only for a new visual. A diagram alone is not an illustrated explanation. Point at each spoken step, not just the end. For seating use step 1 through the chair count or labels such as Chair 5 or Bashir. When seating changes show a complete arrangement containing every person, including the mover. If point_at reports an error retry with a simpler known part.`

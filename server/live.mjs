@@ -7,7 +7,8 @@ import { validActiveSeconds } from './tone.mjs';
 import { teachingStyleInstruction } from './teaching-style.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
 import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker, coordinateDiagramFallback } from './visuals.mjs';
-import { BOARD_INSTRUCTION, POINT_AT_DECLARATION, POINT_AT_KEYS, POINT_LIMITS, POINTABLE, lastVisualIn, normalizePointAt, pointableParts } from './board.mjs';
+import { BOARD_INSTRUCTION, POINT_AT_DECLARATION, POINT_AT_KEYS, POINT_LIMITS, POINTABLE, lastVisualIn, normalizePointAt, pointableParts, inferCaptionFocus } from './board.mjs';
+import { isStopCommand } from './voice-controls.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -65,6 +66,7 @@ export function parseClientMessage(raw, isBinary = false) {
   catch { throw new LiveInputError(); }
   if (!plainObject(value)) throw new LiveInputError();
   if (value.type === 'stop' && exactKeys(value, ['type'])) return { type: 'stop' };
+  if(value.type==='stop_reply'&&exactKeys(value,['type']))return {type:'stop_reply'};
   if (value.type === 'question_activity' && exactKeys(value, ['type', 'activeSeconds']) && validActiveSeconds(value.activeSeconds)) return { type: 'question_activity', activeSeconds: value.activeSeconds };
   if (value.type === 'text' && exactKeys(value, ['type', 'text']) && typeof value.text === 'string') {
     const text = value.text.trim();
@@ -323,6 +325,24 @@ export function attachLiveSession(client, options) {
   let cancelledAssistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
+  let holdOutput=false,holdBoundary=false,captionTail='',lastFocusKey='',explicitPointed=false,autoCueCount=0;
+  function stopCurrentReply(manual=false){
+    if(!holdOutput){holdOutput=true;holdBoundary=manual;sendClient({type:'reply_stopped'});}
+  }
+  function resumeCurrentReply(){
+    if(holdOutput){holdOutput=false;holdBoundary=false;sendClient({type:'reply_resumed'});}
+  }
+  function captionPoint(delta){
+    if(!boardVisual||visualQuestion?.mode==='hint'||explicitPointed||holdOutput||discardAssistant||autoCueCount>=24)return;
+    const focus=inferCaptionFocus(boardVisual,delta,captionTail);
+    captionTail=(captionTail+delta).slice(-120);
+    if(!focus)return;
+    const visual=boardCue(boardVisual,focus),key=JSON.stringify(visual.focusTargets);
+    if(!visual.focusTargets?.length||key===lastFocusKey)return;
+    lastFocusKey=key;
+    sendClient({type:'guided_cue',id:'caption-focus-'+(++autoCueCount)+'-'+Date.now(),visual});
+    logVisual('voice','caption_focus',{type:boardVisual.type});
+  }
   let shownDiagram = false;
   let typedDiagramRequest = '';
   function ensureRequestedDiagram() {
@@ -394,7 +414,7 @@ export function attachLiveSession(client, options) {
 
   async function flushTranscripts(interrupted = false) {
     const user = userText; const assistant = assistantRawText; const math = assistantMath; const cancelledMath = cancelledAssistantMath;
-    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = []; visuals.reset(); shownDiagram=false; typedDiagramRequest='';
+    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = []; visuals.reset(); shownDiagram=false; typedDiagramRequest='';captionTail='';lastFocusKey='';explicitPointed=false;autoCueCount=0;
     // Save the learner before the answer even when captions arrived out of order.
     if (user) await persist('USER', user, false);
     if (assistant || math.length) await persist('ASSISTANT', assistant, interrupted, math, cancelledMath);
@@ -476,6 +496,7 @@ export function attachLiveSession(client, options) {
         continue;
       }
       const args = call.args ?? {};
+      if(holdOutput){responses.push({id:call.id,name:call.name,response:{error:'The learner stopped the explanation. Wait for their next request.'}});continue;}
       if (call.name === TONE_TOOL_NAME) {
         const response = { id: call.id, name: TONE_TOOL_NAME, response: plainObject(args) && !Object.keys(args).length ? currentTone() : { error: 'No arguments accepted.' } };
         toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
@@ -489,11 +510,12 @@ export function attachLiveSession(client, options) {
           if (discardAssistant) throw new Error('interrupted');
           if (visualQuestion.mode === 'hint') throw new Error('hint_visual_restricted');
           const focus = normalizePointAt(args, boardVisual);
+          explicitPointed=true;
           // The panel lights this up when the audio queued before it has played: as the sentence starts.
           sendClient({ type: 'board', visual: boardVisual, focus });
           sendClient({ type: 'guided_cue', id: call.id, visual: boardCue(boardVisual, focus) });
           logVisual('voice', 'pointed', { type: boardVisual.type });
-          response = { id: call.id, name: POINT_TOOL_NAME, response: { highlighted: true } };
+          response = { id: call.id, name: POINT_TOOL_NAME, response: { highlighted: true, parts: pointableParts(boardVisual) } };
         } catch (error) {
           const reason = String(error?.message || 'invalid').slice(0, 60);
           logVisual('voice', 'point_missed', { type: boardVisual?.type, reason });
@@ -514,6 +536,7 @@ export function attachLiveSession(client, options) {
           // On the voice board a focus step lights up the pinned figure instead of drawing it again.
           if (spec?.type === 'focus' && !spec.targets?.length && visualQuestion.mode !== 'hint' && boardVisual?.type === 'geometry') {
             const focus = normalizePointAt({ segments: spec.segments ?? [], points: spec.points ?? [], ...(spec.note ? { note: spec.note } : {}) }, boardVisual);
+            explicitPointed=true;
             sendClient({ type: 'board', visual: boardVisual, focus });
           sendClient({ type: 'guided_cue', id: call.id, visual: boardCue(boardVisual, focus) });
             logVisual('voice', 'pointed', { type: 'geometry' });
@@ -531,9 +554,9 @@ export function attachLiveSession(client, options) {
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
           outputActive = true;
           publishAssistantTranscript();
-          if (POINTABLE.includes(visual.type) && !visual.focus) { boardVisual = visual; sendClient({ type: 'board', visual, focus: null }); }
+          if (POINTABLE.includes(visual.type) && !visual.focus) { boardVisual = visual;captionTail='';lastFocusKey='';explicitPointed=false;sendClient({type:'board',visual,focus:null}); }
           sendClient({ type: 'guided_cue', id: call.id, visual });
-          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
+          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed:true,parts:pointableParts(visual),...currentTone() } };
         } catch (error) {
           logVisual('voice', 'dropped', { type: spec?.type, reason: String(error?.message || 'invalid').slice(0, 60) });
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: ensureRequestedDiagram() ? {displayed:true, ...currentTone(), note:'A coordinate diagram is visible. Explain it using the given vertices.'} : { error: 'The visual was not displayed. Retry once with a simpler valid visual; a highlight must copy exact question words. Do not claim it was shown.' } };
@@ -550,6 +573,7 @@ export function attachLiveSession(client, options) {
           if (next.length > MATH_LIMITS.items) throw new Error('Too many equations.');
           assistantMath = next;
           outputActive = true;
+          if(visualQuestion)sendClient({type:'guided_cue',id:call.id,equation:next.at(-1)});
           sendClient({ type: 'math', ...next.at(-1) });
           // Replace any recovered copy now that the actual display tool owns it.
           if (assistantRawText) publishAssistantTranscript();
@@ -620,12 +644,17 @@ export function attachLiveSession(client, options) {
         discardAssistant = true;
         outputActive = false;
       }
-      if (typeof content.inputTranscription?.text === 'string') appendTranscript('USER', content.inputTranscription.text);
-      if (typeof content.outputTranscription?.text === 'string' && (!discardAssistant || content.interrupted)) {
+      if(typeof content.inputTranscription?.text==='string'){
+        appendTranscript('USER',content.inputTranscription.text);
+        if(isStopCommand(userText))stopCurrentReply();
+        else if(holdOutput&&holdBoundary&&userText.trim()&&!/^[\s.!?।]+$/u.test(userText))resumeCurrentReply();
+      }
+      if(typeof content.outputTranscription?.text==='string'&&!holdOutput&&(!discardAssistant||content.interrupted)){
         if (!content.interrupted) outputActive = true;
         appendTranscript('ASSISTANT', content.outputTranscription.text);
+        captionPoint(content.outputTranscription.text);
       }
-      if (!discardAssistant && Array.isArray(content.modelTurn?.parts)) {
+      if (!discardAssistant && !holdOutput && Array.isArray(content.modelTurn?.parts)) {
         for (const part of content.modelTurn.parts) {
           if (part?.thought || !part?.inlineData) continue;
           const { data, mimeType } = part.inlineData;
@@ -641,7 +670,8 @@ export function attachLiveSession(client, options) {
       }
       if (content.interrupted) await flushTranscripts(true);
       if (content.turnComplete) {
-        await flushTranscripts(discardAssistant);
+        await flushTranscripts(discardAssistant||holdOutput);
+        if(holdOutput)holdBoundary=true;
         discardAssistant = false;
         outputActive = false;
         sendClient({ type: 'turn_complete' });
@@ -667,6 +697,7 @@ export function attachLiveSession(client, options) {
     catch { void finish('invalid_client_input', { code: 'LIVE_INVALID_INPUT', message: 'The voice message was not valid. Start voice again to continue.' }); return; }
     if (input.type === 'stop') { void finish('user_stop'); return; }
     if (!ready) { void finish('not_ready', { code: 'LIVE_NOT_READY', message: 'Wait until voice is connected before speaking or sending a message.' }); return; }
+    if(input.type==='stop_reply'){stopCurrentReply(true);return;}
     if (input.type === 'question_activity') {
       if (adaptiveTone) activeSeconds = input.activeSeconds;
       return;
@@ -686,6 +717,8 @@ export function attachLiveSession(client, options) {
       const prior = processing;
       processing = prior.then(async () => {
         if (closing) return;
+        if(isStopCommand(input.text)){stopCurrentReply(true);await persist('USER',input.text,false);return;}
+        resumeCurrentReply();
         const boundary = assessTutorMessage(input.text, { language: options.language || 'auto', scope: options.scope === 'dashboard' ? 'dashboard' : 'question' });
         if (boundary) {
           // A text notice is recoverable. Do not send or store the rejected

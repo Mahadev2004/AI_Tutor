@@ -246,3 +246,14 @@ test('fresh learner caption cuts off buffered completed reply, not saved transcr
     assert.equal(browser.sources.at(-1).started,true)
   } finally {browser.instance.stop()}
 })
+
+test('stop current explanation clears local queue and ignores late audio without closing microphone',async()=>{
+ const b=fakeBrowser();await b.start();await b.ready()
+ try{
+ const audio={type:'audio',data:encodePcm16(new Int16Array(240).buffer),sampleRate:24000}
+ await b.emit(audio);b.instance.stopCurrentReply()
+ assert.equal(b.sources[0].stopped,true);assert.equal(b.stops,0);assert.equal(b.sockets[0].sent.at(-1).type,'stop_reply')
+ await b.emit(audio);assert.equal(b.sources.length,1)
+ await b.emit({type:'reply_resumed'});await b.emit(audio);assert.equal(b.sources.length,2)
+ }finally{b.instance.stop()}
+})

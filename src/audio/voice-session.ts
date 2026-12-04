@@ -41,12 +41,14 @@ export class ClyVoiceSession {
   private pauseTimer: ReturnType<typeof setTimeout> | null = null
   paused = false
   private providerFinished = false
+  private replyHeld = false
   constructor(callbacks: VoiceCallbacks, dependencies: Partial<Runtime> = {}) { this.callbacks = callbacks; this.runtime = { ...runtime, ...dependencies } }
 
   async start(getTicket: () => Promise<{ wsPath: string }>): Promise<void> {
     if (this.live || this.ending) return
     this.guided.reset()
     this.providerFinished=false
+    this.replyHeld=false
     const generation = ++this.generation
     const live: Resources = { stream: null, input: null, output: null, source: null, worklet: null, micMeter: null, replyMeter: null, socket: null, sources: new Set(), nextPlayAt: 0, frame: 0, ready: false, timeout: null, unwatch: null, skipped: 0 }
     this.live = live
@@ -110,10 +112,16 @@ export class ClyVoiceSession {
           if (live.timeout) clearTimeout(live.timeout)
           this.callbacks.onState('listening')
           this.meter(live, current)
+        } else if(message.type==='reply_stopped') {
+          this.replyHeld=true;this.stopReply(live)
+        } else if(message.type==='reply_resumed') {
+          this.replyHeld=false
         } else if (message.type === 'guided_cue') {
+          if(this.replyHeld)return
           this.guided.enqueue(message, live.output?.currentTime ?? 0, live.nextPlayAt)
           return
         } else if (message.type === 'audio') {
+          if(this.replyHeld)return
           this.providerFinished=false
           try { this.play(live, message, current) }
           catch { this.fail('Cly could not play that audio safely. Please reconnect.'); return }
@@ -128,7 +136,7 @@ export class ClyVoiceSession {
             this.stopReply(live)
             this.callbacks.onEvent({type:'interrupted', local:true})
           }
-          if (!live.sources.size) this.callbacks.onState('thinking')
+          if (!live.sources.size&&!this.replyHeld) this.callbacks.onState('thinking')
         } else if (message.type === 'math_cancelled' && Array.isArray(message.ids)) {
           this.guided.cancel(message.ids.filter((id):id is string=>typeof id==='string'),live.output?.currentTime??0)
         } else if (message.type === 'turn_complete') {
@@ -152,6 +160,13 @@ export class ClyVoiceSession {
       const name = error instanceof Error ? error.name : ''
       this.fail(name === 'ClyApiError' && error instanceof Error ? error.message : name === 'NotAllowedError' ? 'Microphone permission was blocked. Allow it in your browser, then try again.' : name === 'NotFoundError' ? 'No microphone was found. Connect one, then try again.' : 'Voice could not start. Check the microphone, server and Gemini key, then try again.')
     }
+  }
+
+  stopCurrentReply(){
+    const live=this.live
+    if(!live?.ready||live.socket?.readyState!==1)return
+    this.replyHeld=true;this.stopReply(live)
+    try{live.socket.send(JSON.stringify({type:'stop_reply'}))}catch{this.fail('The voice connection stopped. Please reconnect.')}
   }
 
   // Match the older resolver's immediate playback stop; the visual board is

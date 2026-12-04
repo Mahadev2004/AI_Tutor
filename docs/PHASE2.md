@@ -83,6 +83,26 @@ earlier reply too; up to six focus steps per reply. Voice is told to speak at ro
 words a minute with a pause after each step; learners who want it slower still can save the slow
 pace in Personalise.
 
+## 1.11.0: automatic tone, one voice
+
+Cly keeps one voice for the whole solution and changes only its demeanour, from how long the
+learner has been working on the current question ([server/tone.mjs](../server/tone.mjs)):
+
+| Time on the question | Tone |
+| --- | --- |
+| under 5 minutes | soft: gentle and patient |
+| 5 to 15 minutes | moderate: balanced and concise |
+| over 15 minutes | strict: focused and direct, never harsh |
+
+Time runs from the learner's first message of the current attempt (text or voice, in any chat of
+that question). A break of more than 30 minutes starts a new attempt, so a learner coming back
+later starts soft again. Text replies check the time on every reply; a voice session takes it
+when it starts (sessions last at most a few minutes). Homepage chats are soft.
+
+The voice no longer follows the tone: it is the learner's saved voice, else the site's voice
+(`CLY_VOICE`, Charon by default). A saved teaching style is no longer used, and Personalise no
+longer offers one. The test page's testing controls can still force a tone ("Auto" by default).
+
 ## Not done yet
 
 - A shared cap on simultaneous voice sessions across all reviewers (a coordinating Durable

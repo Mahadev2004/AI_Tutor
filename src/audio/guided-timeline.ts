@@ -26,7 +26,7 @@ export class GuidedTimeline {
   }
   audio(buffer:AudioBuffer, when:number) {
     // A newly arriving answer must not overwrite a fully played previous answer.
-    if(this.nextTurn && !this.pending){this.reset();return}
+    if(this.nextTurn && !this.pending){return}
     if(this.pending) { this.pending.start=when; this.pending=null }
     const step=this.steps.at(-1)
     if(!step) return

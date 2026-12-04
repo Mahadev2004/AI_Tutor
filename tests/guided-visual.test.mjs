@@ -32,3 +32,5 @@ test('generic visual focus validates ids and progressively reveals only known pa
  assert.deepEqual(f.focusTargets,['cell:0:1']);assert.deepEqual(f.hiddenTargets,[])
  assert.deepEqual(f.rows,v.rows)
 })
+
+test('a spoken follow-up without a new cue retains the existing teaching board',()=>{const events=[];const t=new GuidedTimeline(e=>events.push(e));t.enqueue({id:'board',visual:{type:'geometry'}},0,0);t.audio({duration:1},0);t.complete(1);t.tick(1);t.audio({duration:1},2);assert.equal(t.steps.length,1);assert.equal(t.steps[0].id,'board');assert.equal(events.filter(e=>e.type==='guided_reset').length,0)})

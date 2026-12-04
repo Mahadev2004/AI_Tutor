@@ -4,6 +4,10 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MathText } from '../src/components/mock-test/MathText'
 import { ClyMarkdown } from '../src/components/ai-companion/ClyMarkdown'
+import { loadKatex } from '../src/components/ai-companion/katex-loader'
+
+// KaTeX is a lazily loaded chunk in the panel; load it before rendering synchronously.
+await loadKatex()
 
 const inline = (text: string, lenientMath = false) => renderToStaticMarkup(createElement(MathText, { text, lenientMath }))
 const markdown = (content: string) => renderToStaticMarkup(createElement(ClyMarkdown, { content }))

@@ -1,4 +1,5 @@
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
+import './math.mjs';
 import { CONDUCT_RULES } from './conduct.mjs';
 import { teachingStyleInstruction } from './teaching-style.mjs';
 import { buildLearningInstruction, buildExplanationFeedbackInstruction } from './personalization.mjs';

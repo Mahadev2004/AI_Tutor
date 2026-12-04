@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {seatingTurnMention,verifiedSeatingState,reconcileSeatingVisual} from '../server/visuals.mjs'
+import {stateMention as seatingTurnMention,reviewedState,reconcileReviewed as reconcileSeatingVisual} from '../server/reviewed-visuals.mjs'
+const verifiedSeatingState=(q,turn)=>reviewedState(q,turn,'')
 import {isUncertainForeignCaption} from '../server/voice-controls.mjs'
 import {readFileSync} from 'node:fs'
 const bank=JSON.parse(readFileSync(new URL('../data/papers/cat2025-slot1-full.json',import.meta.url)))

@@ -51,9 +51,9 @@ test('text asks for symbolic equations while spoken instructions use a separate 
   assert.match(text, /\\begin\{aligned\}/);
   const voice = buildTutorInstruction(question, { voice: true });
   assert.match(voice, /call show_math/);
-  assert.match(voice, /do not read Markdown, LaTeX, JSON or tool names aloud/);
+  assert.match(voice, /Do not read Markdown, LaTeX, JSON or tool names aloud/);
   assert.match(voice, /real function call/);
-  assert.match(voice, /Never write or speak a show_math invocation/);
+  assert.match(voice, /call show_math as a real function call \(never written or spoken as text\)/);
 });
 
 test('symbolic display accepts scientific notation but refuses unsafe and oversized TeX', () => {

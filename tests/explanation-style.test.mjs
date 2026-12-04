@@ -26,10 +26,10 @@ test('the earlier concise explanation style is kept', () => {
 
 test('spoken replies keep the slower teaching pace and give a full solution in one reply', () => {
   const voice = buildTutorInstruction(question, { voice: true })
-  assert.match(voice, /speak slowly, at a calm teaching pace of roughly 88 to 96 words a minute, clearly slower than casual conversation/)
-  assert.match(voice, /pause for about a second after each step/)
+  assert.match(voice, /speak slowly, about 88 to 96 words a minute, as if the learner is writing down each step/)
+  assert.match(voice, /about a second after each step and before the result/)
   assert.match(voice, /Slow down further for numbers, fractions, equations and the final answer/)
-  assert.match(voice, /speak all of its steps in this reply without pausing to ask whether to continue/)
+  assert.match(voice, /speak all of its steps in this reply without asking whether to continue/)
   assert.doesNotMatch(buildTutorInstruction(question, { voice: false }), /SPOKEN REPLY/)
   const { setup } = buildLiveSetup({ model: 'gemini-3.8-live', voice: 'Charon', systemInstruction: voice })
   assert.equal(setup.generationConfig.maxOutputTokens, 3072)

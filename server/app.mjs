@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws'
 import { loadConfig } from './config.mjs'
 import { createStore } from './store.mjs'
 import { createTutorApi, AppError } from './api.mjs'
+import { attachLiveSession } from './live.mjs'
 
 export { AppError, createTutorApi } from './api.mjs'
 
@@ -36,7 +37,9 @@ async function staticFile(config, req, res, url) {
 export function createApp({ config = loadConfig(), store: suppliedStore, textProvider, liveFactory } = {}) {
   if (!suppliedStore) mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 })
   const store = suppliedStore || createStore(config.databasePath)
-  const api = createTutorApi({ config, store, textProvider, liveFactory })
+  // Voice sessions end after CLY_VOICE_IDLE_SECONDS quiet seconds unless the caller supplies its own factory.
+  const live = liveFactory ?? ((client, options) => attachLiveSession(client, { idleMs: config.voiceIdleMs ?? null, ...options }))
+  const api = createTutorApi({ config, store, textProvider, liveFactory: live })
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024, perMessageDeflate: false })
   const server = http.createServer((req, res) => api.handleRequest(req, res, (req, res, url) => staticFile(config, req, res, url)))
   server.requestTimeout = 125_000

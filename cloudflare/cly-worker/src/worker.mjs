@@ -4,8 +4,8 @@ import { createTutorApi, AppError } from '../../../server/api.mjs'
 import { createStore } from '../../../server/store.mjs'
 import { generateText, ProviderError } from '../../../server/provider.mjs'
 import { attachLiveSession } from '../../../server/live.mjs'
-import { publicConfig, VOICES } from '../../../server/public-config.mjs'
-import { normalizeTeachingStyle, defaultVoiceForStyle } from '../../../server/teaching-style.mjs'
+import { publicConfig, VOICES, DEFAULT_VOICE } from '../../../server/public-config.mjs'
+import { normalizeTeachingStyle } from '../../../server/teaching-style.mjs'
 import { buildDemoCurriculum, DEMO_PAPER_PDF } from '../../../server/curriculum.mjs'
 import tutor15 from '../../../data/tutor15_questions.json' with { type: 'json' }
 import paper from '../../../data/papers/cat2025-slot1-full.json' with { type: 'json' }
@@ -34,7 +34,7 @@ export function workerConfig(env) {
   const publicOrigin = new URL(env.CLY_PUBLIC_ORIGIN || 'https://cly.clymber-lab.workers.dev').origin
   const apiKey = typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : ''
   const teachingStyle = normalizeTeachingStyle(env.CLY_TEACHING_STYLE || 'moderate')
-  const voiceName = VOICES.includes(env.CLY_VOICE) ? env.CLY_VOICE : defaultVoiceForStyle(teachingStyle)
+  const voiceName = VOICES.includes(env.CLY_VOICE) ? env.CLY_VOICE : DEFAULT_VOICE
   return Object.freeze({
     root: '/', mode: 'demo', publicReview: true, provider: 'gemini',
     publicOrigin, allowedOrigins: new Set([publicOrigin]), apiKey,

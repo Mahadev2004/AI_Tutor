@@ -1,8 +1,14 @@
 import { TEACHING_STYLES } from './teaching-style.mjs'
 
 /** Runtime-neutral constants shared by the Node service and the Cloudflare Worker. */
-export const VERSION = '1.12.1'
-export const VOICES = Object.freeze(['Charon', 'Puck', 'Kore', 'Aoede', 'Fenrir', 'Zephyr', 'Achernar'])
+export const VERSION = '1.13.0'
+/**
+ * Since 1.13.0 learners choose from three voices. Achernar (soft and calm) is the default;
+ * Charon and Kore are the alternatives. A voice saved earlier that is not in this list is
+ * ignored, so the learner simply hears the default again.
+ */
+export const DEFAULT_VOICE = 'Achernar'
+export const VOICES = Object.freeze([DEFAULT_VOICE, 'Charon', 'Kore'])
 
 /** The health response. It never contains the API key or any secret. */
 export function publicConfig(config) {

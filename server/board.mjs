@@ -81,40 +81,69 @@ function occupant(value){
 }
 const emptyName=s=>/^(?:\?|empty|vacant|unoccupied|खाली)$/iu.test(s)
 const literal=s=>String(s).replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,'\\$&')
+const SEAT_PATTERN=/(?:\b(?:chair|seat|position)\s*(?:number|no\.?)?\s*|(?:कुर्सी|सीट)\s*(?:नंबर|संख्या)?\s*)([0-9०-९]{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|ek|do|teen|chaar|char|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|ग्यारह|बारह)(?![\p{L}\p{N}\p{M}])/giu
+const SHAPE_PATTERN=/(?:triangle|त्रिभुज|ट्रायंगल|quadrilateral|trapezium|ट्रेपेज़ियम)\s+([A-Z]{3,4})(?![A-Z])/gu
+const ASCII=/^[\x00-\x7f]*$/
+// An ASCII name that is absent from the lowercased caption cannot match, so its pattern is skipped.
+const present=(lower,needle)=>!ASCII.test(needle)||lower.includes(needle.toLowerCase())
+function nameMatcher(value){
+ const name=String(value??'').trim()
+ if(name.length<2||emptyName(name)||/^\d+(?:\.\d+)?$/.test(name))return null
+ return {name,re:new RegExp('(?<![\\p{L}\\p{N}\\p{M}])'+literal(name)+'(?![\\p{L}\\p{N}\\p{M}])','giu')}
+}
+/**
+ * The patterns for one visual, built once: caption focus runs on every caption delta of a voice
+ * turn and the visual on the board stays the same object between deltas.
+ */
+const CAPTION_MATCHERS=new WeakMap()
+function captionMatchers(current){
+ let built=CAPTION_MATCHERS.get(current)
+ if(built)return built
+ if(current.type==='arrangement')built={people:current.items.map(item=>nameMatcher(occupant(item.label))).filter(Boolean)}
+ else if(current.type==='geometry')built={
+  points:current.points.map(p=>({id:p.id,re:new RegExp('(?:\\b(?:point|vertex|angle)\\s+|(?:बिंदु|कोण)\\s*)'+literal(p.id)+'(?![\\p{L}\\p{N}])','giu')})),
+  segments:current.segments.map(s=>{
+   const a=literal(s.from),b=literal(s.to),pair='(?:'+a+'\\s*[-–]?\\s*'+b+'|'+b+'\\s*[-–]?\\s*'+a+')'
+   // Exact uppercase identifiers also occur without the word "segment"; do not match unit cm.
+   return {from:s.from,to:s.to,keyword:new RegExp('(?:\\b(?:line|side|segment|diagonal|chord|radius|base|distance)\\s+|(?:रेखा|भुजा|विकर्ण)\\s*)'+pair+'(?![\\p{L}\\p{N}])','giu'),bare:new RegExp('(?<![\\p{L}\\p{N}])'+pair+'(?![\\p{L}\\p{N}])','gu'),label:nameMatcher(s.label)}
+  }),
+  angles:(current.angles??[]).map(a=>({vertex:a.vertex,re:new RegExp('(?:angle\\s+|कोण\\s*|∠)(?:'+[a.a+a.vertex+a.b,a.b+a.vertex+a.a].map(literal).join('|')+')(?![\\p{L}\\p{N}])','giu'),label:nameMatcher(a.label)})),
+ }
+ else built={names:pointableParts(current).map(nameMatcher).filter(Boolean)}
+ CAPTION_MATCHERS.set(current,built)
+ return built
+}
 /** Caption-only fallback. Match existing parts, never invent diagram content.
  * Caption arrival lacks word timestamps, so alignment is approximate.
  */
 export function inferCaptionFocus(current,delta,prior=''){
  if(!plain(current)||!POINTABLE.includes(current.type)||typeof delta!=='string'||!delta.trim())return null
- const before=String(prior).slice(-120),source=before+delta,labels=[]
- const seen=(pattern,flags='giu')=>Array.from(source.matchAll(new RegExp(pattern,flags))).some(m=>(m.index??0)+m[0].length>before.length)
- const named=value=>{const name=String(value??'').trim();return name.length>=2&&!emptyName(name)&&!/^\d+(?:\.\d+)?$/.test(name)&&seen('(?<![\\p{L}\\p{N}\\p{M}])'+literal(name)+'(?![\\p{L}\\p{N}\\p{M}])')}
+ const before=String(prior).slice(-120),source=before+delta,lower=source.toLowerCase(),labels=[]
+ // Only a match that ends in the new delta counts; earlier words were handled already.
+ const seen=re=>{for(const m of source.matchAll(re))if((m.index??0)+m[0].length>before.length)return true;return false}
+ const named=matcher=>Boolean(matcher)&&present(lower,matcher.name)&&seen(matcher.re)
+ const m=captionMatchers(current)
  if(current.type==='arrangement'){
-  const pattern=/(?:\b(?:chair|seat|position)\s*(?:number|no\.?)?\s*|(?:कुर्सी|सीट)\s*(?:नंबर|संख्या)?\s*)([0-9०-९]{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|ek|do|teen|chaar|char|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|ग्यारह|बारह)(?![\p{L}\p{N}\p{M}])/giu
-  for(const m of source.matchAll(pattern)){if((m.index??0)+m[0].length<=before.length)continue;const i=seatNumber(m[1]);if(i>=1&&i<=current.items.length)labels.push('chair '+i)}
-  for(const item of current.items){const person=occupant(item.label);if(named(person))labels.push(person)}
+  for(const hit of source.matchAll(SEAT_PATTERN)){if((hit.index??0)+hit[0].length<=before.length)continue;const i=seatNumber(hit[1]);if(i>=1&&i<=current.items.length)labels.push('chair '+i)}
+  for(const person of m.people)if(named(person))labels.push(person.name)
  }else if(current.type==='geometry'){
   const points=[],segments=[],angles=[]
-  for(const p of current.points)if(seen('(?:\\b(?:point|vertex|angle)\\s+|(?:बिंदु|कोण)\\s*)'+literal(p.id)+'(?![\\p{L}\\p{N}])'))points.push(p.id)
-  for(const s of current.segments){
-   const a=literal(s.from),b=literal(s.to),pair='(?:'+a+'\\s*[-–]?\\s*'+b+'|'+b+'\\s*[-–]?\\s*'+a+')'
-   // Exact uppercase identifiers also occur without the word "segment"; do not match unit cm.
-   if(seen('(?:\\b(?:line|side|segment|diagonal|chord|radius|base|distance)\\s+|(?:रेखा|भुजा|विकर्ण)\\s*)'+pair+'(?![\\p{L}\\p{N}])')||seen('(?<![\\p{L}\\p{N}])'+pair+'(?![\\p{L}\\p{N}])','gu')||named(s.label))segments.push({from:s.from,to:s.to})
+  for(const p of m.points)if(present(lower,p.id)&&seen(p.re))points.push(p.id)
+  for(const s of m.segments){
+   const both=present(lower,s.from)&&present(lower,s.to)
+   if((both&&(seen(s.keyword)||(source.includes(s.from)&&source.includes(s.to)&&seen(s.bare))))||named(s.label))segments.push({from:s.from,to:s.to})
   }
   // Named polygons/triangles in captions: focus only edges present in the board.
-  for(const m of source.matchAll(/(?:triangle|त्रिभुज|ट्रायंगल|quadrilateral|trapezium|ट्रेपेज़ियम)\s+([A-Z]{3,4})(?![A-Z])/gu)){
-   if((m.index??0)+m[0].length<=before.length)continue
-   const ids=[...m[1]];if(!ids.every(id=>current.points.some(p=>p.id===id)))continue
+  for(const hit of source.matchAll(SHAPE_PATTERN)){
+   if((hit.index??0)+hit[0].length<=before.length)continue
+   const ids=[...hit[1]];if(!ids.every(id=>current.points.some(p=>p.id===id)))continue
    for(const id of ids)if(!points.includes(id))points.push(id)
    for(const s of current.segments)if(ids.includes(s.from)&&ids.includes(s.to))segments.push({from:s.from,to:s.to})
   }
-  for(const [i,a] of (current.angles??[]).entries()){
-   const names=[a.a+a.vertex+a.b,a.b+a.vertex+a.a].map(literal).join('|')
-   if(seen('(?:angle\\s+|कोण\\s*|∠)(?:'+names+')(?![\\p{L}\\p{N}])')||named(a.label))angles.push(i)
-  }
+  m.angles.forEach((a,i)=>{if((present(lower,a.vertex)&&seen(a.re))||named(a.label))angles.push(i)})
   if(points.length||segments.length||angles.length){try{const focus=points.length||segments.length?normalizePointAt({points:[...new Set(points)].slice(0,8),segments:segments.slice(0,6)},current):{};return {...focus,...(angles.length?{angles}:{})}}catch{return null}}
   return null
- }else for(const name of pointableParts(current))if(named(name))labels.push(name)
+ }else for(const name of m.names)if(named(name))labels.push(name.name)
  if(!labels.length)return null
  try{return normalizePointAt({labels:[...new Set(labels)].slice(0,6)},current)}catch{return null}
 }

@@ -27,5 +27,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClyReviewer"] }],
   // All Gemini calls (text and Live) go through this binding. See ../README.md.
   "services": [{ "binding": "GEMINI_EGRESS", "service": "cly-gemini-egress" }],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Workers Builds runs `wrangler preview` for non-main branches; an empty block enables that.
+  "previews": {}
 }

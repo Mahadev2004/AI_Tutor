@@ -41,8 +41,16 @@ export function workerConfig(env) {
     textModel: env.CLY_TEXT_MODEL || 'gemini-3.5-flash-lite',
     liveModel: env.CLY_LIVE_MODEL || 'gemini-3.8-live',
     voiceName, teachingStyle, siteSecret: '', secureCookie: true,
-    textTimeoutMs: 60000, voiceMaxMs: null,
+    textTimeoutMs: 60000, voiceMaxMs: null, voiceIdleMs: voiceIdleMs(env.CLY_VOICE_IDLE_SECONDS),
   })
+}
+
+/** CLY_VOICE_IDLE_SECONDS: quiet seconds before voice ends (default 90, 0 turns it off, 30-3600). */
+export function voiceIdleMs(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return 90_000
+  const seconds = Number(value)
+  if (!Number.isInteger(seconds) || seconds < 0) return 90_000
+  return seconds === 0 ? null : Math.min(3600, Math.max(30, seconds)) * 1000
 }
 
 export function readReviewerCookie(request) {
@@ -85,6 +93,7 @@ export class ClyReviewer extends DurableObject {
           return generateText(config, args, { fetchImpl: (url, init) => providerFetch(url, init, this.egress) })
         },
         liveFactory: (client, options) => attachLiveSession(client, {
+          idleMs: this.config.voiceIdleMs ?? null,
           ...options,
           upstreamFactory: (url, settings) => connectUpstream(url, { ...settings, fetcher: this.egress }),
         }),

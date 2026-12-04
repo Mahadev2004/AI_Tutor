@@ -41,7 +41,7 @@ export function workerConfig(env) {
     textModel: env.CLY_TEXT_MODEL || 'gemini-3.5-flash-lite',
     liveModel: env.CLY_LIVE_MODEL || 'gemini-3.8-live',
     voiceName, teachingStyle, siteSecret: '', secureCookie: true,
-    textTimeoutMs: 60000, voiceMaxMs: 180000,
+    textTimeoutMs: 60000, voiceMaxMs: null,
   })
 }
 

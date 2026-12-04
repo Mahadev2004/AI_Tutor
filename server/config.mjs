@@ -71,6 +71,6 @@ export function loadConfig(env = process.env, root = ROOT) {
     siteSecret, secureCookie: publicOrigin.startsWith('https://'),
     databasePath: resolve(root, env.CLY_DB_PATH || 'runtime/cly.sqlite'),
     textTimeoutMs: integer(env.CLY_TEXT_TIMEOUT_MS, 60000, 1000, 120000, 'CLY_TEXT_TIMEOUT_MS'),
-    voiceMaxMs: Math.min(180, integer(env.CLY_VOICE_MAX_SECONDS, 180, 30, 600, 'CLY_VOICE_MAX_SECONDS')) * 1000,
+    voiceMaxMs: integer(env.CLY_VOICE_MAX_SECONDS, 0, 0, 28800, 'CLY_VOICE_MAX_SECONDS') * 1000 || null,
   })
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, createContext, useContext, type ReactNode } from 'react'
+import { useEffect, createContext, useContext, type ReactNode, type KeyboardEvent } from 'react'
 import { ClyMathText } from './ClyMathText'
 
 /**
@@ -22,7 +22,7 @@ type Ratio = { type: 'ratio'; groups: { label: string; parts: { label: string; v
 type EquationVisual = { type: 'equation'; terms: { label: string; active?: boolean }[]; caption?: string }
 export type ClyVisualSpec = (ClyHighlight | Steps | NumberLine | Venn | BarChart | Geometry | TableVisual | Arrangement | Ratio | EquationVisual) & { focusTargets?:string[]; hiddenTargets?:string[] }
 const PartContext = createContext<{focus:string[];hidden:string[];ask?:(label:string)=>void}>({focus:[],hidden:[]})
-function useParts(){const p=useContext(PartContext);return (id:string,label:string)=>({ 'data-cly-part':id, 'data-cly-focused':p.focus.includes(id)?'true':undefined, style:{opacity:p.hidden.includes(id)?0:p.focus.length&&!p.focus.includes(id)?0.36:1,visibility:p.hidden.includes(id)?'hidden' as const:undefined,cursor:p.ask?'pointer':undefined,transition:'opacity 140ms'}, ...(p.ask&&!p.hidden.includes(id)?{role:'button',tabIndex:0,'aria-label':'Ask about '+label,onClick:()=>p.ask?.(label),onKeyDown:(e:React.KeyboardEvent)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();p.ask?.(label)}}}:{})})}
+function useParts(){const p=useContext(PartContext);return (id:string,label:string)=>({ 'data-cly-part':id, 'data-cly-focused':p.focus.includes(id)?'true':undefined, style:{opacity:p.hidden.includes(id)?0:p.focus.length&&!p.focus.includes(id)?0.36:1,visibility:p.hidden.includes(id)?'hidden' as const:undefined,cursor:p.ask?'pointer':undefined,transition:'opacity 140ms'}, ...(p.ask&&!p.hidden.includes(id)?{role:'button',tabIndex:0,'aria-label':'Ask about '+label,onClick:()=>p.ask?.(label),onKeyDown:(e:KeyboardEvent)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();p.ask?.(label)}}}:{})})}
 
 
 export const CLY_HIGHLIGHT_EVENT = 'cly:highlight'
@@ -35,7 +35,7 @@ const fmt = (value: number) => Number.isInteger(value) ? String(value) : String(
 
 function Frame({ caption, label, children }: { caption?: string; label: string; children: ReactNode }) {
   return (
-    <figure className="my-1 min-w-0 rounded-xl border border-line bg-paper px-3 py-2.5 [&>svg]:mx-auto [&_[data-cly-focused=true]]:drop-shadow-sm [&_[data-cly-focused=true]]:font-semibold [&_[data-cly-focused=true]]:outline-indigo/50" aria-label={label}>
+    <figure className="my-1 min-w-0 rounded-xl border border-line bg-paper px-3 py-2.5 [&>svg]:mx-auto [&_[data-cly-focused=true]]:drop-shadow-sm [&_[data-cly-focused=true]]:font-semibold [&_[data-cly-focused=true]]:outline [&_[data-cly-focused=true]]:outline-1 [&_[data-cly-focused=true]]:outline-indigo/50" aria-label={label}>
       {children}
       {caption ? <figcaption className="mt-1.5 text-xs text-ink-muted">{caption}</figcaption> : null}
     </figure>
@@ -43,6 +43,7 @@ function Frame({ caption, label, children }: { caption?: string; label: string; 
 }
 
 function Highlight({ visual }: { visual: ClyHighlight }) {
+  const part = useParts()
   useEffect(() => {
     try { window.dispatchEvent(new CustomEvent(CLY_HIGHLIGHT_EVENT, { detail: visual })) } catch { /* no window */ }
   }, [visual])
@@ -51,7 +52,7 @@ function Highlight({ visual }: { visual: ClyHighlight }) {
     <Frame label={`${where}: highlighted text`}>
       <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-indigo">{where}</p>
       <p className="mt-1 text-[13px] leading-6 text-ink-2">
-        {visual.before}<mark className="rounded bg-indigo-tint px-0.5 font-medium text-ink">{visual.quote}</mark>{visual.after}
+        {visual.before}<mark {...part('quote',visual.quote)} className="rounded bg-indigo-tint px-0.5 font-medium text-ink">{visual.quote}</mark>{visual.after}
       </p>
       {visual.note ? <p className="mt-1 text-xs text-ink-muted">{visual.note}</p> : null}
     </Frame>
@@ -115,7 +116,7 @@ function VennView({ visual }: { visual: Venn }) {
       <svg viewBox="0 0 320 170" className="w-full max-w-sm" role="img">
         <rect x={4} y={4} width={312} height={162} rx={10} fill="none" stroke="rgb(var(--line-2, 221 221 225))" />
         {centers.map(([cx, cy], i) => <circle key={i} {...part("set:"+i,visual.sets[i]!)} cx={cx} cy={cy} r={r} fill={ACCENT} fillOpacity={0.08} stroke={ACCENT} strokeWidth={1.4} />)}
-        {visual.sets.map((name, i) => { const [cx, cy] = centers[i]!; const dx = three ? (i === 0 ? -1 : i === 1 ? 1 : 0) : (i === 0 ? -1 : 1); return <text key={i} x={i === 2 ? cx + r + 4 : cx + dx * (r - 6)} y={i === 2 ? cy + r - 6 : cy - r + 4} fontSize={10.5} fontWeight={600} textAnchor={i === 2 ? 'start' : dx < 0 ? 'end' : 'start'} fill={INK}>{name}</text> })}
+        {visual.sets.map((name, i) => { const [cx, cy] = centers[i]!; const dx = three ? (i === 0 ? -1 : i === 1 ? 1 : 0) : (i === 0 ? -1 : 1); return <text key={i} {...part("set:"+i,name)} x={i === 2 ? cx + r + 4 : cx + dx * (r - 6)} y={i === 2 ? cy + r - 6 : cy - r + 4} fontSize={10.5} fontWeight={600} textAnchor={i === 2 ? 'start' : dx < 0 ? 'end' : 'start'} fill={INK}>{name}</text> })}
         {visual.regions.map((region, i) => { const [x, y] = spot(region.sets); return <text key={i} {...part("region:"+i,visual.sets.filter((_,j)=>region.sets.includes(j)).join(" and ")+": "+region.value)} x={x} y={y! + 4} fontSize={12} fontWeight={600} textAnchor="middle" fill={INK}>{region.value}</text> })}
         {visual.outside ? <text {...part("outside","Neither: "+visual.outside)} x={300} y={156} fontSize={11} textAnchor="end" fill={MUTED}>Neither: {visual.outside}</text> : null}
       </svg>
@@ -192,13 +193,14 @@ function VisualItem({ label, context, ask }: { label: string; context?: string; 
 }
 function ArrangementView({ visual, ask }: { visual: Arrangement; ask?: (label: string) => void }) {
   const part = useParts()
-  return <Frame caption={visual.caption} label={visual.layout === 'circle' ? 'Clockwise seating arrangement' : 'Ordering arrangement'}>{visual.layout === 'circle' ? <svg viewBox="0 0 280 260" className="mx-auto w-full max-w-xs" aria-label="Clockwise arrangement" role="img"><circle cx={140} cy={130} r={79} fill="none" stroke={MUTED} strokeDasharray="4 4"/>{visual.items.map((item, i) => { const angle = -Math.PI/2 + i * 2 * Math.PI / visual.items.length; const x = 140 + 99*Math.cos(angle); const y = 130 + 99*Math.sin(angle); return <g key={i} {...part("item:"+i,item.label)}><circle cx={x} cy={y} r={17} fill={item.active ? TINT : 'white'} stroke={item.active ? ACCENT : MUTED}/><text x={x} y={y+4} fontSize={10} textAnchor="middle" fill={INK}>{i+1}</text></g> })}</svg> : null}<ol className="flex flex-wrap gap-2">{visual.items.map((item,i) => <li key={i} {...part("item:"+i,item.label)} className={`rounded-lg border px-2 py-1 text-xs ${item.active ? 'border-indigo bg-indigo-tint' : 'border-line-2'}`}><span className="mr-1 text-ink-muted">{i+1}.</span><VisualItem label={item.label} context={`position ${i+1}: ${item.label}`} ask={ask}/></li>)}</ol></Frame>
+  return <Frame caption={visual.caption} label={visual.layout === 'circle' ? 'Clockwise seating arrangement' : 'Ordering arrangement'}>{visual.layout === 'circle' ? <svg viewBox="0 0 280 260" className="mx-auto w-full max-w-xs" aria-label="Clockwise arrangement" role="img"><circle cx={140} cy={130} r={79} fill="none" stroke={MUTED} strokeDasharray="4 4"/>{visual.items.map((item, i) => { const angle = -Math.PI/2 + i * 2 * Math.PI / visual.items.length; const x = 140 + 99*Math.cos(angle); const y = 130 + 99*Math.sin(angle); return <g key={i} {...part("item:"+i,item.label)}><circle cx={x} cy={y} r={17} fill={item.active ? TINT : 'white'} stroke={item.active ? ACCENT : MUTED}/><text x={x} y={y+4} fontSize={10} textAnchor="middle" fill={INK}>{item.label.length<=5?item.label:i+1}</text></g> })}</svg> : null}<ol className="flex flex-wrap gap-2">{visual.items.map((item,i) => <li key={i} {...part("item:"+i,item.label)} className={`rounded-lg border px-2 py-1 text-xs ${item.active ? 'border-indigo bg-indigo-tint' : 'border-line-2'}`}><span className="mr-1 text-ink-muted">{i+1}.</span><VisualItem label={item.label} context={`position ${i+1}: ${item.label}`} ask={ask}/></li>)}</ol></Frame>
 }
+function RatioPart({id,label,value,color}:{id:string;label:string;value:number;color:string}) {const part=useParts()(id,label);return <div {...part} style={{...part.style,flexGrow:value,flexBasis:0,minWidth:0,background:color}} title={label}/>}
 function RatioView({ visual, ask }: { visual: Ratio; ask?: (label: string) => void }) {
   const part = useParts()
   const palette = ['#4f46e5','#0f766e','#b45309','#be185d','#475569','#7c3aed']
   const max = Math.max(...visual.groups.map(g => g.parts.reduce((sum,p)=>sum+p.value,0)))
-  return <Frame caption={visual.caption} label="Ratio and mixture model"><div className="space-y-3">{visual.groups.map((group,i) => <div key={i}><div className="text-xs font-semibold">{group.label}</div><div className="my-1 flex h-5 overflow-hidden rounded border border-line" style={{width: `${group.parts.reduce((s,p)=>s+p.value,0)/max*100}%`}}>{group.parts.map((p,j)=><div key={j} style={{flexGrow:p.value,flexBasis:0,minWidth:0,background:palette[j]}} title={`${p.label}: ${p.value}`}/>)}</div><div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{group.parts.map((p,j)=><span key={j} {...part("part:"+i+":"+j,`${group.label}, ${p.label}: ${p.value}`)} className="flex items-center gap-1"><span aria-hidden style={{background:palette[j]}} className="inline-block h-2 w-2 rounded-sm"/><VisualItem label={`${p.label}: ${fmt(p.value)}${visual.unit ? ' '+visual.unit : ''}`} context={`${group.label}, ${p.label}: ${p.value} ${visual.unit ?? ''}`} ask={ask}/></span>)}</div></div>)}</div></Frame>
+  return <Frame caption={visual.caption} label="Ratio and mixture model"><div className="space-y-3">{visual.groups.map((group,i) => <div key={i}><div className="text-xs font-semibold">{group.label}</div><div className="my-1 flex h-5 overflow-hidden rounded border border-line" style={{width: `${group.parts.reduce((s,p)=>s+p.value,0)/max*100}%`}}>{group.parts.map((p,j)=><RatioPart key={j} id={"part:"+i+":"+j} label={`${group.label}, ${p.label}: ${p.value}`} value={p.value} color={palette[j]!}/>)}</div><div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">{group.parts.map((p,j)=><span key={j} {...part("part:"+i+":"+j,`${group.label}, ${p.label}: ${p.value}`)} className="flex items-center gap-1"><span aria-hidden style={{background:palette[j]}} className="inline-block h-2 w-2 rounded-sm"/><VisualItem label={`${p.label}: ${fmt(p.value)}${visual.unit ? ' '+visual.unit : ''}`} context={`${group.label}, ${p.label}: ${p.value} ${visual.unit ?? ''}`} ask={ask}/></span>)}</div></div>)}</div></Frame>
 }
 function EquationView({ visual, ask }: { visual: EquationVisual; ask?: (label: string) => void }) {
   const part = useParts()

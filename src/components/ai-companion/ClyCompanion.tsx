@@ -82,6 +82,7 @@ export function ClyCompanion({
   const canLoad = connectionState === 'idle' && (dashboard || Boolean(questionId))
   const [data, setData] = useState<ConversationResult | null>(null)
   const [draft, setDraft] = useState('')
+  const [visualPinned,setVisualPinned]=useState(true)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [sending, setSending] = useState(false)
@@ -352,7 +353,7 @@ export function ClyCompanion({
   const row = (role: 'USER' | 'ASSISTANT', text: string, key: string, interrupted = false, live = false, math?: Equation[], final = true) => role === 'USER' ? (
     <div key={key} className="flex justify-end"><div className="max-w-[88%] break-words rounded-2xl rounded-br-md bg-indigo-tint px-3.5 py-2.5 text-sm leading-6 text-ink"><p className="whitespace-pre-wrap">{text}</p></div></div>
   ) : (
-    <div key={key} className="cly-reply min-w-0 space-y-2 text-sm leading-6 text-ink"><ClyMarkdown content={text} final={final} knownMath={math} suppressVisuals={live && voice.guided.steps.length>0} onVisualAsk={!dashboard && data && !busy && !voiceBusy ? label => { setDraft(`Can you explain this part of the visual: ${label.slice(0, 240)}?`); inputRef.current?.focus() } : undefined} />{!(live && voice.guided.steps.length>0) ? math?.map(equation) : null}{interrupted ? <p className="mt-1 text-xs text-ink-muted">Interrupted. The transcript may include words that did not play.</p> : null}{live ? <span className="sr-only">Live transcript</span> : null}</div>
+    <div key={key} className="cly-reply min-w-0 space-y-2 text-sm leading-6 text-ink"><ClyMarkdown content={text} final={final} knownMath={math} suppressVisuals={!dashboard && live && visualPinned && voice.guided.steps.length>0} onVisualAsk={!dashboard && data && !busy && !voiceBusy ? label => { setDraft(`Can you explain this part of the visual: ${label.slice(0, 240)}?`); inputRef.current?.focus() } : undefined} />{!(!dashboard && live && visualPinned && voice.guided.steps.length>0) ? math?.map(equation) : null}{interrupted ? <p className="mt-1 text-xs text-ink-muted">Interrupted. The transcript may include words that did not play.</p> : null}{live ? <span className="sr-only">Live transcript</span> : null}</div>
   )
   const liveIds = new Set(voice.turns.filter(turn => turn.final).map(turn => turn.id))
   const shownMessages = data?.messages.filter(message => !voiceActive || !liveIds.has(message.id)) ?? []
@@ -383,7 +384,7 @@ export function ClyCompanion({
         <button type="button" onClick={close} className="col-start-2 row-start-1 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-paper-2 hover:text-ink-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo" aria-label="Close Cly"><X aria-hidden="true" className="size-4" /></button>
       </header>
       {onBackToDashboard && !dashboard ? <div className="shrink-0 px-4 pb-3"><button type="button" onClick={() => { if (!busy && !voiceActive) onBackToDashboard() }} disabled={busy || voiceActive} className="cly-chip !py-1 !text-xs"><ArrowLeft aria-hidden="true" className="size-3.5" />Back to progress</button></div> : null}
-      {!dashboard && voice.guided.steps.length > 0 ? <ClyGuidedStage steps={voice.guided.steps} index={voice.guided.index} voiceActive={voiceActive} paused={voice.guided.paused} finished={voice.guided.finished} pause={voice.pausePlayback} resume={voice.resumePlayback} onAsk={label=>{setDraft(`Can you explain this part: ${label.slice(0,240)}?`);inputRef.current?.focus()}} /> : null}
+      {!dashboard && voice.guided.steps.length > 0 ? <ClyGuidedStage steps={voice.guided.steps} index={voice.guided.index} voiceActive={voiceActive} paused={voice.guided.paused} finished={voice.guided.finished} pause={voice.pausePlayback} resume={voice.resumePlayback} onPinnedChange={setVisualPinned} onAsk={label=>{setDraft(`Can you explain this part: ${label.slice(0,240)}?`);inputRef.current?.focus()}} /> : null}
       <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-1" style={{ overflowAnchor: 'none' }} role="log" aria-label="Conversation with Cly" aria-live="polite" aria-relevant="additions text">
         <div ref={contentRef} className="space-y-5" style={voiceActive ? { paddingBottom: VOICE_ORB_RESERVE } : undefined}>
           {loading || connectionState === 'connecting' ? <div role="status" aria-label="Opening Cly" className="space-y-3 px-1 pt-2" aria-busy="true"><div className="h-4 w-3/4 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><div className="h-4 w-1/2 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><span className="sr-only">Opening Cly…</span></div> : null}

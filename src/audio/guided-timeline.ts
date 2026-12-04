@@ -16,6 +16,7 @@ export class GuidedTimeline {
   reset() { this.steps=[];this.pending=null;this.active=-1;this.seconds=0;this.completeAt=null;this.nextTurn=false;this.emit({type:'guided_reset'}) }
   enqueue(event:VoiceEvent, now:number, queuedUntil:number) {
     if(typeof event.id!=='string'||(!event.visual&&!event.equation)) return
+    this.tick(now)
     if(this.nextTurn) {this.reset()}
     if(this.steps.length>=MAX_STEPS) return
     const step:GuidedStep={id:event.id,visual:event.visual,equation:event.equation,start:Math.max(now,queuedUntil),end:Math.max(now,queuedUntil),buffers:[]}
@@ -24,6 +25,7 @@ export class GuidedTimeline {
     if(this.active<0 && queuedUntil<=now) this.activate(this.steps.length-1)
   }
   audio(buffer:AudioBuffer, when:number) {
+    // A newly arriving answer must not overwrite a fully played previous answer.
     if(this.nextTurn && !this.pending){this.reset();return}
     if(this.pending) { this.pending.start=when; this.pending=null }
     const step=this.steps.at(-1)
@@ -44,6 +46,12 @@ export class GuidedTimeline {
     this.active=index;this.emit({type:'guided_active',id:step.id,visual:step.visual,equation:step.equation,index,total:this.steps.length})
   }
   complete(when:number){this.completeAt=when}
+  cancel(ids:string[],now:number){
+    const cancelled=new Set(ids);const activeId=this.steps[this.active]?.id
+    this.steps=this.steps.filter((step,i)=>i<=this.active||!cancelled.has(step.id))
+    if(this.pending&&cancelled.has(this.pending.id))this.pending=null
+    if(activeId&&cancelled.has(activeId))this.interrupt(now)
+  }
   interrupt(now:number, stopping=false){
     this.tick(now)
     // Do not retain unheard cues or replay audio that was still queued at interruption.

@@ -121,6 +121,8 @@ export class ClyVoiceSession {
           this.callbacks.onState('listening')
         } else if (message.type === 'transcript' && message.role === 'USER' && !live.sources.size) {
           this.callbacks.onState('thinking')
+        } else if (message.type === 'math_cancelled' && Array.isArray(message.ids)) {
+          this.guided.cancel(message.ids.filter((id):id is string=>typeof id==='string'),live.output?.currentTime??0)
         } else if (message.type === 'turn_complete') {
           this.guided.complete(live.nextPlayAt)
           if (!live.sources.size) this.callbacks.onState('listening')
@@ -232,6 +234,7 @@ export class ClyVoiceSession {
     buffer.copyToChannel(samples, 0)
     if (this.paused && live.nextPlayAt - live.output.currentTime + buffer.duration > 24) this.resumePlayback()
     const when = nextPlaybackTime(live.output.currentTime, live.nextPlayAt, buffer.duration)
+    this.guided.tick(live.output.currentTime)
     this.guided.audio(buffer, when)
     const source = live.output.createBufferSource()
     source.buffer = buffer; source.connect(live.replyMeter)

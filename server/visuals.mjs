@@ -262,7 +262,7 @@ export function normalizeVisual(spec, question, context) {
  * later focus step points at. `geometry` may start from an earlier reply.
  */
 export function visualTracker(geometry = null) {
-  const state = { geometry, last: null, figures: 0, focuses: 0 }
+  const state = { geometry, last: geometry?{type:'geometry',...geometry}:null, figures: 0, focuses: 0 }
   return {
     get geometry() { return state.geometry },
     reset() { state.figures = 0; state.focuses = 0 },
@@ -276,12 +276,12 @@ export function visualTracker(geometry = null) {
         try { targets = guidedTargets(spec.targets, valid); reveal = guidedTargets(spec.reveal, valid) } catch { return {reason:'invalid_targets'} }
         if (!targets.length) return {reason:'unknown_focus_target'}
         const hiddenTargets = (state.last.hiddenTargets || []).filter(id=>!targets.includes(id)&&!reveal.includes(id))
-        checked = {visual:{...state.last, focusTargets:targets, hiddenTargets, ...(caption(spec.note ?? spec.caption)?{caption:caption(spec.note ?? spec.caption)}:{})}}
+        checked = {visual:{...state.last, ...(state.last.type==='geometry'?{focus:true,points:state.last.points.map(({highlight,...p})=>p),segments:state.last.segments.map(({highlight,...s})=>s)}:{}), focusTargets:targets, hiddenTargets, ...(caption(spec.note ?? spec.caption)?{caption:caption(spec.note ?? spec.caption)}:{})}}
       } else checked = checkVisual(spec, question, { geometry: state.geometry })
       if (!checked.visual) return checked
       if (focus) state.focuses += 1; else state.figures += 1
       state.last = checked.visual
-      if (checked.visual.type === 'geometry' && !checked.visual.focus) state.geometry = { points: checked.visual.points, segments: checked.visual.segments, circles: checked.visual.circles }
+      if (!focus && checked.visual.type === 'geometry' && !checked.visual.focus) state.geometry = { points: checked.visual.points, segments: checked.visual.segments, circles: checked.visual.circles }
       return checked
     },
   }

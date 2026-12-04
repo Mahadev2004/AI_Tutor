@@ -5,7 +5,7 @@ import { ClyVisual, type ClyVisualSpec } from './ClyVisual'
 import { ClyMathText } from './ClyMathText'
 import { readMathSnippets } from '@/lib/math-types'
 
-export function ClyGuidedStage({steps,index,voiceActive,paused,finished,pause,resume,onAsk}:{steps:GuidedStep[];index:number;voiceActive:boolean;paused:boolean;finished:boolean;pause:()=>void;resume:()=>void;onAsk:(label:string)=>void}){
+export function ClyGuidedStage({steps,index,voiceActive,paused,finished,pause,resume,onAsk,onPinnedChange}:{steps:GuidedStep[];index:number;voiceActive:boolean;paused:boolean;finished:boolean;pause:()=>void;resume:()=>void;onAsk:(label:string)=>void;onPinnedChange:(pinned:boolean)=>void}){
   const [pinned,setPinned]=useState(true)
   const [expanded,setExpanded]=useState(false)
   const [review,setReview]=useState<number|null>(null)
@@ -15,7 +15,7 @@ export function ClyGuidedStage({steps,index,voiceActive,paused,finished,pause,re
   const frame=useRef(0)
   const firstId=steps[0]?.id
   const stopReplay=()=>{++replayGeneration.current;cancelAnimationFrame(frame.current);void replayContext.current?.close().catch(()=>undefined);replayContext.current=null;setReplaying(false)}
-  useEffect(()=>{setReview(null);setPinned(true);setExpanded(false);stopReplay();return()=>{++replayGeneration.current;cancelAnimationFrame(frame.current);void replayContext.current?.close().catch(()=>undefined);replayContext.current=null}},[firstId])
+  useEffect(()=>{setReview(null);setPinned(true);onPinnedChange(true);setExpanded(false);stopReplay();return()=>{++replayGeneration.current;cancelAnimationFrame(frame.current);void replayContext.current?.close().catch(()=>undefined);replayContext.current=null}},[firstId])
   useEffect(()=>{if(voiceActive){setReview(null);stopReplay()}},[voiceActive])
   const current=Math.max(0,Math.min(steps.length-1,review??index))
   const selected=steps[current]
@@ -26,8 +26,8 @@ export function ClyGuidedStage({steps,index,voiceActive,paused,finished,pause,re
     if(!canReplay)return
     stopReplay()
     const generation=++replayGeneration.current
-    const context=new AudioContext({sampleRate:24000});replayContext.current=context
     try{
+      const context=new AudioContext({sampleRate:24000});replayContext.current=context
       await context.resume();if(generation!==replayGeneration.current){void context.close();return}
       let when=context.currentTime+.05
       const marks:{at:number;index:number}[]=[]
@@ -45,8 +45,8 @@ export function ClyGuidedStage({steps,index,voiceActive,paused,finished,pause,re
   if(!selected)return null
   const label=figure?.caption??equation?.caption??'Follow Cly’s explanation'
   return <section aria-label="Guided visual stage" className="shrink-0 min-w-0 border-y border-line bg-paper px-3 py-2" style={{maxHeight:expanded?'66%':'44%',display:'flex',flexDirection:'column'}}>
-    <div className="flex flex-wrap items-center justify-between gap-1 text-xs"><span className="font-semibold text-ink">Guided visual · {current+1}/{steps.length}</span><div className="flex gap-2"><button type="button" className="text-indigo" onClick={()=>setPinned(v=>!v)}>{pinned?'Unpin':'Pin'}</button>{pinned?<button type="button" className="text-indigo" onClick={()=>setExpanded(v=>!v)}>{expanded?'Shrink':'Expand'}</button>:null}</div></div>
-    {pinned?<><div className="min-h-0 overflow-auto overscroll-contain" aria-label={label}>{figure?<ClyVisual visual={figure} onAsk={onAsk}/>:null}{equation?<div className="rounded-lg bg-indigo-tint p-2 ring-1 ring-indigo/30"><ClyMathText text={"\\["+equation.latex+"\\]"} />{equation.caption?<p className="text-xs text-ink-2">{equation.caption}</p>:null}</div>:null}</div><div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px]">
+    <div className="flex flex-wrap items-center justify-between gap-1 text-xs"><span className="font-semibold text-ink">Guided visual · {current+1}/{steps.length}</span><div className="flex gap-2"><button type="button" className="text-indigo" onClick={()=>{setPinned(!pinned);onPinnedChange(!pinned)}}>{pinned?'Unpin':'Pin'}</button>{pinned?<button type="button" className="text-indigo" onClick={()=>setExpanded(v=>!v)}>{expanded?'Shrink':'Expand'}</button>:null}</div></div>
+    {pinned?<><div className="min-h-0 overflow-auto overscroll-contain" aria-label={label}>{figure?<ClyVisual visual={figure} onAsk={onAsk}/>:null}</div>{equation?<div className="shrink-0 max-h-[40%] overflow-auto rounded-lg bg-indigo-tint p-2 ring-1 ring-indigo/30"><ClyMathText text={"\\["+equation.latex+"\\]"} />{equation.caption?<p className="text-xs text-ink-2">{equation.caption}</p>:null}</div>:null}<div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px]">
     {voiceActive?<button type="button" className="cly-chip !py-1 !text-xs" disabled={finished} onClick={paused?resume:pause}>{paused?'Resume':'Pause'}</button>:<>
       <button type="button" className="cly-chip !py-1 !text-xs" disabled={current===0||replaying} onClick={()=>setReview(current-1)}>Previous</button>
       <button type="button" className="cly-chip !py-1 !text-xs" disabled={current>=steps.length-1||replaying} onClick={()=>setReview(current+1)}>Next</button>

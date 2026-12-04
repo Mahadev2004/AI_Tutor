@@ -689,3 +689,25 @@ test('Stop during an in-flight progress lookup does not send a stale tool respon
   assert.equal(f.upstream.sent.filter((e) => e.toolResponse).length, 0);
   assert.equal(f.done, 1);
 });
+
+test('spoken stop command suppresses acknowledgement audio and permits next question',async()=>{
+ const f=fixture();await ready(f);
+ try{
+ f.upstream.receive({serverContent:{modelTurn:{parts:[{inlineData:{data:audio,mimeType:'audio/pcm;rate=24000'}}]}}});await tick();
+ f.upstream.receive({serverContent:{inputTranscription:{text:'Stop.'},outputTranscription:{text:'Okay, let me explain more.'},modelTurn:{parts:[{inlineData:{data:audio,mimeType:'audio/pcm;rate=24000'}}]},turnComplete:true}});await tick();
+ assert.ok(f.client.sent.some(e=>e.type==='reply_stopped'));assert.equal(f.client.sent.filter(e=>e.type==='audio').length,1);assert.equal(f.client.readyState,1);
+ f.upstream.receive({serverContent:{inputTranscription:{text:'Explain the next step.'},modelTurn:{parts:[{inlineData:{data:audio,mimeType:'audio/pcm;rate=24000'}}]},turnComplete:true}});await tick();
+ assert.ok(f.client.sent.some(e=>e.type==='reply_resumed'));assert.equal(f.client.sent.filter(e=>e.type==='audio').length,2);
+ }finally{await f.session.close()}
+})
+test('manual stop reply keeps socket open and drops queued provider audio',async()=>{
+ const f=fixture();await ready(f);
+ try{
+ f.client.receive({type:'stop_reply'});await tick();
+ assert.ok(f.client.sent.some(e=>e.type==='reply_stopped'));
+ f.upstream.receive({serverContent:{modelTurn:{parts:[{inlineData:{data:audio,mimeType:'audio/pcm;rate=24000'}}]},turnComplete:true}});await tick();
+ assert.equal(f.client.sent.filter(e=>e.type==='audio').length,0);
+ f.client.receive({type:'text',text:'Explain the next step.'});await tick();
+ assert.ok(f.client.sent.some(e=>e.type==='reply_resumed'));assert.equal(f.client.readyState,1);
+ }finally{await f.session.close()}
+})

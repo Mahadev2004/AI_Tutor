@@ -85,15 +85,16 @@ async function fixture(t, scope, { configuredVoice, configuredStyle, voiceAvaila
 
 for (const scope of ['question', 'dashboard']) {
   for (const variant of [
-    { label: 'omitted voice uses the built-in Charon default', expected: 'Charon' },
-    { label: 'explicit Charon overrides a different configured default', configuredVoice: 'Puck', selectedVoice: 'Charon', expected: 'Charon' },
+    // Since 1.13.0: Achernar by default, Charon and Kore as the alternatives.
+    { label: 'omitted voice uses the built-in Achernar default', expected: 'Achernar' },
+    { label: 'explicit Charon overrides a different configured default', configuredVoice: 'Kore', selectedVoice: 'Charon', expected: 'Charon' },
     { label: 'omitted voice respects a different configured default', configuredVoice: 'Kore', expected: 'Kore' },
     // Since 1.11.0 the tone changes the demeanour only: one voice for every tone.
-    { label: 'a soft tone keeps the one voice', selectedStyle: 'soft', expected: 'Charon' },
-    { label: 'a strict tone keeps the one voice', selectedStyle: 'strict', expected: 'Charon' },
-    { label: 'a moderate tone keeps a different configured voice', configuredVoice: 'Puck', selectedStyle: 'moderate', expected: 'Puck' },
-    { label: 'explicit voice overrides soft preset without changing its teaching style', selectedStyle: 'soft', selectedVoice: 'Aoede', expected: 'Aoede' },
-    { label: 'omitted style and voice respect configured soft preset', configuredStyle: 'soft', expected: 'Achernar' },
+    { label: 'a soft tone keeps the one voice', selectedStyle: 'soft', expected: 'Achernar' },
+    { label: 'a strict tone keeps the one voice', selectedStyle: 'strict', expected: 'Achernar' },
+    { label: 'a moderate tone keeps a different configured voice', configuredVoice: 'Charon', selectedStyle: 'moderate', expected: 'Charon' },
+    { label: 'explicit voice overrides soft preset without changing its teaching style', selectedStyle: 'soft', selectedVoice: 'Kore', expected: 'Kore' },
+    { label: 'a configured teaching style does not change the default voice', configuredStyle: 'strict', expected: 'Achernar' },
   ]) {
     test(`${scope} ticket reaches Gemini Live setup: ${variant.label}`, { timeout: 5000 }, async t => {
       const f = await fixture(t, scope, variant)

@@ -18,7 +18,7 @@ type Runtime = {
 }
 type Resources = { stream: MediaStream | null; input: AudioContext | null; output: AudioContext | null; source: MediaStreamAudioSourceNode | null; worklet: AudioWorkletNode | null; micMeter: AnalyserNode | null; replyMeter: AnalyserNode | null; socket: WebSocket | null; sources: Set<AudioBufferSourceNode>; nextPlayAt: number; frame: number; ready: boolean; timeout: ReturnType<typeof setTimeout> | null; unwatch: (() => void) | null; skipped: number }
 const runtime: Runtime = {
-  getMedia: () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false } }),
+  getMedia: () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
   context: rate => new AudioContext(rate ? { sampleRate: rate } : undefined),
   worklet: context => new AudioWorkletNode(context, 'cly-pcm16', { processorOptions: { targetRate: 16000, chunkSamples: 1600 } }),
   socket: url => new WebSocket(url), pageUrl: () => window.location.href,
@@ -43,6 +43,9 @@ export class ClyVoiceSession {
   paused = false
   private micGate = new NearVoiceGate()
   private micOverrideUntil = 0
+  noisyRoom = false
+  private providerFinished = false
+  private speechHits = 0
   constructor(callbacks: VoiceCallbacks, dependencies: Partial<Runtime> = {}) { this.callbacks = callbacks; this.runtime = { ...runtime, ...dependencies } }
 
   async start(getTicket: () => Promise<{ wsPath: string }>): Promise<void> {
@@ -50,6 +53,8 @@ export class ClyVoiceSession {
     this.guided.reset()
     this.micGate = new NearVoiceGate()
     this.micOverrideUntil = 0
+    this.providerFinished=false
+    this.speechHits=0
     const generation = ++this.generation
     const live: Resources = { stream: null, input: null, output: null, source: null, worklet: null, micMeter: null, replyMeter: null, socket: null, sources: new Set(), nextPlayAt: 0, frame: 0, ready: false, timeout: null, unwatch: null, skipped: 0 }
     this.live = live
@@ -82,7 +87,15 @@ export class ClyVoiceSession {
         live.skipped = 0
         try {
           const pcm=event.data as ArrayBuffer
-          const filtered=this.micGate.filter(pcm,live.sources.size>0,Date.now()<this.micOverrideUntil)
+          const filtered=this.noisyRoom?this.micGate.filter(pcm,live.sources.size>0,Date.now()<this.micOverrideUntil):pcm
+          // Gemini may have finished generating while several seconds remain queued locally.
+          // In that case, confirmed nearby speech can interrupt the local queue directly.
+          if(this.providerFinished && live.sources.size){
+            const samples=new Int16Array(filtered);let power=0;for(const v of samples)power+=(v/32768)**2;
+            const strong=samples.length>0&&Math.sqrt(power/samples.length)>.025;
+            this.speechHits=strong?this.speechHits+1:0;
+            if(this.speechHits>=2){this.guided.interrupt(live.output?.currentTime??0);this.clearPlayback(live);this.callbacks.onState('listening');this.speechHits=0;}
+          }else this.speechHits=0
           socket.send(JSON.stringify({type:'audio',data:encodePcm16(filtered),sampleRate:16000}))
         }
         catch { this.fail('The microphone connection stopped. Please reconnect.') }
@@ -121,6 +134,7 @@ export class ClyVoiceSession {
           this.guided.enqueue(message, live.output?.currentTime ?? 0, live.nextPlayAt)
           return
         } else if (message.type === 'audio') {
+          this.providerFinished=false
           try { this.play(live, message, current) }
           catch { this.fail('Cly could not play that audio safely. Please reconnect.'); return }
         } else if (message.type === 'interrupted') {
@@ -133,6 +147,7 @@ export class ClyVoiceSession {
         } else if (message.type === 'math_cancelled' && Array.isArray(message.ids)) {
           this.guided.cancel(message.ids.filter((id):id is string=>typeof id==='string'),live.output?.currentTime??0)
         } else if (message.type === 'turn_complete') {
+          this.providerFinished=true
           this.guided.complete(live.nextPlayAt)
           if (!live.sources.size) this.callbacks.onState('listening')
         } else if (message.type === 'notice' && message.code === 'CONVERSATION_BOUNDARY') {
@@ -154,9 +169,12 @@ export class ClyVoiceSession {
     }
   }
 
+  toggleNoisyRoom() { this.noisyRoom=!this.noisyRoom; this.micGate=new NearVoiceGate(); this.callbacks.onEvent({type:'noisy_room',enabled:this.noisyRoom}) }
+
   focusMic() {
     if(!this.live?.ready)return
     this.resumePlayback()
+    if(this.providerFinished && this.live.sources.size){this.guided.interrupt(this.live.output?.currentTime??0);this.clearPlayback(this.live);this.callbacks.onState('listening')}
     this.micOverrideUntil=Date.now()+8000
     this.callbacks.onEvent({type:'mic_focus'})
   }

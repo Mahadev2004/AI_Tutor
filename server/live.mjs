@@ -6,7 +6,7 @@ import { assessTutorMessage } from './conduct.mjs';
 import { validActiveSeconds } from './tone.mjs';
 import { teachingStyleInstruction } from './teaching-style.mjs';
 import { normalizeMathTranscript } from '../src/lib/math-transcript.mjs';
-import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker } from './visuals.mjs';
+import { SHOW_VISUAL_DECLARATION, SHOW_VISUAL_KEYS, lastGeometryIn, logVisual, visualFence, visualTracker, coordinateDiagramFallback } from './visuals.mjs';
 import { BOARD_INSTRUCTION, POINT_AT_DECLARATION, POINT_AT_KEYS, POINT_LIMITS, POINTABLE, lastVisualIn, normalizePointAt, pointableParts } from './board.mjs';
 
 // Original Cly implementation of the public Gemini Live protocol. No Mark code.
@@ -200,7 +200,7 @@ export function buildLiveSetup({ model, voice, systemInstruction, history = [], 
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     realtimeInputConfig: {
-      automaticActivityDetection: { disabled: false, startOfSpeechSensitivity: 'START_SENSITIVITY_LOW', endOfSpeechSensitivity: 'END_SENSITIVITY_LOW', prefixPaddingMs: 300, silenceDurationMs: 1000 },
+      automaticActivityDetection: { disabled: false, prefixPaddingMs: 250, silenceDurationMs: 650 },
       activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
     },
     contextWindowCompression: { slidingWindow: {} },
@@ -323,6 +323,19 @@ export function attachLiveSession(client, options) {
   let cancelledAssistantMath = [];
   let discardAssistant = false;
   let outputActive = false;
+  let shownDiagram = false;
+  let typedDiagramRequest = '';
+  function ensureRequestedDiagram() {
+    if(shownDiagram||discardAssistant)return false;
+    const visual=coordinateDiagramFallback(visualQuestion,userText||typedDiagramRequest);
+    if(!visual)return false;
+    boardVisual=visual;shownDiagram=true;
+    assistantRawText += '\n\n'+visualFence(visual)+'\n\n';
+    sendClient({type:'guided_cue',id:'fallback-'+Date.now(),visual});
+    publishAssistantTranscript();
+    logVisual('voice','fallback',{type:visual.type});
+    return true;
+  }
   let setupTimer;
   let sessionTimer;
   let toolCalls = 0;
@@ -381,7 +394,7 @@ export function attachLiveSession(client, options) {
 
   async function flushTranscripts(interrupted = false) {
     const user = userText; const assistant = assistantRawText; const math = assistantMath; const cancelledMath = cancelledAssistantMath;
-    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = []; visuals.reset();
+    userText = ''; assistantRawText = ''; assistantMath = []; cancelledAssistantMath = []; visuals.reset(); shownDiagram=false; typedDiagramRequest='';
     // Save the learner before the answer even when captions arrived out of order.
     if (user) await persist('USER', user, false);
     if (assistant || math.length) await persist('ASSISTANT', assistant, interrupted, math, cancelledMath);
@@ -512,6 +525,7 @@ export function attachLiveSession(client, options) {
           const checked = visualQuestion.mode === 'hint' && spec?.type !== 'highlight' ? { reason: 'hint_visual_restricted' } : visuals.check(spec, visualQuestion);
           if (!checked.visual) throw new Error(checked.reason);
           const visual = checked.visual;
+          if(visual.type==='geometry')shownDiagram=true;
           logVisual('voice', 'shown', { type: spec.type });
           // Stored in the reply itself as a fenced block, so the panel draws it live and after reload.
           assistantRawText += `${assistantRawText && !assistantRawText.endsWith('\n') ? '\n\n' : ''}${visualFence(visual)}\n\n`;
@@ -522,7 +536,7 @@ export function attachLiveSession(client, options) {
           response = { id: call.id, name: VISUAL_TOOL_NAME, response: { displayed: true, ...currentTone() } };
         } catch (error) {
           logVisual('voice', 'dropped', { type: spec?.type, reason: String(error?.message || 'invalid').slice(0, 60) });
-          response = { id: call.id, name: VISUAL_TOOL_NAME, response: { error: 'The visual was not displayed. Use a supported type with its fields; a highlight must copy words that are in the question, passage or option. Do not claim it was shown.' } };
+          response = { id: call.id, name: VISUAL_TOOL_NAME, response: ensureRequestedDiagram() ? {displayed:true, ...currentTone(), note:'A coordinate diagram is visible. Explain it using the given vertices.'} : { error: 'The visual was not displayed. Retry once with a simpler valid visual; a highlight must copy exact question words. Do not claim it was shown.' } };
         }
         toolResults.set(call.id, { name: call.name, args: toolArgumentsKey(args), response });
         responses.push(response);
@@ -619,6 +633,7 @@ export function attachLiveSession(client, options) {
           if (!audio || typeof mimeType !== 'string' || !/^audio\/pcm(?:;|$)/i.test(mimeType) || (/rate\s*=\s*(\d+)/i.exec(mimeType)?.[1] ?? '24000') !== '24000') {
             void finish('provider_audio', safeLiveError()); return;
           }
+          ensureRequestedDiagram();
           sendClient({ type: 'audio', data, sampleRate: 24000 });
           outputActive = true;
           if (closing) return;
@@ -686,6 +701,7 @@ export function attachLiveSession(client, options) {
         if (assistantRawText || assistantMath.length) {
           await flushTranscripts(true);
         } else if (userText) await flushTranscripts(false);
+        typedDiagramRequest=input.text;
         await persist('USER', input.text, false);
         if (!closing) sendUpstream({ clientContent: { turns: [{ role: 'user', parts: [{ text: input.text }] }], turnComplete: true } });
       }).catch(() => { void finish('save_failed', { code: 'LIVE_SAVE_FAILED', message: 'The voice message could not be saved. Check the conversation and try again.' }); }).finally(() => { pendingInputs -= 1; });

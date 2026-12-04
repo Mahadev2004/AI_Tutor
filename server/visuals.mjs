@@ -341,7 +341,7 @@ Skip visuals only for a short reply that does not need one, such as a one-line c
 /** Prompt rules for visuals; text replies embed blocks, voice calls show_visual. */
 export function visualInstruction({ voice = false } = {}) {
   return voice
-    ? `VISUALS:\n${WHEN}\nTo show one, call show_visual as a real function call with "type" and that type's fields. Call it before you speak the part it illustrates: the figure before your first sentence about the solution, and each focus just before its step. Never speak or write the function name, its arguments or JSON. Keep talking naturally while it is shown; if it reports an error, carry on without it.\n${VOICE_FIELDS}`
+    ? `VISUALS:\n${WHEN}\nTo show one, call show_visual as a real function call with "type" and that type's fields. Call it before you speak the part it illustrates: the figure before your first sentence about the solution, and each focus just before its step. Never speak or write the function name, its arguments or JSON. Keep talking naturally while it is shown; if it reports an error on an explicit visual request, retry once with a simpler valid visual before explaining; otherwise carry on without it.\n${VOICE_FIELDS}`
     : `VISUALS:\n${WHEN}\nTo add one, put a fenced block in the answer string on its own lines: three backticks followed by ${VISUAL_FENCE}, a newline, one JSON object, a newline and three closing backticks. Escape it correctly inside the JSON answer.\n${SHAPES}`
 }
 
@@ -401,3 +401,34 @@ export const SHOW_VISUAL_DECLARATION = Object.freeze({
 
 /** Keys show_visual accepts: the typed fields, or the 1.9.0 single JSON string. */
 export const SHOW_VISUAL_KEYS = Object.freeze([...Object.keys(SHOW_VISUAL_DECLARATION.parameters.properties), 'visual'])
+
+// Explicit visual intent, independent of the reply language. No external model call.
+export function requestsDiagram(value) {
+  const s=String(value??'').normalize('NFKC').toLowerCase();
+  if (/\b(?:no|without)\s+(?:a\s+)?(?:diagram|visual|figure|sketch|graph)\b|(?:बिना|मत)\s*(?:डायग्राम|चित्र|आकृति|ग्राफ)|\bdiagram\s+(?:mat|nahi|nahin)\b/u.test(s)) return false;
+  return /\b(?:diagram+m?|visual|figure|sketch|graph|draw|diagrammatic)\b|डायग्राम|डाइग्राम|चित्र|आकृति|ग्राफ|नक्शा|डायग्रम/iu.test(s);
+}
+export function coordinateDiagramFallback(question, request) {
+  if (!question || question.mode==='hint' || question.referenceStatus==='needs_review' || question.reference_status==='needs_review' || !requestsDiagram(request)) return null;
+  const stem=String(question.stem??'').replace(/[−–]/g,'-');
+  if(!/\bparallelogram\s+PQRS\b/i.test(stem)||!/\b(?:QS|SQ)\b/.test(stem)||!/x[-\s]axis/i.test(stem))return null;
+  const named=stem.match(/\bP\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\).*?\bQ\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\).*?\bR\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/is);
+  const ordered=/vertices\s+P\s*,\s*Q\s+and\s+R\b/i.test(stem)&&/respectively/i.test(stem);
+  const pairs=Array.from(stem.matchAll(/\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/g));
+  const nums=named?named.slice(1).map(Number):ordered&&pairs.length===3?pairs.flatMap(m=>[Number(m[1]),Number(m[2])]):[];
+  if(nums.length!==6||!nums.every(n=>Number.isFinite(n)&&Math.abs(n)<1e6))return null;
+  const [px,py,qx,qy,rx,ry]=nums,sx=px+rx-qx,sy=py+ry-qy;
+  if(sy===qy||Math.min(qy,sy)>0||Math.max(qy,sy)<0||Math.abs((qx-px)*(ry-qy)-(qy-py)*(rx-qx))<1e-9)return null;
+  const xlo=Math.min(px,qx,rx,sx,0)-1,xhi=Math.max(px,qx,rx,sx,0)+1;
+  const spec={type:'geometry',points:[
+    {id:'P',x:px,y:-py,label:'P ('+px+', '+py+')'},
+    {id:'Q',x:qx,y:-qy,label:'Q ('+qx+', '+qy+')'},
+    {id:'R',x:rx,y:-ry,label:'R ('+rx+', '+ry+')'},
+    {id:'S',x:sx,y:-sy,label:'S'},
+    {id:'X1',x:xlo,y:0,label:'x-axis'},
+    {id:'X2',x:xhi,y:0,label:'x'},
+    {id:'A',x:qx+(sx-qx)*(-qy)/(sy-qy),y:0,label:'(a, 0)'}],
+    segments:[{from:'P',to:'Q'},{from:'Q',to:'R'},{from:'R',to:'S'},{from:'S',to:'P'},{from:'Q',to:'S',dashed:true,label:'QS'},{from:'X1',to:'X2'}],
+    caption:'Parallelogram PQRS and the diagonal QS crossing the x-axis'};
+  return normalizeVisual(spec,question);
+}

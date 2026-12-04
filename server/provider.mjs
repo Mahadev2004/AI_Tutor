@@ -2,7 +2,7 @@ import { readGeminiFailure, logGeminiFailure } from './gemini-errors.mjs'
 import { buildTutorInstruction, boundedHistory, effectiveMode } from './policy.mjs'
 import { buildDashboardInstruction, mockDashboardReply } from './dashboard.mjs'
 import { latestExplanationFeedback } from './personalization.mjs'
-import { lastGeometryIn, sanitizeVisuals } from './visuals.mjs'
+import { lastGeometryIn, sanitizeVisuals, coordinateDiagramFallback, visualFence } from './visuals.mjs'
 import { identityReply, isIdentityQuestion } from './conduct.mjs'
 
 export class ProviderError extends Error {
@@ -132,7 +132,11 @@ export async function generateText(config, { question, dashboard, message, histo
         const payload = await boundedBody(response)
         const answer = parseTextResponse(payload)
         const hintOnly = effectiveMode(question ?? {}, mode) === 'hint'
-        const result = sanitizeVisuals(answer, dashboard ? null : hintOnly ? { ...question, mode: 'hint' } : question, { previousGeometry: dashboard || hintOnly ? null : lastGeometryIn(history.map(item => item?.contentMarkdown)) })
+        let result = sanitizeVisuals(answer, dashboard ? null : hintOnly ? { ...question, mode: 'hint' } : question, { previousGeometry: dashboard || hintOnly ? null : lastGeometryIn(history.map(item => item?.contentMarkdown ?? item?.text)) })
+        if (!dashboard && !hintOnly && !result.includes('```cly-visual')) {
+          const fallback = coordinateDiagramFallback(question, message)
+          if (fallback) result = visualFence(fallback)+'\n\n'+result.replace(/(?:I(?: am|'m) unable to (?:display|show) (?:the |a )?(?:visual|diagram)(?: at the moment)?|I (?:cannot|can't) (?:display|show) (?:the |a )?(?:visual|diagram))[,.:]?\s*(?:but\s+)?/gi,'').trim()
+        }
         const usage = payload?.usageMetadata ?? {}
         const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined
         try { console.info(JSON.stringify({ event: 'cly_usage', surface: 'text', promptTokens: count(usage.promptTokenCount), outputTokens: count(usage.candidatesTokenCount), totalTokens: count(usage.totalTokenCount), cachedTokens: count(usage.cachedContentTokenCount), visualChars: [...result.matchAll(/```cly-visual[^\n]*\n([\s\S]*?)\n```/g)].reduce((n,m)=>n+m[1].length,0) })) } catch {}

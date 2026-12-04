@@ -3,6 +3,7 @@ import { buildTutorInstruction, boundedHistory, effectiveMode } from './policy.m
 import { buildDashboardInstruction, mockDashboardReply } from './dashboard.mjs'
 import { latestExplanationFeedback } from './personalization.mjs'
 import { lastGeometryIn, sanitizeVisuals } from './visuals.mjs'
+import { identityReply, isIdentityQuestion } from './conduct.mjs'
 
 export class ProviderError extends Error {
   constructor(code, message, status = 502) { super(message); this.name = 'ProviderError'; this.code = code; this.status = status }
@@ -111,6 +112,8 @@ function sleep(ms, signal) {
 }
 
 export async function generateText(config, { question, dashboard, message, history = [], mode = 'explain', language = 'auto', teachingStyle = config.teachingStyle ?? 'moderate', learnerProfile, explanationFeedback, signal }, { fetchImpl = globalThis.fetch } = {}) {
+  // "Which model are you?" is answered here, in Cly's own words, before any model sees it.
+  if (isIdentityQuestion(message)) return identityReply(language, message, { scope: dashboard ? 'dashboard' : 'question' })
   if (config.provider === 'mock') return dashboard ? mockDashboardReply(dashboard) : mockReply(question, message, mode)
   if (!config.apiKey) throw new ProviderError('GEMINI_KEY_MISSING', 'Set GEMINI_API_KEY in the server .env file, then restart Cly. Use the clearly labelled mock mode only for interface testing.', 503)
   const timeout = AbortSignal.timeout(config.textTimeoutMs)

@@ -5,5 +5,5 @@ export function avatarMouthPose(level: number, speaking: boolean, paused = false
   return level < 0.26 ? 'slight' : 'open'
 }
 export function avatarVariant(voice?: string): 'female' | 'kore' | 'charon' {
-  return voice === 'Kore' ? 'kore' : voice === 'Charon' ? 'charon' : 'female'
+  return voice === 'Puck' ? 'kore' : voice === 'Charon' ? 'charon' : 'female'
 }

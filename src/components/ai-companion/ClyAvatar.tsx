@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { avatarMouthPose, avatarVariant, type MouthPose } from './avatar-mouth'
 import type { ClyOrbState } from './cly-orb-state'
+import { FEMALE_AVATAR_IMAGE } from './female-avatar-image'
 
 const MOUTHS: Record<MouthPose, string> = {
   closed: 'M45 60 Q50 64 55 60',
@@ -10,7 +11,14 @@ const MOUTHS: Record<MouthPose, string> = {
   open: 'M44 59 Q50 57 56 59 Q58 68 50 69 Q42 68 44 59Z',
 }
 
-/** Local, static vector portrait. Only one path changes; no canvas, video or audio service. */
+// Aligned to the original lips in the cropped reference (100 x 100 coordinates).
+const FEMALE_MOUTHS: Record<MouthPose, string> = {
+  closed: '',
+  slight: 'M49 81.8 Q55.8 79.8 63 80.8 Q56.6 84.2 49 81.8Z',
+  open: 'M48 81.5 Q55.7 78.3 63.5 80.4 Q63 86.5 55.8 86.1 Q51 85.8 48 81.5Z',
+}
+
+/** Local portrait; only the mouth path changes, never a video or audio service. */
 export function ClyAvatar({ size, state = 'idle', levelRef, voice, paused = false, className }: {
   size: number; state?: ClyOrbState; levelRef?: { current: number }; voice?: string; paused?: boolean; className?: string
 }) {
@@ -25,8 +33,9 @@ export function ClyAvatar({ size, state = 'idle', levelRef, voice, paused = fals
     const draw = (next: MouthPose) => {
       if (next === pose) return
       pose = next
-      node.setAttribute('d', MOUTHS[next])
-      node.setAttribute('fill', next === 'closed' ? 'none' : '#733d47')
+      node.setAttribute('d', (female ? FEMALE_MOUTHS : MOUTHS)[next])
+      node.setAttribute('fill', next === 'closed' ? 'none' : female ? '#632f32' : '#733d47')
+      if (female) node.setAttribute('visibility', next === 'closed' ? 'hidden' : 'visible')
       node.setAttribute('data-mouth', next)
     }
     const sync = () => {
@@ -53,6 +62,13 @@ export function ClyAvatar({ size, state = 'idle', levelRef, voice, paused = fals
   return (
     <span aria-hidden="true" data-cly-avatar={female ? 'female' : 'neutral'} data-avatar-state={paused ? 'paused' : state} className={className}
       style={{ display: 'inline-grid', position: 'relative', width: size, height: size, flexShrink: 0, placeItems: 'center', pointerEvents: 'none' }}>
+      {female ? (
+        <svg width={size} height={size} viewBox="0 0 100 100" style={{ display: 'block', borderRadius: '50%', overflow: 'hidden' }}>
+          <image href={FEMALE_AVATAR_IMAGE} width="100" height="100" preserveAspectRatio="xMidYMid slice" />
+          <path ref={mouth} d="" data-mouth="closed" fill="none" stroke="#ac6863" strokeWidth="0.7" strokeLinejoin="round" visibility="hidden" />
+          <circle cx="50" cy="50" r="48.8" fill="none" stroke={state === 'listening' ? '#7b63d9' : '#d6cef9'} strokeWidth="2.4" />
+        </svg>
+      ) : (
       <svg width={size} height={size} viewBox="0 0 100 100" style={{ display: 'block' }}>
         <circle cx="50" cy="50" r="48" fill="#eeeaff" stroke={state === 'listening' ? '#7b63d9' : '#d6cef9'} strokeWidth="2" />
         {female ? <path d="M25 73V39C25 19 37 12 50 12c16 0 26 10 26 27v34c-6 8-16 12-26 12S31 81 25 73Z" fill="#302d42"/> : null}
@@ -71,6 +87,7 @@ export function ClyAvatar({ size, state = 'idle', levelRef, voice, paused = fals
         <path d="M39 73l11 9 11-9" fill="none" stroke="#e8e1ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
         <circle cx="50" cy="86" r="1.5" fill="#e8e1ff"/>
       </svg>
+      )}
       {state === 'nudge' ? <span style={{ position: 'absolute', right: size + 6, whiteSpace: 'nowrap', border: '1px solid #d6cef9', background: '#fff', color: '#5036a6', borderRadius: 12, padding: '4px 8px', fontSize: 11, fontWeight: 600 }}>Need help?</span> : null}
     </span>
   )

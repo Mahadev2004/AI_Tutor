@@ -17,3 +17,13 @@ test('each configured voice has its own approved avatar', () => {
   assert.equal(avatarVariant('Charon'), 'charon')
   assert.equal(avatarVariant('Puck'), 'kore')
 })
+
+import { estimateSpeechShape, blendSpeechShape, REST_SHAPE } from '../src/audio/speech-shape.ts'
+test('acoustic lip sync distinguishes spectral shapes and returns to rest',()=>{
+ const low=new Uint8Array(256),high=new Uint8Array(256);low.fill(220,4,16);high.fill(220,90,150)
+ const a=estimateSpeechShape(.5,low,24000,512),b=estimateSpeechShape(.5,high,24000,512)
+ assert.ok(a.round>b.round);assert.ok(b.teeth>a.teeth);assert.ok(a.jaw>b.jaw)
+ assert.deepEqual(estimateSpeechShape(0,high,24000,512),REST_SHAPE)
+ const step=blendSpeechShape(REST_SHAPE,a,16);assert.ok(step.jaw>0&&step.jaw<a.jaw)
+ assert.ok(blendSpeechShape(a,REST_SHAPE,50).jaw<a.jaw)
+})

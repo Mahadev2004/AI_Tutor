@@ -1,9 +1,10 @@
+import { estimateSpeechShape, REST_SHAPE, type SpeechShape } from './speech-shape'
 import { GuidedTimeline } from './guided-timeline'
 import { decodePcm16, encodePcm16, MAX_INPUT_BACKLOG, MAX_SKIPPED_CHUNKS, nextPlaybackTime, voiceSocketUrl } from './pcm'
 
 export type VoiceState = 'idle' | 'starting' | 'listening' | 'thinking' | 'speaking' | 'ending'
 export type VoiceEvent = { type: string; [key: string]: unknown }
-export type VoiceCallbacks = { onState: (state: VoiceState) => void; onEvent: (event: VoiceEvent) => void; onError: (message: string) => void; onEnd: () => void; level: { current: number }; playbackLevel?: { current: number } }
+export type VoiceCallbacks = { onState: (state: VoiceState) => void; onEvent: (event: VoiceEvent) => void; onError: (message: string) => void; onEnd: () => void; level: { current: number }; playbackLevel?: { current: number }; speechShape?: { current: SpeechShape } }
 type Runtime = {
   getMedia: () => Promise<MediaStream>
   context: (rate?: number) => AudioContext
@@ -226,6 +227,7 @@ export class ClyVoiceSession {
 
   private resetPlaybackLevel() {
     if (this.callbacks.playbackLevel) this.callbacks.playbackLevel.current = 0
+    if (this.callbacks.speechShape) this.callbacks.speechShape.current = REST_SHAPE
   }
 
   clearPlayback(live: Resources) {
@@ -296,6 +298,7 @@ export class ClyVoiceSession {
 
   private meter(live: Resources, current: () => boolean) {
     const samples = new Uint8Array(512)
+    const spectrum = new Uint8Array(256)
     let lastSample = -Infinity
     const frame = (now = 0) => {
       if (!current()) return
@@ -303,8 +306,8 @@ export class ClyVoiceSession {
       this.guided.tick(live.output?.currentTime ?? 0)
       const playing = live.sources.size > 0 && !this.paused && !this.replyHeld && live.output?.state === 'running'
       if (!playing) this.resetPlaybackLevel()
-      // Reuse the existing analyser and its allocated sample buffer, at 20 Hz.
-      if (now - lastSample >= 50) {
+      // Reuse the existing analyser and its allocated sample buffer, at approximately 30 Hz.
+      if (now - lastSample >= 30) {
         lastSample = now
         const node = live.sources.size ? live.replyMeter : live.micMeter
         if (node) {
@@ -314,6 +317,10 @@ export class ClyVoiceSession {
           const level = Math.min(1, Math.sqrt(power / samples.length) * 5)
           this.callbacks.level.current = level
           if (playing && this.callbacks.playbackLevel) this.callbacks.playbackLevel.current = level
+          if (playing && this.callbacks.speechShape && live.output && typeof node.getByteFrequencyData === 'function') {
+            node.getByteFrequencyData(spectrum)
+            this.callbacks.speechShape.current = estimateSpeechShape(level,spectrum,live.output.sampleRate,node.fftSize)
+          }
         }
       }
       live.frame = this.runtime.frame(frame)

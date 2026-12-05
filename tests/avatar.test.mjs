@@ -15,5 +15,5 @@ test('each configured voice has its own approved avatar', () => {
   assert.equal(avatarVariant(), 'female')
   assert.equal(avatarVariant('Achernar'), 'female')
   assert.equal(avatarVariant('Charon'), 'charon')
-  assert.equal(avatarVariant('Kore'), 'kore')
+  assert.equal(avatarVariant('Puck'), 'kore')
 })

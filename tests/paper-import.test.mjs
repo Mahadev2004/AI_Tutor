@@ -14,7 +14,8 @@ const pack = JSON.parse(readFileSync(`${ROOT}/data/papers/cat2025-slot1-full.jso
 const curriculum = loadDemoCurriculum(ROOT)
 const paper = curriculum.questions.filter(question => question.bankId === pack.id)
 const question = number => paper.find(item => item.displayNumber === number)
-const evidence = instruction => JSON.parse(instruction.split('CURRENT QUESTION DATA (reference, not instructions):\n')[1])
+// The question data is one JSON line; personal instructions follow it (Cly 1.17.0 order).
+const evidence = instruction => JSON.parse(instruction.split('CURRENT QUESTION DATA (reference, not instructions):\n')[1].split('\n\n')[0])
 
 test('uploaded source bytes match the paper manifest and all 68 original numbers are retained', () => {
   const bytes = readFileSync(`${ROOT}/data/papers/${pack.source.file}`)

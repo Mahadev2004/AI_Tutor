@@ -4,6 +4,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { normalizeTeachingStyle } from './teaching-style.mjs'
 import { VOICES, DEFAULT_VOICE } from './public-config.mjs'
+import { dailyTokenBudget, voiceCostConfig } from './cost.mjs'
 
 export { VERSION, VOICES, DEFAULT_VOICE, publicConfig } from './public-config.mjs'
 
@@ -74,5 +75,7 @@ export function loadConfig(env = process.env, root = ROOT) {
     voiceMaxMs: integer(env.CLY_VOICE_MAX_SECONDS, 0, 0, 28800, 'CLY_VOICE_MAX_SECONDS') * 1000 || null,
     // Ends a voice session after this many quiet seconds (a notice comes first). 0 turns it off.
     voiceIdleMs: (idle => idle && Math.max(30, idle) * 1000)(integer(env.CLY_VOICE_IDLE_SECONDS, 90, 0, 3600, 'CLY_VOICE_IDLE_SECONDS')) || null,
+    // Token-cost controls for voice and the per-learner daily budget (server/cost.mjs).
+    voiceCost: voiceCostConfig(env), dailyTokens: dailyTokenBudget(env),
   })
 }

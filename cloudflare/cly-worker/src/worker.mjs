@@ -4,6 +4,7 @@ import { createTutorApi, AppError } from '../../../server/api.mjs'
 import { createStore } from '../../../server/store.mjs'
 import { generateText, ProviderError } from '../../../server/provider.mjs'
 import { attachLiveSession } from '../../../server/live.mjs'
+import { dailyTokenBudget, voiceCostConfig } from '../../../server/cost.mjs'
 import { publicConfig, VOICES, DEFAULT_VOICE } from '../../../server/public-config.mjs'
 import { normalizeTeachingStyle } from '../../../server/teaching-style.mjs'
 import { buildDemoCurriculum, DEMO_PAPER_PDF } from '../../../server/curriculum.mjs'
@@ -42,8 +43,12 @@ export function workerConfig(env) {
     liveModel: env.CLY_LIVE_MODEL || 'gemini-3.8-live',
     voiceName, teachingStyle, siteSecret: '', secureCookie: true,
     textTimeoutMs: 60000, voiceMaxMs: null, voiceIdleMs: voiceIdleMs(env.CLY_VOICE_IDLE_SECONDS),
+    // A mistyped variable keeps the defaults rather than taking the review site down.
+    voiceCost: orDefault(() => voiceCostConfig(env), voiceCostConfig()), dailyTokens: orDefault(() => dailyTokenBudget(env), 0),
   })
 }
+
+const orDefault = (read, fallback) => { try { return read() } catch { return fallback } }
 
 /** CLY_VOICE_IDLE_SECONDS: quiet seconds before voice ends (default 90, 0 turns it off, 30-3600). */
 export function voiceIdleMs(value) {

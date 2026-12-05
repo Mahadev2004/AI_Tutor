@@ -281,3 +281,16 @@ export const BOARD_INSTRUCTION = `THE BOARD: the last visual you show stays pinn
 - steps, arrangement or equation: step (1-based); seating also labels such as Chair 5 or Bashir. Other visuals: labels (exact label, set name, bar label, column name or cell text) or cells (zero-based row and col).
 - note: optional, a few words such as "BD = 7, half of BC".
 One part per sentence, in speaking order, without pausing or announcing it; speak that sentence before the next point_at, never all at once. Keep pointing through a full solution. For a figure already on the board use point_at, not a focus visual; call show_visual only for a new visual, and keep the complete figure with its names and values rather than a calculation-only card. On a point_at error retry once with a simpler known part.`
+
+/**
+ * The board rules with fewer point_at calls (Cly 1.17.0, the voice default). Every point_at is a
+ * model round trip, and the Live API bills the whole session context again for each one. A part
+ * Cly names aloud lights up from the caption (inferCaptionFocus), so point_at is kept for parts
+ * that are not said by name.
+ */
+export const BOARD_INSTRUCTION_NAMED = `THE BOARD: the last visual you show stays pinned above the conversation while you speak. Explain it part by part, one part per sentence, in speaking order, and say each part's name aloud as it appears on the board: side AB, angle PQR, point M, the 8 cm side, chair 5, Bashir, a set, bar or column name, step 2. A part you name lights up automatically as you say it; do not call point_at for it.
+Call point_at, just before that sentence, only for a part you will not say by its board name:
+- figure: a line not drawn yet (an altitude, a diagonal: segments from, to; it appears dashed), or several sides at once.
+- table cells (zero-based row and col), a Venn region or number-line mark you describe by its value, a ratio part or equation term.
+- note: optional, a few words such as "BD = 7, half of BC".
+Never call point_at for every sentence and never several at once. Keep explaining through a full solution. For a figure already on the board use names or point_at, not a focus visual; call show_visual only for a new visual, and keep the complete figure with its names and values rather than a calculation-only card. On a point_at error retry once with a simpler known part.`

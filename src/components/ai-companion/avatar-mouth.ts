@@ -4,7 +4,6 @@ export function avatarMouthPose(level: number, speaking: boolean, paused = false
   if (!speaking || paused || !Number.isFinite(level) || level < 0.035) return 'closed'
   return level < 0.26 ? 'slight' : 'open'
 }
-export function avatarVariant(voice?: string): 'female' | 'neutral' {
-  // Only the default character is designed so far. Other voices retain a neutral face.
-  return !voice || voice === 'Achernar' ? 'female' : 'neutral'
+export function avatarVariant(voice?: string): 'female' | 'kore' | 'charon' {
+  return voice === 'Kore' ? 'kore' : voice === 'Charon' ? 'charon' : 'female'
 }

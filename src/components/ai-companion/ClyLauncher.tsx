@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ClyOrb } from './ClyOrb'
-import { ClyAvatar } from './ClyAvatar'
 import type { ClyOrbState } from './cly-orb-state'
 import { CLY_PANEL_WIDTHS, useClyPanel } from './cly-panel'
 import { cn } from '@/lib/utils'
@@ -17,8 +16,8 @@ export const VOICE_ORB_GAP = 20
 export const VOICE_ORB_RESERVE = VOICE_ORB_SIZE + VOICE_ORB_GAP + 24
 
 export function ClyLauncher({
-  onClick, open = false, docked = true, voiceState = null, voiceConnecting = false,
-  composerTop = null, voiceLevelRef, voiceName, voicePaused = false, showHelpLabel = false, className,
+  onClick, open = false, docked = true, voiceConnecting = false,
+  showHelpLabel = false, className,
 }: {
   onClick: () => void; open?: boolean; docked?: boolean; voiceState?: ClyOrbState | null;
   voiceConnecting?: boolean; composerTop?: number | null; voiceLevelRef?: { current: number };
@@ -35,7 +34,6 @@ export function ClyLauncher({
   }, [hasAsked])
 
   if (!mounted) return null
-  const talking = open && Boolean(voiceState)
   const nudging = !open && (showHelpLabel || (dwellReached && !hasAsked))
   const size = open ? HEADER_ORB_SIZE : ORB_SIZE
   const panelWidth = CLY_PANEL_WIDTHS[width].px
@@ -49,10 +47,6 @@ export function ClyLauncher({
         style={{ width: size, height: size, ...position }}>
         <ClyOrb size={size} state={voiceConnecting ? 'thinking' : nudging ? 'nudge' : 'idle'} />
       </button>}
-      {talking && <div data-cly-advisor aria-hidden="true" className="pointer-events-none fixed z-[52]"
-        style={{ width: VOICE_ORB_SIZE, height: VOICE_ORB_SIZE, right: 20, ...(composerTop !== null ? { top: Math.max(64, composerTop - VOICE_ORB_GAP - VOICE_ORB_SIZE) } : { bottom: 260 }) }}>
-        <ClyAvatar size={VOICE_ORB_SIZE} state={voiceConnecting ? 'thinking' : voiceState ?? 'idle'} levelRef={voiceLevelRef} voice={voiceName} paused={voicePaused} />
-      </div>}
     </>, document.body,
   )
 }

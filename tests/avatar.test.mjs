@@ -11,9 +11,9 @@ test('Cly mouth has three output-driven poses, never a canned loop', () => {
   assert.equal(avatarMouthPose(1, true, true), 'closed')
   assert.equal(avatarMouthPose(NaN, true), 'closed')
 })
-test('the female avatar is for the default voice, alternatives are neutral pending their designs', () => {
+test('each configured voice has its own approved avatar', () => {
   assert.equal(avatarVariant(), 'female')
   assert.equal(avatarVariant('Achernar'), 'female')
-  assert.equal(avatarVariant('Charon'), 'neutral')
-  assert.equal(avatarVariant('Kore'), 'neutral')
+  assert.equal(avatarVariant('Charon'), 'charon')
+  assert.equal(avatarVariant('Kore'), 'kore')
 })

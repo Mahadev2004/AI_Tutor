@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom'
 import { ArrowLeft, ArrowUp, AudioLines, ChartNoAxesColumnIncreasing, Check, RotateCcw, Square, ThumbsDown, ThumbsUp, X } from 'lucide-react'
 import { api, ClyApiError, errorMessage, newTurnId, TEACHING_STYLE_PRESETS, type TeachingStyle, type TeachingStylePreset, type LearningFeedback, type LearningProfile, type ConversationResult, type DashboardResumeTarget, type Message, type Progress, type Provider } from '@/lib/cly-api'
 import { cn } from '@/lib/utils'
-import { ClyLauncher, VOICE_ORB_RESERVE } from './ClyLauncher'
+import { ClyLauncher, VOICE_ORB_SIZE } from './ClyLauncher'
+import { ClyAvatar } from './ClyAvatar'
 import { ClyOrb } from './ClyOrb'
 import { ClyMarkdown } from './ClyMarkdown'
 import { ClyGuidedStage } from './ClyGuidedStage'
@@ -100,10 +101,8 @@ export function ClyCompanion({
   const language = displayedChoices.language
   const teachingStyle = displayedChoices.teachingStyle
   const voiceName = displayedChoices.voice
-  const [composerTop, setComposerTop] = useState<number | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
-  const footerRef = useRef<HTMLDivElement | null>(null)
   const inlinePanelRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const generation = useRef(0)
@@ -197,16 +196,6 @@ export function ClyCompanion({
     const node = inputRef.current
     if (node) { node.style.height = 'auto'; node.style.height = `${node.scrollHeight}px` }
   }, [draft, open])
-  useEffect(() => {
-    if (!voiceActive) { setComposerTop(null); return }
-    const node = footerRef.current
-    if (!node) return
-    const measure = () => setComposerTop(node.getBoundingClientRect().top)
-    const observer = new ResizeObserver(measure)
-    observer.observe(node); measure()
-    window.addEventListener('resize', measure); window.addEventListener('scroll', measure, true)
-    return () => { observer.disconnect(); window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true) }
-  }, [open, docked, voiceActive])
   useEffect(() => {
     const viewport = bodyRef.current; const content = contentRef.current
     if (!viewport || !content) return
@@ -374,7 +363,7 @@ export function ClyCompanion({
   const panelBody = (
     <div className="relative flex h-full min-h-0 flex-col bg-paper">
       <header className={cn('relative grid min-h-[88px] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 sm:flex sm:py-0 sm:pl-[92px]', compactHeader ? 'sm:gap-2' : 'sm:gap-3')}>
-        {!docked && !voiceActive ? <button type="button" data-cly-inline-orb onClick={close} aria-label="Close Cly" className="absolute left-4 top-3 grid size-16 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2"><ClyOrb size={64} state="idle" voice={voiceName} /></button> : null}
+        {!docked ? <button type="button" data-cly-inline-orb onClick={close} aria-label="Close Cly" className="absolute left-4 top-3 grid size-16 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo focus-visible:ring-offset-2"><ClyOrb size={64} state="idle" voice={voiceName} /></button> : null}
         <div className="col-start-1 row-start-1 flex min-h-16 min-w-0 flex-1 flex-col justify-center pl-[76px] sm:min-h-0 sm:pl-0"><p className="text-[15px] font-semibold leading-5 text-ink">Cly</p><p className="truncate text-xs leading-4 text-ink-muted">{dashboard ? 'Your progress' : questionLabel}</p></div>
         <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center justify-end gap-2 sm:contents">
           {renderHeaderActions ? renderHeaderActions(controls) : <ClyPastChatsButton questionId={questionId} mode={mode} disabled={controls.disabled} compact={compactHeader} onSelect={restoreConversation} />}
@@ -386,7 +375,7 @@ export function ClyCompanion({
       {onBackToDashboard && !dashboard ? <div className="shrink-0 px-4 pb-3"><button type="button" onClick={() => { if (!busy && !voiceActive) onBackToDashboard() }} disabled={busy || voiceActive} className="cly-chip !py-1 !text-xs"><ArrowLeft aria-hidden="true" className="size-3.5" />Back to progress</button></div> : null}
       {!dashboard && voice.guided.steps.length > 0 ? <ClyGuidedStage steps={voice.guided.steps} index={voice.guided.index} voiceActive={voiceActive} paused={voice.guided.paused} finished={voice.guided.finished} pause={voice.pausePlayback} resume={voice.resumePlayback} onPinnedChange={setVisualPinned} onAsk={label=>{setDraft(`Can you explain this part: ${label.slice(0,240)}?`);inputRef.current?.focus()}} /> : null}
       <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-1" style={{ overflowAnchor: 'none' }} role="log" aria-label="Conversation with Cly" aria-live="polite" aria-relevant="additions text">
-        <div ref={contentRef} className="space-y-5" style={voiceActive ? { paddingBottom: VOICE_ORB_RESERVE } : undefined}>
+        <div ref={contentRef} className="space-y-5">
           {loading || connectionState === 'connecting' ? <div role="status" aria-label="Opening Cly" className="space-y-3 px-1 pt-2" aria-busy="true"><div className="h-4 w-3/4 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><div className="h-4 w-1/2 animate-pulse rounded bg-paper-2 motion-reduce:animate-none" /><span className="sr-only">Opening Cly…</span></div> : null}
           {!busy && !data && visibleError ? <button type="button" className="cly-chip" onClick={() => canLoad ? void load() : onRetryConnection?.()}>Try opening Cly again</button> : null}
           {dashboard && data?.overview ? <ClyDashboardOverview overview={data.overview} disabled={busy || voiceActive} resuming={resuming} canResume={Boolean(data.overview.lastDoubt?.resume && onResumeLastDoubt)} onResume={() => void resumeLastDoubt()} onSummary={() => void send('Summarize my progress so far.', 'summary')} onNextStep={() => void send('What should I work on next?')} onAsk={() => { dashboardInteracted.current = true; inputRef.current?.focus() }} /> : null}
@@ -409,7 +398,10 @@ export function ClyCompanion({
           {sending ? <div className="flex items-center gap-2 pl-3" role="status"><ClyOrb size={28} state="thinking" voice={voiceName} glow={false} /><span className="sr-only">Cly is thinking</span></div> : null}
         </div>
       </div>
-      <footer ref={footerRef} className="shrink-0 space-y-3 border-t border-line bg-paper px-4 pb-4 pt-3">
+      <div data-cly-advisor aria-hidden="true" className="pointer-events-none flex shrink-0 justify-end px-5 pb-3" style={{minHeight:VOICE_ORB_SIZE+12}}>
+        <ClyAvatar size={VOICE_ORB_SIZE} state={voiceActive ? voice.state === 'speaking' ? 'speaking' : voice.state === 'thinking' || voice.state === 'starting' || voice.state === 'ending' ? 'thinking' : 'listening' : sending ? 'thinking' : 'idle'} levelRef={voice.playbackLevelRef} voice={voiceActive ? voice.activeVoice ?? voiceName : voiceName} paused={voice.guided.paused} />
+      </div>
+      <footer className="shrink-0 space-y-3 border-t border-line bg-paper px-4 pb-4 pt-3">
         {visibleError ? <p role="alert" className="rounded-xl bg-rose/50 px-3 py-2 text-[13px] leading-5 text-rose-ink">{visibleError}</p> : null}
         {showProgressControls && !dashboard ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-ink-muted">Your understanding:</span><button className={cn('cly-chip !py-1 !text-xs', status === 'understood' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'understood'} disabled={!data || busy || voiceActive} onClick={() => void mark('understood')}><Check size={13} />Understood</button><button className={cn('cly-chip !py-1 !text-xs', status === 'needs_review' && '!border-indigo/40 !bg-indigo-tint')} aria-pressed={status === 'needs_review'} disabled={!data || busy || voiceActive} onClick={() => void mark('needs_review')}>Needs review</button></div> : null}
         {selection && !dashboard ? <div className="flex items-start gap-2 rounded-xl border border-indigo/20 bg-indigo-tint px-3 py-2"><p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-5 text-ink-2"><span className="font-medium text-ink">Asking about: </span>{selection.quote}</p><button type="button" onClick={() => setSelection(null)} aria-label="Remove the selected text" className="grid size-6 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo"><X aria-hidden="true" className="size-3.5" /></button></div> : null}
@@ -428,7 +420,7 @@ export function ClyCompanion({
     </div>
   )
   return <>
-    <ClyLauncher open={open} docked={docked} showHelpLabel={dashboard} voiceState={voiceActive ? voice.state === 'speaking' ? 'speaking' : voice.state === 'thinking' || voice.state === 'starting' || voice.state === 'ending' ? 'thinking' : 'listening' : null} voiceConnecting={voice.state === 'starting'} voiceLevelRef={voice.playbackLevelRef} voiceName={voiceActive ? voice.activeVoice ?? voiceName : voiceName} voicePaused={voice.guided.paused} composerTop={composerTop} onClick={() => open ? close() : setOpen(true)} />
+    <ClyLauncher open={open} docked={docked} showHelpLabel={dashboard} voiceState={voiceActive ? voice.state === 'speaking' ? 'speaking' : voice.state === 'thinking' || voice.state === 'starting' || voice.state === 'ending' ? 'thinking' : 'listening' : null} voiceConnecting={voice.state === 'starting'} voiceLevelRef={voice.playbackLevelRef} voiceName={voiceActive ? voice.activeVoice ?? voiceName : voiceName} voicePaused={voice.guided.paused} onClick={() => open ? close() : setOpen(true)} />
     {open ? docked ? createPortal(<aside aria-label="Cly" data-ai-companion-panel onKeyDown={closeOnEscape} style={{ boxShadow: 'var(--shadow-sm)' }} className={cn('fixed right-0 top-8 bottom-8 z-50 flex flex-col overflow-hidden rounded-l-2xl border-l border-line bg-paper', 'animate-in slide-in-from-right duration-300 ease-out motion-reduce:animate-none', CLY_PANEL_WIDTHS[width].widthClass)}>{panelBody}</aside>, document.body) : <aside ref={inlinePanelRef} aria-label="Cly" data-ai-companion-panel onKeyDown={closeOnEscape} style={{ boxShadow: 'var(--shadow-sm)' }} className="relative z-10 mt-4 flex h-[min(40rem,calc(100dvh-7rem))] w-full flex-col overflow-hidden rounded-[18px] border border-line bg-paper">{panelBody}</aside> : null}
   </>
 }

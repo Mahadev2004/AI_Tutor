@@ -27,3 +27,11 @@ test('acoustic lip sync distinguishes spectral shapes and returns to rest',()=>{
  const step=blendSpeechShape(REST_SHAPE,a,16);assert.ok(step.jaw>0&&step.jaw<a.jaw)
  assert.ok(blendSpeechShape(a,REST_SHAPE,50).jaw<a.jaw)
 })
+
+import { phoneShape, PhoneTimeline } from '../src/audio/phoneme-lip-sync.ts'
+test('IPA visemes cover bilabial, rounded, dental and retroflex sounds',()=>{
+ assert.equal(phoneShape('m')?.jaw,0);assert.equal(phoneShape('pʰ')?.jaw,0);assert.ok(phoneShape('uː').round>.8);assert.ok(phoneShape('i').spread>.8);assert.ok(phoneShape('ʈʰ').teeth>.4);assert.equal(phoneShape('<pad>'),undefined)
+})
+test('phoneme timeline ignores stale results and clears on interrupt',()=>{
+ const t=new PhoneTimeline();t.add([{time:1,phone:'p'},{time:2,phone:'u'}],1.8);assert.equal(t.at(1),undefined);assert.ok(t.at(2).round>.8);t.clear();assert.equal(t.at(2),undefined)
+})

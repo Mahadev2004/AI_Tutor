@@ -1,3 +1,4 @@
+import { PhoneRecognizer } from './phoneme-lip-sync'
 import { estimateSpeechShape, REST_SHAPE, type SpeechShape } from './speech-shape'
 import { GuidedTimeline } from './guided-timeline'
 import { decodePcm16, encodePcm16, MAX_INPUT_BACKLOG, MAX_SKIPPED_CHUNKS, nextPlaybackTime, voiceSocketUrl } from './pcm'
@@ -43,6 +44,7 @@ export class ClyVoiceSession {
   paused = false
   private providerFinished = false
   private replyHeld = false
+  private phones:PhoneRecognizer|null=null
   constructor(callbacks: VoiceCallbacks, dependencies: Partial<Runtime> = {}) { this.callbacks = callbacks; this.runtime = { ...runtime, ...dependencies } }
 
   async start(getTicket: () => Promise<{ wsPath: string }>): Promise<void> {
@@ -54,6 +56,7 @@ export class ClyVoiceSession {
     const generation = ++this.generation
     const live: Resources = { stream: null, input: null, output: null, source: null, worklet: null, micMeter: null, replyMeter: null, socket: null, sources: new Set(), nextPlayAt: 0, frame: 0, ready: false, timeout: null, unwatch: null, skipped: 0 }
     this.live = live
+    if(this.callbacks.speechShape)this.phones=new PhoneRecognizer(()=>live.output?.currentTime??0)
     // Leaving the tab ends voice, so Cly never keeps listening and answering in the background.
     live.unwatch = this.runtime.onHidden(() => { if (this.live === live) { try { if(live.socket?.readyState===1)live.socket.send(JSON.stringify({type:'voice_diagnostic',code:'tab_hidden',queuedMs:0})) } catch {} this.stop() } })
     const current = () => this.generation === generation && this.live === live
@@ -183,6 +186,7 @@ export class ClyVoiceSession {
   // Match the older resolver's immediate playback stop; the visual board is
   // notified as well, but neither the socket nor microphone is closed.
   private stopReply(live: Resources) {
+    this.phones?.reset()
     this.guided.interrupt(live.output?.currentTime ?? 0)
     this.resumePlayback()
     this.clearPlayback(live)
@@ -243,7 +247,7 @@ export class ClyVoiceSession {
     this.resumePlayback()
     this.guided.interrupt(live.output?.currentTime ?? 0, true)
     const stoppedGeneration = ++this.generation
-    this.live = null
+    this.live = null; this.phones?.dispose(); this.phones=null
     live.unwatch?.()
     if (live.timeout) clearTimeout(live.timeout)
     this.runtime.cancelFrame(live.frame)
@@ -292,6 +296,7 @@ export class ClyVoiceSession {
     live.sources.add(source)
     source.onended = () => { live.sources.delete(source); try { source.disconnect() } catch { /* stopped */ } if (current() && !live.sources.size) { this.resetPlaybackLevel(); this.guided.tick(live.output?.currentTime ?? live.nextPlayAt); this.callbacks.onState('listening') } }
     source.start(when)
+    this.phones?.enqueue(samples,sampleRate,when)
     live.nextPlayAt = when + buffer.duration
     this.callbacks.onState('speaking')
   }
@@ -319,7 +324,7 @@ export class ClyVoiceSession {
           if (playing && this.callbacks.playbackLevel) this.callbacks.playbackLevel.current = level
           if (playing && this.callbacks.speechShape && live.output && typeof node.getByteFrequencyData === 'function') {
             node.getByteFrequencyData(spectrum)
-            this.callbacks.speechShape.current = estimateSpeechShape(level,spectrum,live.output.sampleRate,node.fftSize)
+            this.callbacks.speechShape.current = level<.035?REST_SHAPE:(this.phones?.timeline.at(live.output.currentTime)??estimateSpeechShape(level,spectrum,live.output.sampleRate,node.fftSize))
           }
         }
       }

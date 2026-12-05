@@ -313,14 +313,19 @@ test('mobile paper practice renders symbolic references and preserves original-s
   await expect(current.getByRole('table')).toHaveCount(2)
   await expect(page.getByRole('complementary', { name: 'Cly', exact: true })).toHaveCount(0)
   await expect(page.locator('button[data-cly-launcher]')).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.locator('[data-cly-rail]')).toBeVisible()
-  // The closed rail includes the orb's widest curve. Long question content
-  // must stop before that surface, including while the page is scrolled.
+  await expect(page.locator('[data-cly-rail]')).toHaveCount(0)
+  const advisor = page.locator('button[data-cly-launcher]')
+  await expect(advisor.locator('[data-cly-avatar]')).toBeVisible()
   await expect.poll(async () => {
-    const questionBox = await current.boundingBox()
-    const railBox = await page.locator('[data-cly-rail]').boundingBox()
-    return questionBox && railBox ? railBox.x - questionBox.x - questionBox.width : -1
-  }).toBeGreaterThanOrEqual(8)
+    const b = await advisor.boundingBox()
+    const viewport = page.viewportSize()
+    return b && viewport ? viewport.width - b.x - b.width : -1
+  }).toBeCloseTo(20, 0)
+  await expect.poll(async () => {
+    const b = await advisor.boundingBox()
+    const viewport = page.viewportSize()
+    return b && viewport ? viewport.height - b.y - b.height : -1
+  }).toBeCloseTo(20, 0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   await screenshot(page, 'test-results/cly-full-paper-tables-mobile.png')
 
@@ -409,7 +414,7 @@ test('default website controls restore chats, persist feedback, retry without du
 test('homepage stays closed and silent, then summarizes saved progress and resumes the real last doubt', async ({ page }) => {
   await trackMicrophone(page)
   await login(page, 'Aditi', { path: '/?view=dashboard', open: false })
-  await expect(page.locator('[data-cly-rail]')).toBeVisible()
+  await expect(page.locator('[data-cly-rail]')).toHaveCount(0)
   await expect(page.locator('button[data-cly-launcher]')).toContainText('Need help?')
   expect(await page.evaluate(() => window.__micTracks.length)).toBe(0)
   await openCly(page)

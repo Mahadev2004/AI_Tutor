@@ -52,29 +52,31 @@ for (const sampleRate of [16000, 44100, 48000]) test(`microphone worklet resampl
 
 function fakeBrowser({ getMedia, badTicket = false, autoCloseOnStop = true } = {}) {
   const states = [], errors = [], events = [], contexts = [], sockets = [], sources = []
-  let stops = 0, ended = 0
+  let stops = 0, ended = 0, frameCallback
+  const playbackLevel = { current: 0 }
   const stream = { getTracks: () => [{ stop: () => { stops++ } }] }
   const node = () => ({ connect() {}, disconnect() {} })
   const worklet = { ...node(), port: { onmessage: null } }
   class Context {
-    currentTime = 0; destination = {}; closed = false
+    currentTime = 0; destination = {}; closed = false; state = 'running'; analyserValue = 128
     audioWorklet = { addModule: async () => {} }
-    resume() { return Promise.resolve() }
-    close() { this.closed = true; return Promise.resolve() }
+    resume() { this.state = 'running'; return Promise.resolve() }
+    suspend() { this.state = 'suspended'; return Promise.resolve() }
+    close() { this.closed = true; this.state = 'closed'; return Promise.resolve() }
     createMediaStreamSource() { return node() }
-    createAnalyser() { return { ...node(), fftSize: 512, getByteTimeDomainData: values => values.fill(128) } }
+    createAnalyser() { return { ...node(), fftSize: 512, getByteTimeDomainData: values => values.fill(this.analyserValue) } }
     createBuffer(_channels, length, rate) { return { duration: length / rate, copyToChannel() {} } }
     createBufferSource() { const source = { ...node(), buffer: null, onended: null, started: false, stopped: false, start() { this.started = true }, stop() { this.stopped = true } }; sources.push(source); return source }
   }
   const makeSocket = () => { const socket = { readyState: 0, bufferedAmount: 0, closed: false, sent: [], onmessage: null, onopen: null, onerror: null, onclose: null, send(value) { const event = JSON.parse(value); this.sent.push(event); if (event.type === 'stop' && autoCloseOnStop) this.close() }, close() { this.closed = true; this.readyState = 3; this.onclose?.() } }; sockets.push(socket); return socket }
-  const instance = new ClyVoiceSession({ onState: state => states.push(state), onError: message => errors.push(message), onEvent: event => events.push(event), onEnd: () => { ended++ }, level: { current: 0 } }, {
+  const instance = new ClyVoiceSession({ onState: state => states.push(state), onError: message => errors.push(message), onEvent: event => events.push(event), onEnd: () => { ended++ }, level: { current: 0 }, playbackLevel }, {
     getMedia: getMedia ?? (async () => stream), context: () => { const context = new Context(); contexts.push(context); return context }, worklet: () => worklet,
-    socket: makeSocket, pageUrl: () => 'http://localhost:3000', frame: () => 1, cancelFrame() {},
+    socket: makeSocket, pageUrl: () => 'http://localhost:3000', frame: cb => { frameCallback = cb; return 1 }, cancelFrame() {},
   })
   const start = () => instance.start(async () => ({ wsPath: badTicket ? '//evil.test/socket' : '/api/cly/live?ticket=test' }))
   const ready = async () => { sockets[0].readyState = 1; await sockets[0].onmessage({ data: JSON.stringify({ type: 'ready' }) }) }
   const emit = event => sockets[0].onmessage({ data: JSON.stringify(event) })
-  return { instance, start, ready, emit, contexts, sockets, sources, worklet, stream, states, errors, events, get stops() { return stops }, get ended() { return ended } }
+  return { instance, start, ready, emit, contexts, sockets, sources, worklet, stream, states, errors, events, playbackLevel, frame: now => frameCallback?.(now), get stops() { return stops }, get ended() { return ended } }
 }
 
 test('Stop during WebSocket CONNECTING closes socket, microphone and both contexts', async () => {
@@ -289,4 +291,47 @@ test('host session expiry reports completion and releases capture',async()=>{
  await b.emit({type:'closed',reason:'session_limit'})
  assert.equal(b.stops,1)
  assert.match(b.errors.at(-1),/Voice session completed/)
+})
+
+
+test('avatar level follows output audio only and closes during pause, silence and interruption', async () => {
+  const b = fakeBrowser()
+  await b.start(); await b.ready()
+  try {
+    b.contexts[0].analyserValue = 200
+    b.frame(100)
+    assert.equal(b.playbackLevel.current, 0, 'microphone cannot animate the mouth')
+    const audio = { type: 'audio', data: encodePcm16(new Int16Array(2400).fill(1000).buffer), sampleRate: 24000 }
+    await b.emit(audio)
+    b.contexts[1].analyserValue = 160
+    b.frame(200)
+    assert.ok(b.playbackLevel.current > 0)
+    b.instance.pausePlayback()
+    assert.equal(b.playbackLevel.current, 0)
+    b.frame(300)
+    assert.equal(b.playbackLevel.current, 0)
+    b.instance.resumePlayback()
+    b.frame(400)
+    assert.ok(b.playbackLevel.current > 0)
+    b.contexts[1].analyserValue = 128
+    b.frame(500)
+    assert.equal(b.playbackLevel.current, 0)
+    b.contexts[1].analyserValue = 160
+    b.frame(600)
+    await b.emit({ type: 'interrupted' })
+    assert.equal(b.playbackLevel.current, 0)
+    b.frame(700)
+    assert.equal(b.playbackLevel.current, 0)
+    await b.emit(audio)
+    b.frame(800)
+    assert.ok(b.playbackLevel.current > 0)
+    b.sources.at(-1).onended()
+    assert.equal(b.playbackLevel.current, 0)
+    await b.emit(audio)
+    b.frame(900)
+    b.instance.stopCurrentReply()
+    assert.equal(b.playbackLevel.current, 0)
+    assert.equal(b.sockets[0].readyState, 1)
+  } finally { b.instance.stop() }
+  assert.equal(b.playbackLevel.current, 0)
 })

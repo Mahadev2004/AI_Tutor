@@ -6,3 +6,6 @@ The avatar uses inline SVG and three mouth paths, with no assets downloaded duri
 
 ## 1.17.2
 The default female portrait uses the exact supplied reference image cropped to the face, compressed to a 160px WebP (2,566 bytes before base64). Only the mouth overlay moves; the original mouth remains visible in the closed pose. No animation files or requests during speech. Floating launcher 96px and speaking advisor 84px (both +50%); header remains 64px to preserve controls. The existing reserve grows with the speaking advisor. Prototype use only: confirm rights or replace with an original character before commercial release.
+
+## 1.17.3
+Restore the original liquid-glass orb for navigation and header; separate noninteractive 168px voice advisor at bottom-right above composer. New supplied portrait, bundled WebP. Existing amplitude-driven mouth animation retained. Browser acceptance pending; verify on small screens. Prototype image only.

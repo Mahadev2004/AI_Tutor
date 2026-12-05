@@ -14,8 +14,8 @@ const MOUTHS: Record<MouthPose, string> = {
 // Aligned to the original lips in the cropped reference (100 x 100 coordinates).
 const FEMALE_MOUTHS: Record<MouthPose, string> = {
   closed: '',
-  slight: 'M49 81.8 Q55.8 79.8 63 80.8 Q56.6 84.2 49 81.8Z',
-  open: 'M48 81.5 Q55.7 78.3 63.5 80.4 Q63 86.5 55.8 86.1 Q51 85.8 48 81.5Z',
+  slight: 'M62.5 82.5 Q68.8 79.8 75 79.4 Q70.7 84.1 62.5 82.5Z',
+  open: 'M62 82 Q68.8 78.5 75.4 79 Q75 85.2 69 86 Q65 85.7 62 82Z',
 }
 
 /** Local portrait; only the mouth path changes, never a video or audio service. */

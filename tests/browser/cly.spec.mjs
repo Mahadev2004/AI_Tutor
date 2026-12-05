@@ -108,6 +108,8 @@ test('mobile question and tutor are usable without horizontal overflow', async (
   await expect(page.locator('button[data-cly-launcher]')).toHaveCount(1)
   await screenshot(page, 'test-results/cly-live-equation-mobile.png')
   const orb = await page.locator('button[data-cly-launcher]').boundingBox()
+  expect(orb.width).toBe(84)
+  expect(orb.height).toBe(84)
   const footer = await page.getByRole('complementary', { name: 'Cly', exact: true }).locator('footer').boundingBox()
   const caption = await page.getByRole('log').getByText('The repeated difference', { exact: true }).boundingBox()
   expect(caption.y + caption.height).toBeLessThanOrEqual(orb.y - 10)
@@ -316,6 +318,8 @@ test('mobile paper practice renders symbolic references and preserves original-s
   await expect(page.locator('[data-cly-rail]')).toHaveCount(0)
   const advisor = page.locator('button[data-cly-launcher]')
   await expect(advisor.locator('[data-cly-avatar]')).toBeVisible()
+  await expect.poll(async () => (await advisor.boundingBox())?.width).toBe(96)
+  await expect.poll(async () => (await advisor.boundingBox())?.height).toBe(96)
   await expect.poll(async () => {
     const b = await advisor.boundingBox()
     const viewport = page.viewportSize()

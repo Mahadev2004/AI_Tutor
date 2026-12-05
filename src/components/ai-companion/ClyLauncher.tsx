@@ -7,9 +7,10 @@ import type { ClyOrbState } from './cly-orb-state'
 import { CLY_PANEL_WIDTHS, useClyPanel } from './cly-panel'
 import { cn } from '@/lib/utils'
 
-const ORB_SIZE = 64
+const ORB_SIZE = 96
+const HEADER_ORB_SIZE = 64
 const NUDGE_AFTER_MS = 3 * 60 * 1000
-export const VOICE_ORB_SIZE = 56
+export const VOICE_ORB_SIZE = 84
 export const VOICE_ORB_GAP = 20
 // Reserve the full advisor height below the transcript, clear of the composer.
 export const VOICE_ORB_RESERVE = VOICE_ORB_SIZE + VOICE_ORB_GAP + 24
@@ -37,7 +38,7 @@ export function ClyLauncher({
   // Inline text mode already has a close/avatar button in its own header.
   if (open && !docked && !talking) return null
   const nudging = !open && (showHelpLabel || (dwellReached && !hasAsked))
-  const size = talking ? VOICE_ORB_SIZE : ORB_SIZE
+  const size = talking ? VOICE_ORB_SIZE : open ? HEADER_ORB_SIZE : ORB_SIZE
   const panelWidth = CLY_PANEL_WIDTHS[width].px
   const position = talking
     ? { right: 20, ...(composerTop !== null ? { top: composerTop - VOICE_ORB_GAP - size } : { bottom: 260 }) }

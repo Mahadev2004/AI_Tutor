@@ -12,10 +12,16 @@ export function estimateSpeechShape(level:number,bins:Uint8Array,sampleRate:numb
   const low=band(150,850),mid=band(850,2200),high=band(2200,4000),sibilant=band(4000,7500)
   const total=low+mid+high+sibilant+0.00001
   const bright=clamp((mid+high)/total),hiss=clamp(sibilant/total*2.5),rounded=clamp((low/total-0.25)*1.8)
-  return {jaw:clamp(Math.sqrt(level)*0.95*(1-0.68*hiss)),spread:clamp(bright*1.15+hiss*0.35),round:rounded*(1-hiss),teeth:clamp(hiss+bright*0.35)}
+  // Compress loudness variation while retaining a wide articulation range.
+  const energy=clamp((Math.sqrt(level)-.15)*1.75)
+  const open=clamp((mid/total)*1.7)
+  const spread=clamp(bright*1.45+hiss*.28)
+  const round=clamp(rounded*1.3)*(1-hiss)
+  return {jaw:clamp(energy*(.53+.65*open)*(1-.70*hiss)),spread,round,teeth:clamp(hiss+bright*.35)}
+
 }
 export function blendSpeechShape(from:SpeechShape,to:SpeechShape,dt:number):SpeechShape {
   const t=Math.max(0,Math.min(100,dt))
-  const blend=(a:number,b:number)=>a+(b-a)*(1-Math.exp(-t/(b>a?35:55)))
+  const blend=(a:number,b:number)=>a+(b-a)*(1-Math.exp(-t/(b>a?26:38)))
   return {jaw:blend(from.jaw,to.jaw),spread:blend(from.spread,to.spread),round:blend(from.round,to.round),teeth:blend(from.teeth,to.teeth)}
 }

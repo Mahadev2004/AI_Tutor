@@ -6,14 +6,17 @@ export function mouthDisplacement(x:number,y:number,shape:SpeechShape):[number,n
  const jaw=clamp(Number.isFinite(shape.jaw)?shape.jaw:0,0,1)
  if(jaw<.035||Math.abs(x)>=1||Math.abs(y)>=1)return [0,0]
  const envelope=(1-smooth(Math.abs(x)))*(1-smooth(Math.abs(y)))
- const width=clamp(shape.spread-shape.round,-1,1)
- // Inverse warp: preserve photographed lip colour and texture, with localized lower-lip movement.
- const lower=smooth((y+.09)/.38),upper=smooth((-y+.02)/.30)
- return [-x*width*.16*jaw*envelope,(-.22*lower+.06*upper)*jaw*envelope]
+ const spread=clamp(shape.spread,0,1),round=clamp(shape.round,0,1),teeth=clamp(shape.teeth,0,1)
+ // Horizontal corner movement, upper-lip lift and lower-lip/jaw descent are independent.
+ const corner=smooth(Math.abs(x)/.55), lower=smooth((y+.12)/.45), upper=smooth((-y+.07)/.38)
+ const horizontal=-(spread*.48-round*.52)*x*(.65+.35*corner)*jaw
+ const vertical=(-.78*lower+.27*upper)*jaw*(1-.40*teeth)+.16*teeth*lower*jaw
+ return [horizontal*envelope,vertical*envelope]
+
 }
 export function warpPortrait(source:Uint8ClampedArray,target:Uint8ClampedArray,width:number,height:number,landmark:{x:number;y:number;w:number},shape:SpeechShape){
  target.set(source)
- const cx=landmark.x*width,cy=landmark.y*height,rx=landmark.w*width*.86,ry=landmark.w*height*.83
+ const cx=landmark.x*width,cy=landmark.y*height,rx=landmark.w*width*.86,ry=landmark.w*height*1.08
  for(let y=Math.max(0,Math.floor(cy-ry));y<Math.min(height,Math.ceil(cy+ry));y++){
   for(let x=Math.max(0,Math.floor(cx-rx));x<Math.min(width,Math.ceil(cx+rx));x++){
    const [dx,dy]=mouthDisplacement((x-cx)/rx,(y-cy)/ry,shape)

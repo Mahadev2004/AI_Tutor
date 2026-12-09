@@ -4,3 +4,6 @@ The user supplied the three front-facing portraits: Achernar (female), Puck (pre
 
 ## Texture-preserving follow-up
 Removed all synthetic SVG mouth and teeth shapes after user reported a black line. A local, bounded inverse image warp now moves only the original portrait's lip pixels, with bilinear sampling, playback-derived jaw/width/rounding and 30 Hz canvas updates. Exact original embedded portrait is displayed at rest; no new portrait, artificial dark fill, or invented teeth. This cannot synthesize a realistic mouth interior from one closed-mouth image; movement is deliberately subtle. Real-device video validation is still required.
+
+## Articulation experiment
+15 phonetic targets (including rest) with IPA mapping, interpolation between adjacent timestamped phonemes, explicit bilabial closure, and stronger independent lip-corner, upper-lip and lower-jaw deformation. Default is still a local acoustic approximation; use ?phonemeLipSync=1 for experimental model inference. The original portrait bytes and all non-avatar features are unchanged. This remains a texture warp, not a generative facial rig: a closed-mouth photo cannot supply actual teeth or mouth interior. No synthetic oval is drawn. Visual quality and model timing/coverage in English/Hindi remain unvalidated.

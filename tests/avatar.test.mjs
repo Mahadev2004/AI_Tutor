@@ -50,3 +50,22 @@ test('photo warp is exactly identity at rest and outside the lip region',()=>{
  const talking={jaw:.9,spread:.8,round:0,teeth:0};assert.deepEqual(mouthDisplacement(1,.1,talking),[0,0]);assert.deepEqual(mouthDisplacement(.1,-1,talking),[0,0]);assert.ok(mouthDisplacement(.2,.4,talking)[1]<0)
  warpPortrait(original,out,32,32,PHOTO_LANDMARKS.female,talking);assert.notDeepEqual(out,original);assert.deepEqual(out.slice(0,128),original.slice(0,128))
 })
+
+import { VISEMES } from '../src/audio/phoneme-lip-sync.ts'
+test('fifteen viseme targets have independent phonetic configurations',()=>{
+ assert.equal(Object.keys(VISEMES).length,15)
+ assert.equal(phoneShape('m').jaw,0)
+ assert.ok(phoneShape('a').jaw>phoneShape('ə').jaw)
+ assert.ok(phoneShape('i').spread>phoneShape('u').spread)
+ assert.ok(phoneShape('u').round>phoneShape('o').round)
+ assert.ok(phoneShape('f').teeth>phoneShape('k').teeth)
+ assert.ok(mouthDisplacement(.4,.1,VISEMES.wide)[0]<0)
+ assert.ok(mouthDisplacement(.4,.1,VISEMES.pursed)[0]>0)
+ assert.ok(mouthDisplacement(0,-.35,VISEMES.open)[1]>0)
+ assert.ok(mouthDisplacement(0,.35,VISEMES.open)[1]<0)
+})
+test('coarticulation interpolates adjacent phones without erasing bilabial contact',()=>{
+ const t=new PhoneTimeline();t.add([{time:1,phone:'a'},{time:1.04,phone:'i'}],.98)
+ const s=t.at(1.02);assert.ok(s.jaw<VISEMES.open.jaw&&s.jaw>VISEMES.wide.jaw)
+ t.clear();t.add([{time:2,phone:'m'},{time:2.04,phone:'a'}],1.98);assert.equal(t.at(2).jaw,0)
+})

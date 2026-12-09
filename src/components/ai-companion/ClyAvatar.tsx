@@ -21,7 +21,7 @@ export function ClyAvatar({size,state='idle',levelRef,speechShapeRef,voice,pause
    const dt=last?now-last:16;last=now
    const level=levelRef?.current??0
    const target=levelRef&&level<.035?REST_SHAPE:speechShapeRef?.current??(level>.035?{jaw:Math.min(1,level),spread:.3,round:0,teeth:0}:REST_SHAPE)
-   shape=blendSpeechShape(shape,target,dt)
+   shape=target.jaw===0 && target!==REST_SHAPE ? target : blendSpeechShape(shape,target,dt)
    if(original&&output&&now-drawnAt>=30){
     drawnAt=now
     if(shape.jaw<.035){if(node.dataset.mouth!=='closed')ctx.putImageData(original,0,0);node.dataset.mouth='closed'}
@@ -36,7 +36,7 @@ export function ClyAvatar({size,state='idle',levelRef,speechShapeRef,voice,pause
   document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync)
   return()=>{active=false;cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',sync);reduced.removeEventListener('change',sync);rest()}
  },[state,paused,levelRef,speechShapeRef,variant,size])
- return <span aria-hidden="true" data-cly-avatar={variant} data-avatar-renderer="photo-warp" data-avatar-state={paused?'paused':state} className={className} style={{position:'relative',display:'inline-grid',width:size,height:size,maxWidth:'100%',flexShrink:0,placeItems:'center',pointerEvents:'none',borderRadius:'50%',overflow:'hidden',boxShadow:'inset 0 0 0 2px '+(state==='listening'?'#7b63d9':'#d6cef9')}}>
+ return <span aria-hidden="true" data-cly-avatar={variant} data-avatar-renderer="articulated-photo-warp" data-avatar-state={paused?'paused':state} className={className} style={{position:'relative',display:'inline-grid',width:size,height:size,maxWidth:'100%',flexShrink:0,placeItems:'center',pointerEvents:'none',borderRadius:'50%',overflow:'hidden',boxShadow:'inset 0 0 0 2px '+(state==='listening'?'#7b63d9':'#d6cef9')}}>
   <img src={REALISTIC_AVATAR_IMAGES[variant]} alt="" draggable={false} style={{display:'block',width:'100%',height:'100%',objectFit:'cover'}}/>
   <canvas ref={canvas} width={size} height={size} data-mouth="closed" style={{position:'absolute',inset:0,width:'100%',height:'100%',opacity:0}}/>
  </span>

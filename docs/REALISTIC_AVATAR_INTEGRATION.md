@@ -7,3 +7,6 @@ Removed all synthetic SVG mouth and teeth shapes after user reported a black lin
 
 ## Articulation experiment
 15 phonetic targets (including rest) with IPA mapping, interpolation between adjacent timestamped phonemes, explicit bilabial closure, and stronger independent lip-corner, upper-lip and lower-jaw deformation. Default is still a local acoustic approximation; use ?phonemeLipSync=1 for experimental model inference. The original portrait bytes and all non-avatar features are unchanged. This remains a texture warp, not a generative facial rig: a closed-mouth photo cannot supply actual teeth or mouth interior. No synthetic oval is drawn. Visual quality and model timing/coverage in English/Hindi remain unvalidated.
+
+## Recording-based calibration
+Reviewed the supplied 21-second screen recording: lower-lip stretching and repetitive pursing were visible during speech. Reduced vertical displacement coefficients, horizontal narrowing, and acoustic rounding; slowed interpolation to reduce abrupt syllable motion. Keeps the exact bundled portraits and no synthetic mouth interior. This is a conservative calibration, not a replacement for a true audio-driven facial rig. No audio-to-frame alignment measurement or post-change live visual validation has yet been completed.

@@ -16,12 +16,12 @@ export function estimateSpeechShape(level:number,bins:Uint8Array,sampleRate:numb
   const energy=clamp((Math.sqrt(level)-.15)*1.75)
   const open=clamp((mid/total)*1.7)
   const spread=clamp(bright*1.45+hiss*.28)
-  const round=clamp(rounded*1.3)*(1-hiss)
+  const round=clamp(rounded*.72)*(1-hiss)
   return {jaw:clamp(energy*(.53+.65*open)*(1-.70*hiss)),spread,round,teeth:clamp(hiss+bright*.35)}
 
 }
 export function blendSpeechShape(from:SpeechShape,to:SpeechShape,dt:number):SpeechShape {
   const t=Math.max(0,Math.min(100,dt))
-  const blend=(a:number,b:number)=>a+(b-a)*(1-Math.exp(-t/(b>a?26:38)))
+  const blend=(a:number,b:number)=>a+(b-a)*(1-Math.exp(-t/(b>a?44:55)))
   return {jaw:blend(from.jaw,to.jaw),spread:blend(from.spread,to.spread),round:blend(from.round,to.round),teeth:blend(from.teeth,to.teeth)}
 }

@@ -69,3 +69,7 @@ test('coarticulation interpolates adjacent phones without erasing bilabial conta
  const s=t.at(1.02);assert.ok(s.jaw<VISEMES.open.jaw&&s.jaw>VISEMES.wide.jaw)
  t.clear();t.add([{time:2,phone:'m'},{time:2.04,phone:'a'}],1.98);assert.equal(t.at(2).jaw,0)
 })
+
+test('calibrated portrait displacement avoids exaggerated stretch',()=>{
+ for(const s of Object.values(VISEMES))for(let x=-.95;x<=.95;x+=.1)for(let y=-.95;y<=.95;y+=.1){const [dx,dy]=mouthDisplacement(x,y,s);assert.ok(Math.abs(dx)<.15);assert.ok(Math.abs(dy)<.26)}
+})

@@ -35,3 +35,10 @@ test('IPA visemes cover bilabial, rounded, dental and retroflex sounds',()=>{
 test('phoneme timeline ignores stale results and clears on interrupt',()=>{
  const t=new PhoneTimeline();t.add([{time:1,phone:'p'},{time:2,phone:'u'}],1.8);assert.equal(t.at(1),undefined);assert.ok(t.at(2).round>.8);t.clear();assert.equal(t.at(2),undefined)
 })
+
+import { REALISTIC_AVATAR_IMAGES } from '../src/components/ai-companion/realistic-avatar-images.ts'
+test('each configured voice has a distinct bundled photographic WebP',()=>{
+ const sources=['Achernar','Puck','Charon'].map(voice=>REALISTIC_AVATAR_IMAGES[avatarVariant(voice)])
+ assert.equal(new Set(sources).size,3)
+ for(const source of sources){assert.ok(source.startsWith('data:image/webp;base64,'));const bytes=Buffer.from(source.split(',')[1],'base64');assert.equal(bytes.toString('ascii',0,4),'RIFF');assert.equal(bytes.toString('ascii',8,12),'WEBP');assert.equal(bytes.readUInt32LE(4)+8,bytes.length)}
+})

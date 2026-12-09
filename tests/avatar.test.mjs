@@ -42,3 +42,11 @@ test('each configured voice has a distinct bundled photographic WebP',()=>{
  assert.equal(new Set(sources).size,3)
  for(const source of sources){assert.ok(source.startsWith('data:image/webp;base64,'));const bytes=Buffer.from(source.split(',')[1],'base64');assert.equal(bytes.toString('ascii',0,4),'RIFF');assert.equal(bytes.toString('ascii',8,12),'WEBP');assert.equal(bytes.readUInt32LE(4)+8,bytes.length)}
 })
+
+import { mouthDisplacement, warpPortrait, PHOTO_LANDMARKS } from '../src/components/ai-companion/portrait-warp.ts'
+test('photo warp is exactly identity at rest and outside the lip region',()=>{
+ const original=Uint8ClampedArray.from({length:32*32*4},(_,i)=>i%251),out=new Uint8ClampedArray(original.length)
+ warpPortrait(original,out,32,32,PHOTO_LANDMARKS.female,REST_SHAPE);assert.deepEqual(out,original)
+ const talking={jaw:.9,spread:.8,round:0,teeth:0};assert.deepEqual(mouthDisplacement(1,.1,talking),[0,0]);assert.deepEqual(mouthDisplacement(.1,-1,talking),[0,0]);assert.ok(mouthDisplacement(.2,.4,talking)[1]<0)
+ warpPortrait(original,out,32,32,PHOTO_LANDMARKS.female,talking);assert.notDeepEqual(out,original);assert.deepEqual(out.slice(0,128),original.slice(0,128))
+})

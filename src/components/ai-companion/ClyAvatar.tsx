@@ -1,58 +1,43 @@
 'use client'
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { avatarVariant } from './avatar-mouth'
 import type { ClyOrbState } from './cly-orb-state'
 import { REALISTIC_AVATAR_IMAGES } from './realistic-avatar-images'
 import { blendSpeechShape, REST_SHAPE, type SpeechShape } from '@/audio/speech-shape'
+import { PHOTO_LANDMARKS, warpPortrait } from './portrait-warp'
 
-const GEOMETRY = {female:{x:49.8,y:53.2,w:10.6},kore:{x:49.3,y:56.6,w:13.2},charon:{x:49.9,y:58.0,w:12.5}}
-// Photographic eyes stay intact; the earlier cartoon eyelid overlay is not suited to these portraits.
 export function ClyAvatar({size,state='idle',levelRef,speechShapeRef,voice,paused=false,className}:{
-  size:number;state?:ClyOrbState;levelRef?:{current:number};speechShapeRef?:{current:SpeechShape};voice?:string;paused?:boolean;className?:string
+ size:number;state?:ClyOrbState;levelRef?:{current:number};speechShapeRef?:{current:SpeechShape};voice?:string;paused?:boolean;className?:string
 }) {
-  const mouth=useRef<SVGPathElement>(null)
-  const teeth=useRef<SVGPathElement>(null)
-  const jaw=useRef<SVGGElement>(null)
-  const clip=useId().replace(/:/g,'')
-  const variant=avatarVariant(voice)
-  useLayoutEffect(()=>{
-    const node=mouth.current, tooth=teeth.current
-    if(!node||!tooth)return
-    let frame=0,last=0,shape=REST_SHAPE
-    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
-    const hide=()=>{jaw.current?.removeAttribute('transform');node.setAttribute('visibility','hidden');node.setAttribute('data-mouth','closed');tooth.setAttribute('visibility','hidden')}
-    const draw=(s:SpeechShape)=>{
-      if(s.jaw<0.045){hide();return}
-      const {x,y,w}=GEOMETRY[variant]
-      jaw.current?.setAttribute('transform',`translate(${x} ${y}) scale(${1+0.018*s.spread-0.018*s.round} ${1+0.075*s.jaw}) translate(${-x} ${-y})`)
-      const half=w*(0.40+0.10*s.spread-0.22*s.round), top=y-0.5-1.7*s.round*s.jaw, bottom=y+0.35+s.jaw*3.6, left=x-half,right=x+half
-      node.setAttribute('d',`M${left} ${y} Q${x} ${top} ${right} ${y} Q${x+half*0.6} ${bottom} ${x} ${bottom} Q${x-half*0.6} ${bottom} ${left} ${y}Z`)
-      node.setAttribute('visibility','visible');node.setAttribute('data-mouth',s.jaw<0.3?'slight':'open')
-      tooth.setAttribute('d',`M${left+half*0.25} ${y+0.35} Q${x} ${y+1.1} ${right-half*0.25} ${y+0.35} Q${x} ${y+1.9} ${left+half*0.25} ${y+0.35}Z`)
-      tooth.setAttribute('opacity',String(Math.min(0.8,s.teeth*s.jaw*1.7)))
-      tooth.setAttribute('visibility',s.teeth>0.22&&s.jaw>0.2?'visible':'hidden')
-    }
-    const tick=(now:number)=>{
-      const dt=last?now-last:16;last=now
-      const level=levelRef?.current??0
-      const target=levelRef && level<0.035 ? REST_SHAPE : speechShapeRef?.current??(level>0.035?{jaw:Math.min(1,level),spread:0.3,round:0,teeth:0}:REST_SHAPE)
-      shape=blendSpeechShape(shape,target,dt);draw(shape)
-      frame=requestAnimationFrame(tick)
-    }
-    const sync=()=>{cancelAnimationFrame(frame);shape=REST_SHAPE;last=0;hide();if(state==='speaking'&&!paused&&(levelRef||speechShapeRef)&&!reduced.matches&&!document.hidden)frame=requestAnimationFrame(tick)}
-    sync();document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync)
-    return()=>{cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',sync);reduced.removeEventListener('change',sync);hide()}
-  },[state,paused,levelRef,speechShapeRef,variant])
-  const g=GEOMETRY[variant]
-  return <span aria-hidden="true" data-cly-avatar={variant} data-avatar-renderer="photographic" data-avatar-state={paused?'paused':state} className={className}
-    style={{display:'inline-grid',width:size,height:size,maxWidth:'100%',flexShrink:0,placeItems:'center',pointerEvents:'none'}}>
-    <svg width={size} height={size} viewBox="0 0 100 100" style={{display:'block',maxWidth:'100%',height:'auto',borderRadius:'50%',overflow:'hidden'}}>
-      <defs><linearGradient id={`${clip}-mouth`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#301a1b"/><stop offset="1" stopColor="#5b3334"/></linearGradient><clipPath id={clip}><ellipse cx={g.x} cy={g.y+6} rx={g.w*.9} ry="7"/></clipPath></defs>
-      <image href={REALISTIC_AVATAR_IMAGES[variant]} width="100" height="100" />
-      <g clipPath={`url(#${clip})`}><g ref={jaw}><image href={REALISTIC_AVATAR_IMAGES[variant]} width="100" height="100"/></g></g>
-      <path ref={mouth} d="" data-mouth="closed" fill={`url(#${clip}-mouth)`} stroke="#8b5854" strokeWidth="0.30" visibility="hidden"/>
-      <path ref={teeth} d="" fill="#f0e5da" visibility="hidden"/>
-      <circle cx="50" cy="50" r="48.8" fill="none" stroke={state==='listening'?'#7b63d9':'#d6cef9'} strokeWidth="2.4"/>
-    </svg>
-  </span>
+ const canvas=useRef<HTMLCanvasElement>(null)
+ const variant=avatarVariant(voice)
+ useLayoutEffect(()=>{
+  const node=canvas.current,ctx=node?.getContext('2d',{willReadFrequently:true})
+  if(!node||!ctx)return
+  let active=true,frame=0,last=0,drawnAt=0,shape=REST_SHAPE,original:ImageData|undefined,output:ImageData|undefined
+  const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
+  const rest=()=>{shape=REST_SHAPE;last=0;drawnAt=0;if(original)ctx.putImageData(original,0,0);node.dataset.mouth='closed'}
+  const tick=(now:number)=>{
+   const dt=last?now-last:16;last=now
+   const level=levelRef?.current??0
+   const target=levelRef&&level<.035?REST_SHAPE:speechShapeRef?.current??(level>.035?{jaw:Math.min(1,level),spread:.3,round:0,teeth:0}:REST_SHAPE)
+   shape=blendSpeechShape(shape,target,dt)
+   if(original&&output&&now-drawnAt>=30){
+    drawnAt=now
+    if(shape.jaw<.035){if(node.dataset.mouth!=='closed')ctx.putImageData(original,0,0);node.dataset.mouth='closed'}
+    else{warpPortrait(original.data,output.data,node.width,node.height,PHOTO_LANDMARKS[variant],shape);ctx.putImageData(output,0,0);node.dataset.mouth=shape.jaw>.3?'open':'slight'}
+   }
+   frame=requestAnimationFrame(tick)
+  }
+  const sync=()=>{cancelAnimationFrame(frame);rest();if(original&&state==='speaking'&&!paused&&(levelRef||speechShapeRef)&&!document.hidden&&!reduced.matches)frame=requestAnimationFrame(tick)}
+  const img=new Image()
+  img.onload=()=>{if(!active)return;try{ctx.drawImage(img,0,0,node.width,node.height);original=ctx.getImageData(0,0,node.width,node.height);output=ctx.createImageData(node.width,node.height);node.style.opacity='1';sync()}catch{node.style.opacity='0'}}
+  node.style.opacity='0';img.src=REALISTIC_AVATAR_IMAGES[variant]
+  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',sync)
+  return()=>{active=false;cancelAnimationFrame(frame);document.removeEventListener('visibilitychange',sync);reduced.removeEventListener('change',sync);rest()}
+ },[state,paused,levelRef,speechShapeRef,variant,size])
+ return <span aria-hidden="true" data-cly-avatar={variant} data-avatar-renderer="photo-warp" data-avatar-state={paused?'paused':state} className={className} style={{position:'relative',display:'inline-grid',width:size,height:size,maxWidth:'100%',flexShrink:0,placeItems:'center',pointerEvents:'none',borderRadius:'50%',overflow:'hidden',boxShadow:'inset 0 0 0 2px '+(state==='listening'?'#7b63d9':'#d6cef9')}}>
+  <img src={REALISTIC_AVATAR_IMAGES[variant]} alt="" draggable={false} style={{display:'block',width:'100%',height:'100%',objectFit:'cover'}}/>
+  <canvas ref={canvas} width={size} height={size} data-mouth="closed" style={{position:'absolute',inset:0,width:'100%',height:'100%',opacity:0}}/>
+ </span>
 }

@@ -16,3 +16,16 @@ At user request, restore geometric displacement to 75% of the pre-calibration ar
 
 ## 68% texture calibration
 Reduced motion gain to 68% of fc1a15d coefficients, with additional soft corner anchoring and slightly tighter vertical influence. Replaced bilinear interpolation with locally bounded Catmull-Rom cubic sampling to retain edge detail and avoid overshoot halos. No generated mouth overlay or altered portrait asset. Visual sharpness requires live acceptance; interpolation cannot reconstruct missing mouth interior or original high-resolution detail.
+
+## Mouth interior and crisp rendering (fixes blurry open mouth)
+The screen recording showed a blurry pink smear inside the mouth whenever the lips parted. Cause: the warp only stretched existing lip pixels, and a closed-mouth photo has no interior to reveal, so the gap was filled with stretched lip texture; the canvas was also drawn at CSS size, not device resolution.
+
+Now (`portrait-warp.ts`):
+- Lip landmarks were re-measured on each 168px portrait (seam row, centre and lip half-width).
+- The upper lip lifts and the lower lip and jaw drop as layers (moved, not stretched); the chin follows the jaw and motion fades out before the nose and neck.
+- The gap between the lips is drawn procedurally: a warm, dim cavity (never flat black), a soft ivory upper-teeth band tucked under the upper lip, and a muted tongue in wide vowels. Its edges are about one portrait pixel soft, matching the photo, so it never looks pasted on.
+- A barely parted mouth starts from the photo's own lip-seam colour and darkens gradually as the jaw opens, so there is no hard dark line (the earlier SVG-mouth complaint).
+- Rest and bilabial closure (P/B/M) return the exact original pixels.
+- `warpPortrait` returns the dirty rectangle; `ClyAvatar` renders at device pixel ratio (capped at 3x) with high-quality smoothing and redraws only that rectangle.
+
+Still a 2D photo rig, not a neural talking head. Teeth and tongue are stylised, and the result needs live acceptance on real devices.

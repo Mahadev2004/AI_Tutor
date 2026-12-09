@@ -10,3 +10,6 @@ Removed all synthetic SVG mouth and teeth shapes after user reported a black lin
 
 ## Recording-based calibration
 Reviewed the supplied 21-second screen recording: lower-lip stretching and repetitive pursing were visible during speech. Reduced vertical displacement coefficients, horizontal narrowing, and acoustic rounding; slowed interpolation to reduce abrupt syllable motion. Keeps the exact bundled portraits and no synthetic mouth interior. This is a conservative calibration, not a replacement for a true audio-driven facial rig. No audio-to-frame alignment measurement or post-change live visual validation has yet been completed.
+
+## 75% motion calibration
+At user request, restore geometric displacement to 75% of the pre-calibration articulation coefficients (fc1a15d), preserving the smoother timing and reduced acoustic rounding. Exact portrait assets unchanged. Requires live visual acceptance.

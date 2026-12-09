@@ -9,14 +9,14 @@ export function mouthDisplacement(x:number,y:number,shape:SpeechShape):[number,n
  const spread=clamp(shape.spread,0,1),round=clamp(shape.round,0,1),teeth=clamp(shape.teeth,0,1)
  // Horizontal corner movement, upper-lip lift and lower-lip/jaw descent are independent.
  const corner=smooth(Math.abs(x)/.55), lower=smooth((y+.12)/.45), upper=smooth((-y+.07)/.38)
- const horizontal=-(spread*.29-round*.23)*x*(.65+.35*corner)*jaw
- const vertical=(-.34*lower+.13*upper)*jaw*(1-.40*teeth)+.08*teeth*lower*jaw
+ const horizontal=-(spread*.36-round*.39)*x*(.65+.35*corner)*jaw
+ const vertical=(-.585*lower+.2025*upper)*jaw*(1-.40*teeth)+.12*teeth*lower*jaw
  return [horizontal*envelope,vertical*envelope]
 
 }
 export function warpPortrait(source:Uint8ClampedArray,target:Uint8ClampedArray,width:number,height:number,landmark:{x:number;y:number;w:number},shape:SpeechShape){
  target.set(source)
- const cx=landmark.x*width,cy=landmark.y*height,rx=landmark.w*width*.86,ry=landmark.w*height*.88
+ const cx=landmark.x*width,cy=landmark.y*height,rx=landmark.w*width*.86,ry=landmark.w*height*1.08
  for(let y=Math.max(0,Math.floor(cy-ry));y<Math.min(height,Math.ceil(cy+ry));y++){
   for(let x=Math.max(0,Math.floor(cx-rx));x<Math.min(width,Math.ceil(cx+rx));x++){
    const [dx,dy]=mouthDisplacement((x-cx)/rx,(y-cy)/ry,shape)

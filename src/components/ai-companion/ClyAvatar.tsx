@@ -3,11 +3,13 @@ import { useId, useLayoutEffect, useRef } from 'react'
 import { avatarVariant } from './avatar-mouth'
 import type { ClyOrbState } from './cly-orb-state'
 import { AVATAR_IMAGES } from './avatar-images'
+import { REALISTIC_PORTRAITS } from './realistic-avatar'
+import { RealisticAvatar } from './RealisticAvatar'
 import { blendSpeechShape, REST_SHAPE, type SpeechShape } from '@/audio/speech-shape'
 
 const GEOMETRY = {female:{x:47,y:74,w:12},kore:{x:50,y:80,w:24},charon:{x:51.5,y:84,w:17}}
 const EYES={female:{y:54,x1:33,x2:60,w:6,skin:'#dcb39c'},kore:{y:57,x1:36,x2:59,w:5,skin:'#efc4aa'}}
-export function ClyAvatar({size,state='idle',levelRef,speechShapeRef,voice,paused=false,className}:{
+function CartoonAvatar({size,state='idle',levelRef,speechShapeRef,voice,paused=false,className}:{
   size:number;state?:ClyOrbState;levelRef?:{current:number};speechShapeRef?:{current:SpeechShape};voice?:string;paused?:boolean;className?:string
 }) {
   const mouth=useRef<SVGPathElement>(null)
@@ -60,4 +62,11 @@ export function ClyAvatar({size,state='idle',levelRef,speechShapeRef,voice,pause
       <circle cx="50" cy="50" r="48.8" fill="none" stroke={state==='listening'?'#7b63d9':'#d6cef9'} strokeWidth="2.4"/>
     </svg>
   </span>
+}
+
+export function ClyAvatar(props: Parameters<typeof CartoonAvatar>[0]) {
+  const variant=avatarVariant(props.voice)
+  const pack=REALISTIC_PORTRAITS[variant]
+  const fallback=<CartoonAvatar {...props}/>
+  return pack ? <RealisticAvatar key={variant} pack={pack} size={props.size} speaking={props.state==='speaking'} paused={props.paused} shapeRef={props.speechShapeRef} fallback={fallback}/> : fallback
 }

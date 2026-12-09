@@ -73,3 +73,11 @@ test('coarticulation interpolates adjacent phones without erasing bilabial conta
 test('calibrated portrait displacement avoids exaggerated stretch',()=>{
  for(const s of Object.values(VISEMES))for(let x=-.95;x<=.95;x+=.1)for(let y=-.95;y<=.95;y+=.1){const [dx,dy]=mouthDisplacement(x,y,s);assert.ok(Math.abs(dx)<.15);assert.ok(Math.abs(dy)<.40)}
 })
+
+import { MOTION_GAIN, cubicWeights } from '../src/components/ai-companion/portrait-warp.ts'
+test('68 percent motion and bounded cubic interpolation preserve constant texture',()=>{
+ assert.equal(MOTION_GAIN,.68)
+ for(const t of [0,.1,.25,.5,.75,.99,1])assert.ok(Math.abs(cubicWeights(t).reduce((a,b)=>a+b,0)-1)<1e-10)
+ const src=new Uint8ClampedArray(64*64*4).fill(137),dst=new Uint8ClampedArray(src.length)
+ warpPortrait(src,dst,64,64,PHOTO_LANDMARKS.female,VISEMES.open);assert.deepEqual(dst,src)
+})

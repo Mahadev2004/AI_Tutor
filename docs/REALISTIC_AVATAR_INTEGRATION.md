@@ -13,3 +13,6 @@ Reviewed the supplied 21-second screen recording: lower-lip stretching and repet
 
 ## 75% motion calibration
 At user request, restore geometric displacement to 75% of the pre-calibration articulation coefficients (fc1a15d), preserving the smoother timing and reduced acoustic rounding. Exact portrait assets unchanged. Requires live visual acceptance.
+
+## 68% texture calibration
+Reduced motion gain to 68% of fc1a15d coefficients, with additional soft corner anchoring and slightly tighter vertical influence. Replaced bilinear interpolation with locally bounded Catmull-Rom cubic sampling to retain edge detail and avoid overshoot halos. No generated mouth overlay or altered portrait asset. Visual sharpness requires live acceptance; interpolation cannot reconstruct missing mouth interior or original high-resolution detail.

@@ -12,3 +12,6 @@ Restore the original liquid-glass orb for navigation and header; separate nonint
 
 ## 1.17.4
 Three approved face crops: Achernar (front-facing neutral expression), Puck (illustrated male portrait), Charon (white-haired supplied character). Advisor persists for entire open panel, using an in-flow reserved area above composer, with the original header orb retained on mobile and desktop. Mouth motion is playback amplitude only. Testing assets require rights clearance before commercial release.
+
+## Cartoon avatar size adjustment
+The active advisor is 84 × 84 CSS pixels (50% of its previous linear dimensions). The original header orb and closed launcher remain 64px. The reserved advisor space scales with the new size.

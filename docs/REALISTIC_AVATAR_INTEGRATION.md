@@ -29,3 +29,6 @@ Now (`portrait-warp.ts`):
 - `warpPortrait` returns the dirty rectangle; `ClyAvatar` renders at device pixel ratio (capped at 3x) with high-quality smoothing and redraws only that rectangle.
 
 Still a 2D photo rig, not a neural talking head. Teeth and tongue are stylised, and the result needs live acceptance on real devices.
+
+## Cartoon rollback
+Restored the approved illustrated characters and pre-photographic audio-driven animation from 93b30b8 at the user's request. Photographic assets and experimental warp code remain archived in the repository but are not used by the active avatar renderer. Doubt log and unrelated features are preserved.

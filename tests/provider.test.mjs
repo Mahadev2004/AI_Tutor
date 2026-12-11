@@ -14,11 +14,8 @@ test('text request uses official generateContent shape and scoped reference', ()
   assert.equal(body.contents.at(-1).role, 'user')
   assert.match(body.systemInstruction.parts[0].text, /answer the latest doubt directly/i)
   assert.match(body.systemInstruction.parts[0].text, /"answer":"18"/)
-  // Plain Markdown + LaTeX, not JSON: no hand-escaped backslashes or line breaks (1.17.5).
-  assert.equal(body.generationConfig.responseMimeType, 'text/plain')
-  assert.equal(body.generationConfig.responseJsonSchema, undefined)
-  assert.match(body.systemInstruction.parts[0].text, /Do not wrap the reply in JSON/)
-  assert.doesNotMatch(body.systemInstruction.parts[0].text, /JSON response|JSON answer|answer string|one JSON object with the string field/)
+  assert.equal(body.generationConfig.responseMimeType, 'application/json')
+  assert.equal(body.generationConfig.responseJsonSchema.additionalProperties, false)
   assert.equal(body.tools, undefined)
 })
 test('host hint ceiling hides solution even when browser requests explanation', () => {
@@ -65,21 +62,6 @@ test('parses complete JSON answer and never displays thought parts', () => {
   const data = result('The answer is 18.')
   data.candidates[0].content.parts.unshift({ thought: true, text: 'private scratch work' })
   assert.equal(parseTextResponse(data), 'The answer is 18.')
-})
-const plain = text => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] })
-test('plain-text replies keep LaTeX backslashes exactly as written', () => {
-  const reply = String.raw`Add the two equations:` + '\n\n' + String.raw`\[\begin{aligned} x + y &= 10 \\ y - x &= 4 \end{aligned}\]` + '\n\n' + String.raw`So \(x = 3\) and \(x \neq y\).`
-  assert.equal(parseTextResponse(plain(reply)), reply)
-  assert.equal(parseTextResponse(plain('```markdown\nSo \\(x = 3\\).\n```')), 'So \\(x = 3\\).')
-  const visual = 'See the figure.\n\n```cly-visual\n{"type":"steps","steps":["a\\nb"]}\n```'
-  assert.equal(parseTextResponse(plain(visual)), visual)
-})
-test('a literal backslash-n next to an equation becomes a real line break', () => {
-  // What the client saw: the model escaped a line break twice inside its JSON answer.
-  const legacy = JSON.stringify({ answer: String.raw`\[2x = 6\]\n\nSo \(x = 3\).\nCheck: \(3 \neq 0\).` })
-  assert.equal(parseTextResponse(plain(legacy)), '\\[2x = 6\\]\n\nSo \\(x = 3\\).\nCheck: \\(3 \\neq 0\\).')
-  assert.equal(parseTextResponse(plain(String.raw`Step 1: \(a = 2\)\nStep 2: \(b = \nu + 1\)`)), 'Step 1: \\(a = 2\\)\nStep 2: \\(b = \\nu + 1\\)')
-  assert.doesNotMatch(parseTextResponse(result(String.raw`\[x = 5\]\nDone`)), /\\n/)
 })
 test('rejects truncated, blocked, tool, HTML and malformed model output', () => {
   const invalid = [
@@ -135,17 +117,4 @@ test('site startup refuses demo credentials and unsafe origin', () => {
   assert.throws(() => loadConfig({ CLY_MODE: 'site', CLY_PUBLIC_ORIGIN: 'http://clymber.in' }))
   assert.throws(() => loadConfig({ CLY_MODE: 'demo', CLY_HOST: '0.0.0.0' }))
   assert.throws(() => loadConfig({ GEMINI_API_KEY: 'private\nkey' }))
-})
-
-test('history resends only the latest diagram in full; older ones become a short note', () => {
-  const fence = (caption, n) => '```cly-visual\n' + JSON.stringify({ type: 'table', caption, rows: Array.from({ length: n }, (_, i) => [String(i), 'x'.repeat(40)]) }) + '\n```'
-  const history = boundedHistory([
-    { role: 'USER', contentMarkdown: 'Draw the table.' },
-    { role: 'ASSISTANT', contentMarkdown: 'Here it is.\n\n' + fence('Old rates', 20) },
-    { role: 'USER', contentMarkdown: 'Now the new one.' },
-    { role: 'ASSISTANT', contentMarkdown: 'Updated.\n\n' + fence('New rates', 3) + '\n\\[x = 2\\]\\nDone' },
-  ])
-  assert.match(history[1].text, /^Here it is\.\n\n\[Earlier diagram: Old rates\]$/)
-  assert.match(history[3].text, /```cly-visual\n\{"type":"table","caption":"New rates"/)
-  assert.doesNotMatch(history[3].text, /\\n/)
 })

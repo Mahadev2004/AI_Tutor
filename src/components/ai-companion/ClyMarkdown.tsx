@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { normalizeMathTranscript } from '../../lib/math-transcript.mjs'
+import { normalizeMathTranscript, repairEscapedBreaks } from '../../lib/math-transcript.mjs'
 import { useKatex } from './katex-loader'
 
 import { ClyMathText as MathText } from './ClyMathText'
@@ -34,7 +34,8 @@ function tableCells(value: string) {
 export function ClyMarkdown({ content, className, final = true, knownMath, mark, onVisualAsk, suppressVisuals = false }: { content: string; className?: string; final?: boolean; knownMath?: readonly { latex: string }[]; mark?: string; onVisualAsk?: (label: string) => void; suppressVisuals?: boolean }) {
   // Re-render when KaTeX arrives: recovered equations are checked with it from then on.
   useKatex()
-  const protectedMath = protectMath(formatMathProse(normalizeMathTranscript(content, { final, knownMath }), final))
+  // repairEscapedBreaks: replies saved before 1.17.5 can hold a literal "\n" beside equations.
+  const protectedMath = protectMath(formatMathProse(normalizeMathTranscript(repairEscapedBreaks(content), { final, knownMath }), final))
   const lines = protectedMath.text.split('\n')
   const restore = protectedMath.restore
   const blocks: ReactNode[] = []

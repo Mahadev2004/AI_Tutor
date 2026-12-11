@@ -54,7 +54,7 @@ function resolvePreferences(body, config, profile, { tone } = {}) {
   const saved = profile?.enabled ? profile.preferences : {}
   const savedVoice = saved?.voice && saved.voice !== 'auto' ? saved.voice : undefined
   const style = teachingStyle(body.teachingStyle ?? tone ?? 'soft', config)
-  const selectedLanguage = language(body.language ?? saved?.language)
+  const selectedLanguage = 'auto'
   const voice = body.voice ?? savedVoice ?? body.fallbackVoice ?? config.voiceName ?? DEFAULT_VOICE
   return { selectedLanguage, style, voice }
 }

@@ -117,4 +117,9 @@ test('escaped line breaks are repaired without touching LaTeX commands or code',
   const fence = '```cly-visual\n{"label":"a\\nb"}\n```'
   assert.equal(repairEscapedBreaks(fence + '\\nAfter'), fence + '\nAfter')
   assert.equal(repairEscapedBreaks('plain text'), 'plain text')
+  // Commands missing from any list are still kept inside math, and $...$ spans are math too.
+  for (const kept of [String.raw`\(a \ncong b\)`, String.raw`\(A \nsubset B\)`, String.raw`$A \nsupset B$`, String.raw`\newcommand`])
+    assert.equal(repairEscapedBreaks(kept), kept)
+  assert.equal(repairEscapedBreaks(String.raw`$x = 1\n+ 2$ then`), '$x = 1 + 2$ then')
+  assert.equal(repairEscapedBreaks(String.raw`Price $5\nand $10`), 'Price $5\nand $10')
 })

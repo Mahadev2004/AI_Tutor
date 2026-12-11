@@ -118,3 +118,28 @@ test('site startup refuses demo credentials and unsafe origin', () => {
   assert.throws(() => loadConfig({ CLY_MODE: 'demo', CLY_HOST: '0.0.0.0' }))
   assert.throws(() => loadConfig({ GEMINI_API_KEY: 'private\nkey' }))
 })
+
+import { sanitizeVisuals } from '../server/visuals.mjs'
+const reply = answer => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ answer }) }] } }] })
+test('a doubled line-break escape beside an equation is repaired; request, prompt, numbers and diagrams are unchanged', () => {
+  // The request and the prompt stay exactly as before: JSON answer, symbolic maths rules.
+  const body = buildTextRequest(question, 'Explain.', [])
+  assert.equal(body.generationConfig.responseMimeType, 'application/json')
+  assert.match(body.systemInstruction.parts[0].text, /Escape backslashes correctly in the JSON response/)
+  assert.match(body.systemInstruction.parts[0].text, /never spell an operation or relation in words/)
+  // What the tester saw: the model escaped a line break twice, so "\n" survived JSON.parse.
+  assert.equal(parseTextResponse(reply(String.raw`\[2x + 3 = 11\]\n\nSo \(x = 4\) and \(x \neq 5\).`)), '\\[2x + 3 = 11\\]\n\nSo \\(x = 4\\) and \\(x \\neq 5\\).')
+  // A reply without that mistake is returned exactly as before, character for character.
+  const normal = 'Subtract the equations:\n\n\\[\\begin{aligned} 13a &= 104 \\\\ a &= 8 \\end{aligned}\\]\n\nSo \\(2a + 3b - 3c = 18\\), about 20% of 90.'
+  assert.equal(parseTextResponse(reply(normal)), normal)
+})
+test('diagram blocks pass through the repair byte for byte and still render', () => {
+  const visual = '```cly-visual\n' + JSON.stringify({ type: 'steps', steps: ['Let d = b − c', '13a = 104\nso a = 8'] }) + '\n```'
+  const answer = String.raw`Here is the board:\n\n` + visual + String.raw`\n\nSo \(a = 8\).`
+  const parsed = parseTextResponse(reply(answer))
+  assert.ok(parsed.includes(visual))
+  assert.equal(parsed, 'Here is the board:\n\n' + visual + '\n\nSo \\(a = 8\\).')
+  const q = { id: 'q1', topic: 'Linear equations', section: 'QA', stem: 'Real numbers a, b and c satisfy a − 6b + 6c = 4 and 6a + 3b − 3c = 50.' }
+  assert.equal((sanitizeVisuals(parsed, q).match(/```cly-visual/g) || []).length, 1)
+  assert.equal(sanitizeVisuals(parsed, q), sanitizeVisuals('Here is the board:\n\n' + visual + '\n\nSo \\(a = 8\\).', q))
+})

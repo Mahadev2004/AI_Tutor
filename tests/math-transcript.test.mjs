@@ -103,3 +103,20 @@ test('limits recovered equations including known cards and drops markup in capti
   const result = normalize('show_math{latex:"x=1", caption:"<script>alert(1)</script>"}');
   assert.equal(result, '\n\\[x=1\\]\n');
 });
+
+import { repairEscapedBreaks } from '../src/lib/math-transcript.mjs'
+test('escaped line breaks are repaired without touching LaTeX commands, numbers or code', () => {
+  assert.equal(repairEscapedBreaks(String.raw`\[x + y = 10\]\n\nSo \(x = 3\).`), '\\[x + y = 10\\]\n\nSo \\(x = 3\\).')
+  assert.equal(repairEscapedBreaks(String.raw`One\r\nTwo\nThree`), 'One\nTwo\nThree')
+  for (const kept of [String.raw`\(a \neq b\)`, String.raw`\(\nabla f\)`, String.raw`\(\nu\)`, String.raw`\(x \notin A\)`, String.raw`\[a \\ b\]`,
+    String.raw`\(a \ncong b\)`, String.raw`\(A \nsubset B\)`, String.raw`$A \nsupset B$`, String.raw`\newcommand`, 'plain text with 12, 3.5 and 20%'])
+    assert.equal(repairEscapedBreaks(kept), kept)
+  // Inside an equation a stray break is a space, so the expression still parses.
+  assert.equal(repairEscapedBreaks(String.raw`\[x = 1 \n+ 2\]`), '\\[x = 1  + 2\\]')
+  assert.equal(repairEscapedBreaks(String.raw`\begin{aligned}a&=1\n b&=2\end{aligned}\nNext`), '\\begin{aligned}a&=1  b&=2\\end{aligned}\nNext')
+  assert.equal(repairEscapedBreaks(String.raw`$x = 1\n+ 2$ then`), '$x = 1 + 2$ then')
+  assert.equal(repairEscapedBreaks(String.raw`Price $5\nand $10`), 'Price $5\nand $10')
+  // Diagram JSON inside a fence keeps its own escapes.
+  const fence = '```cly-visual\n{"label":"a\\nb"}\n```'
+  assert.equal(repairEscapedBreaks(fence + '\\nAfter'), fence + '\nAfter')
+})

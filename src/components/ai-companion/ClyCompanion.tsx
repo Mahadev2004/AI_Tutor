@@ -112,6 +112,8 @@ export function ClyCompanion({
   const inlinePanelRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const generation = useRef(0)
+  // Set in the same tick a load starts, so a page request in that render waits for it (state lags a render).
+  const loadingNow = useRef(false)
   const textAbort = useRef<AbortController | null>(null)
   const feedbackAbort = useRef<AbortController | null>(null)
   const feedbackInFlight = useRef(false)
@@ -161,7 +163,7 @@ export function ClyCompanion({
     const abort = new AbortController(); textAbort.current = abort
     dashboardInteracted.current = false; stickToBottom.current = !dashboard
     if (dashboard && bodyRef.current) bodyRef.current.scrollTop = 0
-    setLoading(true); setError(null); setPending(null); setSending(false); setFeedbackPending(null); setRetryingId(null)
+    setLoading(true); loadingNow.current = true; setError(null); setPending(null); setSending(false); setFeedbackPending(null); setRetryingId(null)
     if (dashboard) setData(null)
     try {
       const result = await api<ConversationResult>(conversationBase, { method: 'POST', body: dashboard ? { newChat } : { questionId, newChat, ...(resumeLastDoubt ? { resumeLastDoubt: true } : {}) }, signal: abort.signal })
@@ -171,7 +173,7 @@ export function ClyCompanion({
       if (!dashboard && (resumeLastDoubt || newChat)) resumedContext.current = context
       setData(result); progressCallback.current?.(result.progress)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
-    finally { if (generation.current === token) setLoading(false) }
+    finally { if (generation.current === token) { setLoading(false); loadingNow.current = false } }
   }, [questionId, mode, dashboard, conversationBase, resumeLastDoubtOnOpen])
 
   useEffect(() => {
@@ -180,12 +182,12 @@ export function ClyCompanion({
     resumedContext.current = null
     setTeachingOverrides({})
     dashboardInteracted.current = false
-    setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); setSending(false); setFeedbackPending(null); setRetryingId(null); setResuming(false)
+    setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); loadingNow.current = false; setSending(false); setFeedbackPending(null); setRetryingId(null); setResuming(false)
     return () => { ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort() }
   }, [questionId, mode])
   useEffect(() => {
     if (open && enabled && canLoad) void load()
-    if (!open || !enabled || !canLoad) { setTeachingOverrides({}); endVoice.current(); ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); feedbackInFlight.current = false; resumeInFlight.current = false; setLoading(false); setSending(false); setPending(null); setFeedbackPending(null); setRetryingId(null); setResuming(false); if (!canLoad) setData(null) }
+    if (!open || !enabled || !canLoad) { setTeachingOverrides({}); endVoice.current(); ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); feedbackInFlight.current = false; resumeInFlight.current = false; setLoading(false); loadingNow.current = false; setSending(false); setPending(null); setFeedbackPending(null); setRetryingId(null); setResuming(false); if (!canLoad) setData(null) }
   }, [open, enabled, canLoad, load])
   useEffect(() => {
     const previous = wasOpen.current; wasOpen.current = open
@@ -259,7 +261,7 @@ export function ClyCompanion({
   // The reply a page request produced, so "Try again" sends the same extra fields.
   const askExtra = useRef<{ messageId: string | null; extra: Record<string, unknown> } | null>(null)
   useEffect(() => {
-    if (!ask || askedId.current === ask.id || !data || busy || voiceBusy || voiceActive) return
+    if (!ask || askedId.current === ask.id || !data || busy || voiceBusy || voiceActive || loadingNow.current) return
     askedId.current = ask.id
     void send(ask.text, 'ask', undefined, ask.extra)
   })

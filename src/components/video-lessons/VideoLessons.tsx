@@ -21,6 +21,9 @@ const PRIMARY = 'inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py
 export const lessonMath = (text: string) => rawMath(text) === null ? text : text.replace(/\^\(([^()]*)\)/g, '^{$1}').replace(/\^(\d{2,})/g, '^{$1}')
 const watchedShare = (progress: LessonProgress, durationSec: number) => Math.min(1, progress.watchedSec / Math.max(1, durationSec))
 const askCly = (handle: ClyCompanionHandle, quote: string) => handle.askAboutSelection({ sourceField: 'REVIEW_EXPLANATION', startOffset: 0, endOffset: Math.min(quote.length, 600), quote: quote.slice(0, 600) })
+// A check as the learner sees it: the question, what they chose, and the options, so Cly can explain the actual mistake.
+const checkQuote = (label: string, item: LessonCheckpoint | EndCheckQuestion, result?: AnswerResult) =>
+  [`${label}: ${item.question}`, result ? `I answered ${result.response}; the right answer is ${result.answer}.` : null, ...(item.format === 'MCQ' ? item.options.map(option => `${option.key}. ${option.text}`) : [])].filter(Boolean).join('\n')
 
 export function VideoLessonLibrary({ profileId, onOpen }: { profileId: string; onOpen: (lessonId: string) => void }) {
   const [lessons, setLessons] = useState<VideoLessonSummary[] | null>(null)
@@ -224,7 +227,7 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
   const openCheck = lesson.checkpoints.find(item => item.id === openCheckId) ?? null
   const endUnlocked = lesson.endCheck.length > 0 && (endedThisVisit || progress.watchedSec >= lesson.source.durationSec - END_SLACK_SEC)
   const answeredChecks = lesson.checkpoints.filter(item => progress.answers[item.id]).length
-  const checkCardFor = (item: LessonCheckpoint, overlay: boolean) => <CheckCard key={item.id} overlay={overlay} item={item} label={`Quick check ${lesson.checkpoints.indexOf(item) + 1} of ${lesson.checkpoints.length}`} result={progress.answers[item.id]} onAnswer={response => answer(item.id, response)} onSkip={() => { setSkipped(current => new Set(current).add(item.id)); setOpenCheckId(null); if (timeRef.current < lesson.source.durationSec - 1) player.current?.playVideo() }} onContinue={() => { setOpenCheckId(null); if (timeRef.current < lesson.source.durationSec - 1) player.current?.playVideo() }} onWatchAgain={() => seek(item.sourceStartSec)} onAskCly={() => askCly(companion, `Quick check: ${item.question}`)} />
+  const checkCardFor = (item: LessonCheckpoint, overlay: boolean) => <CheckCard key={item.id} overlay={overlay} item={item} label={`Quick check ${lesson.checkpoints.indexOf(item) + 1} of ${lesson.checkpoints.length}`} result={progress.answers[item.id]} onAnswer={response => answer(item.id, response)} onSkip={() => { setSkipped(current => new Set(current).add(item.id)); setOpenCheckId(null); if (timeRef.current < lesson.source.durationSec - 1) player.current?.playVideo() }} onContinue={() => { setOpenCheckId(null); if (timeRef.current < lesson.source.durationSec - 1) player.current?.playVideo() }} onWatchAgain={() => seek(item.sourceStartSec)} onAskCly={() => askCly(companion, checkQuote('Quick check', item, progress.answers[item.id]))} />
   return <ClyTimeLinkContext.Provider value={playFrom}>
     <button type="button" className="cly-chip mb-4" onClick={onBack}><ArrowLeft size={15} />All video lessons</button>
     <header className="mb-4"><p className={EYEBROW}>{lesson.section} · {lesson.topic} · Video lesson</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{lesson.title}</h2><p className="mt-1 text-sm text-ink-2">{lesson.teacher ? `${lesson.teacher} · ` : ''}{lesson.source.channel} · {Math.max(1, Math.round(lesson.source.durationSec / 60))} min · <span className="font-medium text-indigo">{Math.min(99, Math.round(watchedShare(progress, lesson.source.durationSec) * 100))}% watched · {answeredChecks} of {lesson.checkpoints.length} checks</span></p></header>
@@ -247,7 +250,7 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
       </div>
       <aside className="min-w-0 space-y-4">
         <ChapterCard lesson={lesson} index={chapterIndex} time={time} progress={progress} onSeek={seek} onAsk={prompt => askCly(companion, prompt)} endUnlocked={endUnlocked} />
-        {endUnlocked ? <div ref={endCard}><EndCheck questions={lesson.endCheck} answers={progress.answers} onAnswer={answer} onWatchAgain={seek} onAskCly={question => askCly(companion, `End check: ${question.question}`)} onRecap={recap} /></div> : null}
+        {endUnlocked ? <div ref={endCard}><EndCheck questions={lesson.endCheck} answers={progress.answers} onAnswer={answer} onWatchAgain={seek} onAskCly={question => askCly(companion, checkQuote('End check', question, progress.answers[question.id]))} onRecap={recap} /></div> : null}
         <MyNotes lesson={lesson} progress={progress} shownNotes={shownNotes} onSeek={seek} onRecap={recap} onDelete={index => update(current => ({ ...current, moments: current.moments.filter((_, i) => i !== index) }))} />
       </aside>
     </div>

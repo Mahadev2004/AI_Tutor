@@ -149,9 +149,9 @@ const boardText = item => `[${formatClock(item.atSec)}] ${item.latex ? `$${item.
 function notesBlock(lesson, playheadSec, revealedIds) {
   const unsolvedIds = new Set((lesson.clyNotes ?? []).filter(note => note.kind === 'UNSOLVED').map(note => note.id))
   const revealed = new Set(revealedIds.filter(id => unsolvedIds.has(id)))
-  const nearest = (lesson.clyNotes ?? []).filter(note => note.atSec <= playheadSec).sort((a, b) => a.atSec - b.atSec).slice(-NOTES_IN_POSITION)
-  const errors = nearest.filter(note => note.kind === 'TEACHER_ERROR')
-  const unsolved = nearest.filter(note => note.kind === 'UNSOLVED')
+  const nearest = kind => (lesson.clyNotes ?? []).filter(note => note.kind === kind && note.atSec <= playheadSec).sort((a, b) => a.atSec - b.atSec).slice(-NOTES_IN_POSITION)
+  const errors = nearest('TEACHER_ERROR')
+  const unsolved = nearest('UNSOLVED')
   const lines = []
   if (errors.length) lines.push("TEACHER'S MISTAKES SO FAR (the video never corrects these; the learner is shown the correction on the page):",
     ...errors.map(note => `[${formatClock(note.atSec)}]${note.minor ? ' (a small slip)' : ''}: the video says "${clip(note.videoSays)}". Correct: ${clip(note.correct)}. Why: ${clip(note.why)}`))
@@ -183,7 +183,7 @@ export function buildLecture(lesson, { videoSec, openCheckId = null, revealedNot
     ...lesson.chapters.map((item, index) => `${index + 1}. ${formatClock(item.startSec)}-${formatClock(item.endSec)} ${item.title}: ${item.summary}`),
   ]
   const problems = lesson.problems.length ? ['PROBLEMS THE TEACHER POSES:', ...lesson.problems.map(problem =>
-    `${problem.id}: posed at ${formatClock(problem.posedAtSec)}${problem.solvedAtSec !== null ? `, worked out from ${formatClock(problem.solvedAtSec)}` : ', not worked out in the video'}. ${problem.statement} Answer: ${problem.answer}`)] : []
+    `${problem.id}: posed at ${formatClock(problem.posedAtSec)}${problem.solvedAtSec !== null ? `, worked out from ${formatClock(problem.solvedAtSec)}` : ', not worked out in the video'}. ${problem.statement}${problem.solvedAtSec !== null ? ` Answer: ${problem.answer}` : ''}`)] : []
   const parts = lesson.chapters.map((item, index) => {
     const last = index === lesson.chapters.length - 1
     const within = seconds => seconds >= item.startSec && (seconds < item.endSec || (last && seconds <= item.endSec))

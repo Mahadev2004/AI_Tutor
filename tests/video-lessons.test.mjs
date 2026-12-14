@@ -61,6 +61,9 @@ test('Cly reads the lecture and where the learner is, without spoiling an open c
   const note = lesson.clyNotes.find(item => item.kind === 'UNSOLVED')
   assert.ok(position.includes(note.question) && !position.includes(note.why))
   assert.ok(buildLecture(lesson, { videoSec: late, revealedNoteIds: [note.id] }).position.includes(note.why))
+  // A problem the video never works out keeps its answer out of the lecture until it is revealed.
+  const unsolved = lesson.problems.find(problem => problem.solvedAtSec === null)
+  assert.ok(unsolved && !material.includes(unsolved.answer))
   const check = lesson.checkpoints.find(item => item.format === 'MCQ')
   const open = buildLecture(lesson, { videoSec: check.atSec, openCheckId: check.id }).position
   assert.match(open, /OPEN QUICK CHECK/)
@@ -142,6 +145,12 @@ test('the video lessons API: library, lesson, marking, reveal, and a Cly turn th
   const recapTurn = await call(`/conversations/${conversation}/turns`, { cookie, body: { message: 'Recap this lesson for me.', clientTurnId: 'turn-r', videoSec: 300, recap: { watchedSec: 300, moments: [], answers: [{ id: check.id, response: check.format === 'MCQ' ? check.answer : check.answer }] } } })
   assert.equal(recapTurn.status, 200, JSON.stringify(recapTurn.data))
   assert.match(seen.at(-1).lecture.position, /PRESSED RECAP[\s\S]*Why does the power multiply\?/)
+  // Trying the recap again sends its record again, so the new reply still has it.
+  const recapReply = recapTurn.data.retryableMessageId
+  const retried = await call(`/conversations/${conversation}/retry`, { cookie, body: { messageId: recapReply, clientTurnId: 'retry-r', videoSec: 300, recap: { watchedSec: 300, moments: [], answers: [] } } })
+  assert.equal(retried.status, 200, JSON.stringify(retried.data))
+  assert.match(seen.at(-1).lecture.position, /PRESSED RECAP/)
+  assert.ok(!/"Recap this lesson for me\."/.test(seen.at(-1).lecture.position))
   assert.equal((await call(`/conversations/${conversation}/turns`, { cookie, body: { message: 'Recap', clientTurnId: 'turn-r2', recap: { watchedSec: 'all' } } })).status, 400)
 
   // A practice turn carries no lecture, whatever the page sends.

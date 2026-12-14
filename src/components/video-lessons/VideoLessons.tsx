@@ -122,6 +122,7 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
             setPlaying(event.data === 1)
             if (event.data === 2) update(current => ({ ...current, lastSec: timeRef.current }))
             if (event.data === 0) {
+              tick.current(lesson.source.durationSec)
               setEndedThisVisit(true)
               update(current => ({ ...current, lastSec: 0, watchedSec: lesson.source.durationSec }))
               setTimeout(() => endCard.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 100)
@@ -134,27 +135,30 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
     return () => { cancelled = true; player.current?.destroy(); player.current = null }
   }, [lesson, update])
 
+  // One playback step to `now`; the ended event runs it too, so a check at the very end still opens.
+  const tick = useRef<(now: number) => void>(() => {})
+  tick.current = now => {
+    if (!lesson) return
+    const previous = timeRef.current
+    timeRef.current = now; setTime(now)
+    // Only playing moves "watched" on; a jump ahead does not unlock the end check. Saved about once a second.
+    if (now >= previous && now - previous <= PLAYING_STEP_MAX_SEC && now >= progressRef.current.watchedSec + 1) update(current => ({ ...current, watchedSec: now, lastSec: now - current.lastSec >= 5 ? now : current.lastSec }))
+    const step = playingStep(lesson, previous, now, { answers: progressRef.current.answers, skipped, shownNotes })
+    if (step.check) {
+      player.current?.pauseVideo(); setOpenCheckId(step.check.id); setOpenNoteId(null)
+      setTimeout(() => checkCard.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50)
+    } else if (step.note) {
+      const note = step.note
+      setShownNotes(current => new Set(current).add(note.id)); setOpenNoteId(note.id)
+      if (notePauses(note)) player.current?.pauseVideo()
+    }
+  }
   // While playing, read the time four times a second: a quick check or a Cly note due in this step pauses or shows.
   useEffect(() => {
     if (!playing || !lesson) return
-    const timer = setInterval(() => {
-      const now = player.current?.getCurrentTime() ?? timeRef.current
-      const previous = timeRef.current
-      timeRef.current = now; setTime(now)
-      // Only playing moves "watched" on; a jump ahead does not unlock the end check.
-      if (now >= previous && now - previous <= PLAYING_STEP_MAX_SEC && now > progressRef.current.watchedSec) update(current => ({ ...current, watchedSec: now, lastSec: now - current.lastSec >= 5 ? now : current.lastSec }))
-      const step = playingStep(lesson, previous, now, { answers: progressRef.current.answers, skipped, shownNotes })
-      if (step.check) {
-        player.current?.pauseVideo(); setOpenCheckId(step.check.id); setOpenNoteId(null)
-        setTimeout(() => checkCard.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50)
-      } else if (step.note) {
-        const note = step.note
-        setShownNotes(current => new Set(current).add(note.id)); setOpenNoteId(note.id)
-        if (notePauses(note)) player.current?.pauseVideo()
-      }
-    }, 250)
+    const timer = setInterval(() => tick.current(player.current?.getCurrentTime() ?? timeRef.current), 250)
     return () => clearInterval(timer)
-  }, [playing, lesson, skipped, shownNotes, update])
+  }, [playing, lesson])
 
   // A minor slip's note closes itself after 12 seconds.
   const openNote = lesson?.clyNotes.find(note => note.id === openNoteId) ?? null
@@ -203,7 +207,7 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
   function saveMoment(event: FormEvent) {
     event.preventDefault()
     if (!moment) return
-    update(current => ({ ...current, moments: [...current.moments, { atSec: moment.atSec, note: moment.note.trim().slice(0, 300) }].sort((a, b) => a.atSec - b.atSec).slice(0, 100) }))
+    update(current => ({ ...current, moments: [...current.moments.slice(-99), { atSec: moment.atSec, note: moment.note.trim().slice(0, 300) }].sort((a, b) => a.atSec - b.atSec) }))
     setMoment(null)
   }
 
@@ -213,7 +217,7 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
   const openCheck = lesson.checkpoints.find(item => item.id === openCheckId) ?? null
   const endUnlocked = lesson.endCheck.length > 0 && (endedThisVisit || progress.watchedSec >= lesson.source.durationSec - END_SLACK_SEC)
   const answeredChecks = lesson.checkpoints.filter(item => progress.answers[item.id]).length
-  const checkCardFor = (item: LessonCheckpoint, overlay: boolean) => <CheckCard key={item.id} overlay={overlay} item={item} label={`Quick check ${lesson.checkpoints.indexOf(item) + 1} of ${lesson.checkpoints.length}`} result={progress.answers[item.id]} onAnswer={response => answer(item.id, response)} onSkip={() => { setSkipped(current => new Set(current).add(item.id)); setOpenCheckId(null); player.current?.playVideo() }} onContinue={() => { setOpenCheckId(null); player.current?.playVideo() }} onWatchAgain={() => seek(item.sourceStartSec)} onAskCly={() => askCly(companion, `Quick check: ${item.question}`)} />
+  const checkCardFor = (item: LessonCheckpoint, overlay: boolean) => <CheckCard key={item.id} overlay={overlay} item={item} label={`Quick check ${lesson.checkpoints.indexOf(item) + 1} of ${lesson.checkpoints.length}`} result={progress.answers[item.id]} onAnswer={response => answer(item.id, response)} onSkip={() => { setSkipped(current => new Set(current).add(item.id)); setOpenCheckId(null); if (timeRef.current < lesson.source.durationSec - 1) player.current?.playVideo() }} onContinue={() => { setOpenCheckId(null); if (timeRef.current < lesson.source.durationSec - 1) player.current?.playVideo() }} onWatchAgain={() => seek(item.sourceStartSec)} onAskCly={() => askCly(companion, `Quick check: ${item.question}`)} />
   return <ClyTimeLinkContext.Provider value={playFrom}>
     <button type="button" className="cly-chip mb-4" onClick={onBack}><ArrowLeft size={15} />All video lessons</button>
     <header className="mb-4"><p className={EYEBROW}>{lesson.section} · {lesson.topic} · Video lesson</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{lesson.title}</h2><p className="mt-1 text-sm text-ink-2">{lesson.teacher ? `${lesson.teacher} · ` : ''}{lesson.source.channel} · {Math.max(1, Math.round(lesson.source.durationSec / 60))} min · <span className="font-medium text-indigo">{Math.min(99, Math.round(watchedShare(progress, lesson.source.durationSec) * 100))}% watched · {answeredChecks} of {lesson.checkpoints.length} checks</span></p></header>

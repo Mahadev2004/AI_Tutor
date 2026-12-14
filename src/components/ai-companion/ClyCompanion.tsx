@@ -225,7 +225,8 @@ export function ClyCompanion({
 
   async function send(message: string, intent: 'ask' | 'summary' = 'ask', mode?: 'explain' | 'hint', extra?: Record<string, unknown>) {
     if (!data || busy || voiceBusy || !message.trim()) return
-    const attached = intent === 'ask' && !dashboard ? selection : null
+    // A page's own request (extra, e.g. a lesson Recap) is not about the learner's selection.
+    const attached = intent === 'ask' && !dashboard && !extra ? selection : null
     let content: string
     try { content = selectedQuestionMessage(message, attached) }
     catch (error) { setError(error instanceof Error ? error.message : 'Please shorten your message.'); return }
@@ -246,15 +247,19 @@ export function ClyCompanion({
       setData(current => current ? { ...current, ...result } : current)
       progressCallback.current?.(result.progress)
       setDraft(''); voice.clearTurns()
+      if (extra) askExtra.current = { messageId: result.retryableMessageId ?? null, extra }
       if (attached) setSelection(current => current === attached ? null : current)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
     finally { if (generation.current === token) { setSending(false); setPending(null) } }
   }
 
   // The page's one-off request (a lesson's Recap) is sent once its conversation has loaded.
+  // Waits out a voice session: a spoken turn could not carry the request's extra fields.
   const askedId = useRef<number | null>(null)
+  // The reply a page request produced, so "Try again" sends the same extra fields.
+  const askExtra = useRef<{ messageId: string | null; extra: Record<string, unknown> } | null>(null)
   useEffect(() => {
-    if (!ask || askedId.current === ask.id || !data || busy || voiceBusy) return
+    if (!ask || askedId.current === ask.id || !data || busy || voiceBusy || voiceActive) return
     askedId.current = ask.id
     void send(ask.text, 'ask', undefined, ask.extra)
   })
@@ -323,7 +328,7 @@ export function ClyCompanion({
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setRetryingId(messageId); setError(null); dashboardInteracted.current = true; stickToBottom.current = true
     try {
-      const result = await api<ConversationResult>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/retry`, { method: 'POST', body: { messageId, clientTurnId: newTurnId(), teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity() }, signal: abort.signal })
+      const result = await api<ConversationResult>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/retry`, { method: 'POST', body: { messageId, clientTurnId: newTurnId(), teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity(), ...(askExtra.current?.messageId === messageId ? askExtra.current.extra : {}) }, signal: abort.signal })
       if (generation.current !== token || abort.signal.aborted) return
       setData(result); voice.clearTurns(); learning.reload(); progressCallback.current?.(result.progress)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }

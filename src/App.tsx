@@ -87,7 +87,7 @@ function TestHost() {
     try { await api('/logout', { method: 'POST' }); await init() }
     catch (error) { setError(errorMessage(error)); setBusy(false) }
   }
-  const bankQuestions = useMemo(() => questions.filter(question => !banks.length || question.bankId === bankId), [questions, banks.length, bankId])
+  const bankQuestions = useMemo(() => questions.filter(question => question.bankId !== VIDEO_BANK && (!banks.length || question.bankId === bankId)), [questions, banks.length, bankId])
   const visibleQuestions = useMemo(() => bankQuestions.filter(question => !banks.length || section === 'ALL' || question.section === section), [bankQuestions, banks.length, section])
   useEffect(() => {
     setQuestionId(current => visibleQuestions.some(question => question.id === current) ? current : visibleQuestions[0]?.id ?? '')

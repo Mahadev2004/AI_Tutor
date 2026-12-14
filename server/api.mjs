@@ -178,6 +178,15 @@ export function createTutorApi({
     const lesson = videoLessons.get(lessonIdOf(question.id))
     return lesson ? { lesson, position, question: { ...question, lecture: buildLecture(lesson, { ...position, limitChars }) } } : null
   }
+  /** Adds a Recap's study record to the lecture position; only a video lesson takes one. */
+  function addRecap(video, body, messages) {
+    if (body.recap === undefined) return
+    if (!video) throw new AppError(400, 'INVALID_INPUT', 'A recap is only for a video lesson.')
+    let record
+    try { record = readRecap(body.recap) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
+    const asked = messages.filter(item => item.role === 'USER').map(item => item.contentMarkdown)
+    video.question.lecture.position += `\n\n${buildRecap(video.lesson, record, asked)}`
+  }
   async function handleVideoApi(req, res, url, session) {
     const method = req.method
     if (url.pathname === `${PREFIX}/video-lessons`) {
@@ -442,8 +451,10 @@ export function createTutorApi({
       return json(res, 200, store.setMessageFeedback(session.userId, value.id, messageId, body.rating))
     }
     if (match[2] === 'retry') {
-      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds'])
+      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds', 'recap'])
       const video = lessonLecture(question, body)
+      // A recap tried again carries its study record again; the exchange being replaced is not "asked".
+      addRecap(video, body, store.listMessages(session.userId, value.id).slice(0, -2))
       const messageId = string(body.messageId, 128, 'Message identifier')
       const clientTurnId = string(body.clientTurnId, 100, 'Retry identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid retry identifier.')
@@ -487,13 +498,7 @@ export function createTutorApi({
     if (match[2] === 'turns') {
       keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds', 'recap'])
       const video = lessonLecture(question, body)
-      if (body.recap !== undefined) {
-        if (!video) throw new AppError(400, 'INVALID_INPUT', 'A recap is only for a video lesson.')
-        let record
-        try { record = readRecap(body.recap) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
-        const asked = store.listMessages(session.userId, value.id).filter(item => item.role === 'USER').map(item => item.contentMarkdown)
-        video.question.lecture.position += `\n\n${buildRecap(video.lesson, record, asked)}`
-      }
+      addRecap(video, body, store.listMessages(session.userId, value.id))
       const message = string(body.message, 2000, 'Message')
       const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')

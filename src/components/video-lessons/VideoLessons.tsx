@@ -110,13 +110,20 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
     let cancelled = false
     const start = progressRef.current.lastSec < lesson.source.durationSec - 15 ? progressRef.current.lastSec : 0
     timeRef.current = start; setTime(start)
-    const element = document.createElement('div')
+    // Our own iframe: the site sends Referrer-Policy: no-referrer, and YouTube refuses an embed
+    // with no Referer (error 153), so this one frame sends the site's origin.
+    const element = document.createElement('iframe')
+    const vars = new URLSearchParams({ enablejsapi: '1', origin: window.location.origin, start: String(Math.floor(start)), rel: '0', playsinline: '1', modestbranding: '1' })
+    element.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(lesson.source.youtubeId)}?${vars}`
+    element.referrerPolicy = 'strict-origin-when-cross-origin'
+    element.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
+    element.allowFullscreen = true
+    element.title = lesson.source.title
+    element.className = 'size-full border-0'
     host.current.replaceChildren(element)
     loadYouTube().then(YT => {
       if (cancelled) return
       player.current = new YT.Player(element, {
-        host: 'https://www.youtube-nocookie.com', videoId: lesson.source.youtubeId, width: '100%', height: '100%',
-        playerVars: { start: Math.floor(start), rel: 0, playsinline: 1, modestbranding: 1 },
         events: {
           onStateChange: (event: { data: number }) => {
             setPlaying(event.data === 1)

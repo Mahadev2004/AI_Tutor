@@ -251,7 +251,7 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
       <aside className="min-w-0 space-y-4">
         <ChapterCard lesson={lesson} index={chapterIndex} time={time} progress={progress} onSeek={seek} onAsk={prompt => askCly(companion, prompt)} endUnlocked={endUnlocked} />
         {endUnlocked ? <div ref={endCard}><EndCheck questions={lesson.endCheck} answers={progress.answers} onAnswer={answer} onWatchAgain={seek} onAskCly={question => askCly(companion, checkQuote('End check', question, progress.answers[question.id]))} onRecap={recap} /></div> : null}
-        <MyNotes lesson={lesson} progress={progress} shownNotes={shownNotes} onSeek={seek} onRecap={recap} onDelete={index => update(current => ({ ...current, moments: current.moments.filter((_, i) => i !== index) }))} />
+        <MyNotes lesson={lesson} progress={progress} shownNotes={shownNotes} onSeek={seek} onOpenNote={setOpenNoteId} onRecap={recap} onDelete={index => update(current => ({ ...current, moments: current.moments.filter((_, i) => i !== index) }))} />
       </aside>
     </div>
     <ClyCompanion key={`${profileId}:${questionId}`} handle={companion} questionId={questionId} questionLabel="This lesson" turnContext={turnContext} ask={ask} onVoiceActive={onVoiceActive} resumeLastDoubtOnOpen={resumeLastDoubtOnOpen} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} defaultTeachingStyle={health?.teachingStyle} teachingStyles={health?.teachingStyles} onProgress={onProgress} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
@@ -356,15 +356,15 @@ function EndCheck({ questions, answers, onAnswer, onWatchAgain, onAskCly, onReca
   </section>
 }
 
-function MyNotes({ lesson, progress, shownNotes, onSeek, onDelete, onRecap }: { lesson: VideoLesson; progress: LessonProgress; shownNotes: ReadonlySet<string>; onSeek: (seconds: number) => void; onDelete: (index: number) => void; onRecap: () => void }) {
+function MyNotes({ lesson, progress, shownNotes, onSeek, onOpenNote, onDelete, onRecap }: { lesson: VideoLesson; progress: LessonProgress; shownNotes: ReadonlySet<string>; onSeek: (seconds: number) => void; onOpenNote: (noteId: string) => void; onDelete: (index: number) => void; onRecap: () => void }) {
   const entries = useMemo(() => [
     ...progress.moments.map((item, index) => ({ at: item.atSec, key: `m${index}`, label: item.note || 'Saved moment', detail: null as string | null, index })),
     ...lesson.checkpoints.filter(item => progress.answers[item.id]).map(item => ({ at: item.atSec, key: item.id, label: `${progress.answers[item.id]!.correct ? '✓' : '✗'} ${item.question}`, detail: progress.answers[item.id]!.explanation as string | null, index: -1 })),
-    ...lesson.clyNotes.filter(note => shownNotes.has(note.id)).map(note => ({ at: note.atSec, key: note.id, label: note.kind === 'TEACHER_ERROR' ? `Cly: correct is ${note.correct}` : `Cly: ${note.question}`, detail: null, index: -1 })),
+    ...lesson.clyNotes.filter(note => shownNotes.has(note.id)).map(note => ({ at: note.atSec, key: note.id, label: note.kind === 'TEACHER_ERROR' ? `Cly: correct is ${note.correct}` : `Cly: ${note.question}`, detail: null, index: -1, noteId: note.id })),
   ].sort((a, b) => a.at - b.at), [lesson, progress, shownNotes])
   return <section aria-label="My notes" className={CARD}>
     <p className={EYEBROW}>My notes</p>
-    {entries.length ? <ul className="mt-2 space-y-1.5">{entries.map(entry => <li key={entry.key} className="flex gap-2 text-[13px] leading-5"><button type="button" onClick={() => onSeek(entry.at)} aria-label={`Play from ${formatClock(entry.at)}`} className="h-fit shrink-0 rounded-full bg-indigo-tint px-2 py-0.5 text-[11px] font-semibold tabular-nums text-indigo">{formatClock(entry.at)}</button><div className="min-w-0 flex-1"><ClyMarkdown content={entry.label} />{entry.detail ? <details className="text-xs text-ink-2"><summary className="cursor-pointer text-ink-muted">Explanation</summary><ClyMarkdown content={entry.detail} /></details> : null}</div>{entry.index >= 0 ? <button type="button" className="cly-icon-button size-6" onClick={() => onDelete(entry.index)} aria-label="Delete this saved moment"><X size={13} /></button> : null}</li>)}</ul>
+    {entries.length ? <ul className="mt-2 space-y-1.5">{entries.map(entry => <li key={entry.key} className="flex gap-2 text-[13px] leading-5"><button type="button" onClick={() => 'noteId' in entry && entry.noteId ? onOpenNote(entry.noteId) : onSeek(entry.at)} aria-label={'noteId' in entry && entry.noteId ? `Open Cly's note at ${formatClock(entry.at)}` : `Play from ${formatClock(entry.at)}`} className="h-fit shrink-0 rounded-full bg-indigo-tint px-2 py-0.5 text-[11px] font-semibold tabular-nums text-indigo">{formatClock(entry.at)}</button><div className="min-w-0 flex-1"><ClyMarkdown content={entry.label} />{entry.detail ? <details className="text-xs text-ink-2"><summary className="cursor-pointer text-ink-muted">Explanation</summary><ClyMarkdown content={entry.detail} /></details> : null}</div>{entry.index >= 0 ? <button type="button" className="cly-icon-button size-6" onClick={() => onDelete(entry.index)} aria-label="Delete this saved moment"><X size={13} /></button> : null}</li>)}</ul>
       : <p className="mt-2 text-[13px] leading-5 text-ink-2">Saved moments, answered checks and Cly’s notes appear here.</p>}
     <button type="button" className="cly-chip mt-3" onClick={onRecap}>Recap with Cly</button>
   </section>

@@ -14,6 +14,7 @@ import { latestExplanationFeedback } from './personalization.mjs'
 import { usageDay, usageSection } from './cost.mjs'
 import { diagramIn, rememberDiagram, withCachedVisual } from './visual-cache.mjs'
 import { questionFingerprint } from './reviewed-visuals.mjs'
+import { buildLecture, buildVideoLessons, gradeAnswer, LECTURE_VOICE_LIMIT_CHARS, lessonIdOf, lessonQuestion, loadDemoVideoLessons, normaliseCitations, readLessonPosition, revealNote, toClientLesson } from './video-lessons.mjs'
 
 export const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
@@ -91,7 +92,7 @@ function loopback(address) { return address === '::1' || address === '127.0.0.1'
  */
 export function createTutorApi({
   config, store, textProvider = generateText, liveFactory = attachLiveSession,
-  curriculum: suppliedCurriculum, voiceTickets, sourceResponse,
+  curriculum: suppliedCurriculum, voiceTickets, sourceResponse, videoLessons: suppliedVideoLessons,
 } = {}) {
   const keyMissingMessage = config?.publicReview
     ? 'Cly’s live voice connection is not configured yet. The review site owner needs to enable it.'
@@ -102,6 +103,8 @@ export function createTutorApi({
   const rates = new Map()
   const curriculum = suppliedCurriculum || (config.mode === 'demo' ? loadDemoCurriculum(config.root) : { questions: [], banks: [], sources: new Map() })
   const demoQuestions = curriculum.questions
+  // Video lessons are a local and review-site test feature; site mode has none.
+  const videoLessons = config.mode !== 'demo' ? buildVideoLessons([]) : suppliedVideoLessons || loadDemoVideoLessons(config.root)
   const seededDemoUsers = new Set()
   function seedDemoUser(userId) {
     if (config.mode !== 'demo' || seededDemoUsers.has(userId)) return
@@ -167,6 +170,40 @@ export function createTutorApi({
       if (question.cachedVisual) { if (diagramIn(answer)) store.countCachedVisualUse?.(questionFingerprint(question)) }
       else rememberDiagram(store, question, message, diagramIn(answer), effectiveMode(question, requestedMode))
     } catch {}
+  }
+  /** The lesson and Cly's lecture for a video-lesson conversation; null for any other question. */
+  function lessonLecture(question, body, limitChars) {
+    let position
+    try { position = readLessonPosition(body) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
+    const lesson = videoLessons.get(lessonIdOf(question.id))
+    return lesson ? { lesson, position, question: { ...question, lecture: buildLecture(lesson, { ...position, limitChars }) } } : null
+  }
+  async function handleVideoApi(req, res, url, session) {
+    const method = req.method
+    if (url.pathname === `${PREFIX}/video-lessons`) {
+      if (method !== 'GET') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+      return json(res, 200, { lessons: videoLessons.list() })
+    }
+    const match = /^\/video-lessons\/(yt-[A-Za-z0-9_-]{11})(?:\/(answers|notes\/(n\d{1,4})\/reveal))?$/.exec(url.pathname.slice(PREFIX.length))
+    const lesson = match && videoLessons.get(match[1])
+    if (!lesson) throw new AppError(404, 'NOT_FOUND', 'This video lesson is not available.')
+    if (method === 'GET' && !match[2]) {
+      const question = store.saveQuestion(session.userId, lessonQuestion(lesson))
+      return json(res, 200, { lesson: toClientLesson(lesson), questionId: question.id })
+    }
+    if (method !== 'POST' || !match[2]) throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+    const body = await readJson(req)
+    rate(`lesson:${session.userId}`, 60)
+    if (match[2] === 'answers') {
+      keys(body, ['questionId', 'format', 'choice', 'value'])
+      const result = gradeAnswer(lesson, string(body.questionId, 16, 'Question'), body)
+      if (!result) throw new AppError(400, 'INVALID_ANSWER', 'Choose an option or type a number.')
+      return json(res, 200, result)
+    }
+    keys(body, [])
+    const revealed = revealNote(lesson, match[3])
+    if (!revealed) throw new AppError(404, 'NOT_FOUND', 'This note has no answer to show.')
+    return json(res, 200, revealed)
   }
   const countUsage = userId => tokens => { try { if (config.dailyTokens && typeof store.addDailyTokens === 'function') store.addDailyTokens(userId, usageDay(), tokens) } catch {} }
   function dashboardAccess(session) {
@@ -341,6 +378,7 @@ export function createTutorApi({
       return json(res, 200, { profile })
     }
     if (path === '/dashboard' || path.startsWith('/dashboard/')) return handleDashboardApi(req, res, url, session)
+    if (path === '/video-lessons' || path.startsWith('/video-lessons/')) return handleVideoApi(req, res, url, session)
     if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion), banks: curriculum.banks })
     if (method === 'GET' && (path === '/conversations' || path === '/usage')) {
       if (url.searchParams.getAll('questionId').length !== 1 || [...url.searchParams.keys()].some(key => key !== 'questionId')) throw new AppError(400, 'INVALID_INPUT', 'Choose the current question.')
@@ -404,7 +442,8 @@ export function createTutorApi({
       return json(res, 200, store.setMessageFeedback(session.userId, value.id, messageId, body.rating))
     }
     if (match[2] === 'retry') {
-      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds'])
+      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds'])
+      const video = lessonLecture(question, body)
       const messageId = string(body.messageId, 128, 'Message identifier')
       const clientTurnId = string(body.clientTurnId, 100, 'Retry identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid retry identifier.')
@@ -432,9 +471,11 @@ export function createTutorApi({
         const originalHistory = store.listMessages(session.userId, value.id)
         const history = originalHistory.slice(0, -2).filter(item => target.mode !== 'hint' || item.hintOnly)
         const explanationFeedback = latestExplanationFeedback(originalHistory, { hint: effectiveMode(question, target.mode) === 'hint' })
-        const shared = withCachedVisual(store, question, effectiveMode(question, target.mode))
-        const answer = await textProvider(config, { question: shared, message: target.message, history, mode: target.mode, language: selectedLanguage, teachingStyle: style, learnerProfile, explanationFeedback, signal: controller.signal, onUsage: countUsage(session.userId) })
-        reuseDiagram(shared, target.message, answer, target.mode)
+        // A lesson's diagrams are not kept for reuse: one lesson spans many problems.
+        const shared = video ? video.question : withCachedVisual(store, question, effectiveMode(question, target.mode))
+        const reply = await textProvider(config, { question: shared, message: target.message, history, mode: target.mode, language: selectedLanguage, teachingStyle: style, learnerProfile, explanationFeedback, signal: controller.signal, onUsage: countUsage(session.userId) })
+        const answer = video ? normaliseCitations(reply, video.lesson) : reply
+        if (!video) reuseDiagram(shared, target.message, answer, target.mode)
         if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
         return json(res, 200, view(session.userId, value))
@@ -444,7 +485,8 @@ export function createTutorApi({
       }
     }
     if (match[2] === 'turns') {
-      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds'])
+      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds'])
+      const video = lessonLecture(question, body)
       const message = string(body.message, 2000, 'Message')
       const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
@@ -464,12 +506,13 @@ export function createTutorApi({
       const onClose = () => { if (!res.writableEnded) controller.abort() }
       res.on('close', onClose)
       try {
-        const shared = summary ? question : withCachedVisual(store, question, effectiveMode(question, requestedMode))
-        const answer = summary ? progressReply(store.getProgress(session.userId), selectedLanguage, message) : await textProvider(config, {
+        const shared = summary ? question : video ? video.question : withCachedVisual(store, question, effectiveMode(question, requestedMode))
+        const reply = summary ? progressReply(store.getProgress(session.userId), selectedLanguage, message) : await textProvider(config, {
           question: shared, message, history: store.listMessages(session.userId, value.id),
           mode: requestedMode, language: selectedLanguage, teachingStyle: style, learnerProfile, signal: controller.signal, onUsage: countUsage(session.userId),
         })
-        if (!summary) reuseDiagram(shared, message, answer, requestedMode)
+        const answer = video && !summary ? normaliseCitations(reply, video.lesson) : reply
+        if (!summary && !video) reuseDiagram(shared, message, answer, requestedMode)
         if (controller.signal.aborted) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT', hintOnly: effectiveMode(question, requestedMode) === 'hint' })
         return json(res, 200, view(session.userId, value))
@@ -479,8 +522,10 @@ export function createTutorApi({
       }
     }
     if (match[2] === 'voice-ticket') {
-      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds'])
+      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds'])
       const selectedMode = mode(body.mode)
+      // A voice session hears the lesson position from when it starts.
+      const lessonPosition = lessonLecture(question, body)?.position
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
       const { selectedLanguage, style, voice } = resolvePreferences(body, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, body.activeSeconds).style })
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
@@ -490,7 +535,7 @@ export function createTutorApi({
       const now = Date.now()
       // Issuing replaces unused tickets for this session; a repeated button press cannot grow memory.
       const ticket = randomBytes(32).toString('base64url')
-      tickets.issue(ticket, { sessionHash: sessionHash(session.token), userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style, preferenceInputs: preferenceInputs(body) }, { now })
+      tickets.issue(ticket, { sessionHash: sessionHash(session.token), userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style, preferenceInputs: preferenceInputs(body), lessonPosition }, { now })
       return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
     }
     throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
@@ -526,10 +571,11 @@ export function createTutorApi({
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
       settings = resolvePreferences(item.preferenceInputs || {}, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, item.preferenceInputs?.activeSeconds).style })
       const messages = store.listMessages(session.userId, item.conversationId)
+      const video = item.lessonPosition ? lessonLecture(question, item.lessonPosition, LECTURE_VOICE_LIMIT_CHARS) : null
       liveContext = {
-        systemInstruction: buildTutorInstruction(question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }),
-        visualQuestion: effectiveMode(question, item.mode) === 'hint' ? { ...question, mode: 'hint' } : withCachedVisual(store, question, item.mode),
-        onVisual: (visual, request) => rememberDiagram(store, question, request, visual, effectiveMode(question, item.mode)),
+        systemInstruction: buildTutorInstruction(video ? video.question : question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }),
+        visualQuestion: effectiveMode(question, item.mode) === 'hint' ? { ...question, mode: 'hint' } : video ? question : withCachedVisual(store, question, item.mode),
+        onVisual: (visual, request) => { if (!video) rememberDiagram(store, question, request, visual, effectiveMode(question, item.mode)) },
         ...(item.preferenceInputs?.teachingStyle === undefined ? {
           initialActiveSeconds: item.preferenceInputs?.activeSeconds,
           getTeachingTone: seconds => resolveQuestionTone(store, session.userId, question.id, seconds).style,

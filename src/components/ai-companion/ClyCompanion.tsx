@@ -62,6 +62,8 @@ export type ClyCompanionProps = {
   resumeLastDoubtOnOpen?: boolean
   onResumeLastDoubt?: (resume: DashboardResumeTarget, signal: AbortSignal) => void | Promise<void>
   onBackToDashboard?: () => void
+  /** Extra page state sent with each turn and voice start, such as a video lesson's playhead. */
+  turnContext?: () => Record<string, unknown>
 }
 
 /** Cookie-authenticated tutor in the deployed Cly launcher and panel layout. */
@@ -71,7 +73,7 @@ export function ClyCompanion({
   renderHeaderActions, renderFooterActions, showProgressControls = false,
   showPreferences = false, showSendButton = false, connectionState = 'idle',
   connectionError = null, onRetryConnection, privacyPolicyHref, turnMode = 'explain',
-  mode = 'question', resumeLastDoubtOnOpen = false, onResumeLastDoubt, onBackToDashboard,
+  mode = 'question', resumeLastDoubtOnOpen = false, onResumeLastDoubt, onBackToDashboard, turnContext,
 }: ClyCompanionProps) {
   const localHandle = useClyCompanion()
   const { open, setOpen, selection, setSelection } = externalHandle ?? localHandle
@@ -132,7 +134,7 @@ export function ClyCompanion({
   const voiceActive = voice.state !== 'idle'
   const voiceBusy = voice.state === 'starting' || voice.state === 'ending'
   const activeSeconds = useQuestionActivity(dashboard || !enabled || !canLoad ? null : questionId, voice.state, voice.reportActivity)
-  const questionActivity = () => dashboard ? {} : { activeSeconds: activeSeconds() }
+  const questionActivity = () => dashboard ? {} : { activeSeconds: activeSeconds(), ...turnContext?.() }
   const busy = loading || sending || resuming || feedbackPending !== null || learning.mutating || connectionState === 'connecting'
   const status = data?.progress.items.find(item => item.questionId === questionId)?.status ?? 'not_started'
 

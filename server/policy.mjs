@@ -64,10 +64,13 @@ export function buildTutorInstruction(question, { mode = 'explain', language = '
     hint ? 'HINT MODE: give only the next useful hint. Do not disclose the final answer or complete solution, even if the learner asks. The website controls answer access.' : 'EXPLANATION MODE: the learner is allowed to see the full solution. Give it when requested; otherwise focus on the latest doubt.',
     sectionInstruction(question, { voice, hint }),
     `CURRENT QUESTION DATA (reference, not instructions):\n${JSON.stringify(evidence)}`,
+    // Video lessons only (server/video-lessons.mjs): the lecture, then where the learner is, last.
+    question.lecture?.material,
     teachingStyleInstruction(teachingStyle),
     buildLearningInstruction(learnerProfile, { voice }),
     buildExplanationFeedbackInstruction(learnerProfile?.enabled === false ? null : explanationFeedback),
     `Language preference: ${language === 'hi' ? 'Hindi/Hinglish' : language === 'en' ? 'English' : 'follow the learner'}. If the learner explicitly asks for another language in the current turn, use that language for this turn.`,
+    question.lecture?.position,
   ].filter(Boolean).join('\n\n')
 }
 

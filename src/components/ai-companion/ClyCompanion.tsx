@@ -62,6 +62,12 @@ export type ClyCompanionProps = {
   resumeLastDoubtOnOpen?: boolean
   onResumeLastDoubt?: (resume: DashboardResumeTarget, signal: AbortSignal) => void | Promise<void>
   onBackToDashboard?: () => void
+  /** Extra page state sent with each turn and voice start, such as a video lesson's playhead. */
+  turnContext?: () => Record<string, unknown>
+  /** A message the page asks Cly once per id (e.g. a lesson's Recap button), with extra request fields. */
+  ask?: { id: number; text: string; extra?: Record<string, unknown> } | null
+  /** Told when a voice session starts and ends, so a page can pause its video. */
+  onVoiceActive?: (active: boolean) => void
 }
 
 /** Cookie-authenticated tutor in the deployed Cly launcher and panel layout. */
@@ -71,7 +77,7 @@ export function ClyCompanion({
   renderHeaderActions, renderFooterActions, showProgressControls = false,
   showPreferences = false, showSendButton = false, connectionState = 'idle',
   connectionError = null, onRetryConnection, privacyPolicyHref, turnMode = 'explain',
-  mode = 'question', resumeLastDoubtOnOpen = false, onResumeLastDoubt, onBackToDashboard,
+  mode = 'question', resumeLastDoubtOnOpen = false, onResumeLastDoubt, onBackToDashboard, turnContext, ask, onVoiceActive,
 }: ClyCompanionProps) {
   const localHandle = useClyCompanion()
   const { open, setOpen, selection, setSelection } = externalHandle ?? localHandle
@@ -106,6 +112,8 @@ export function ClyCompanion({
   const inlinePanelRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const generation = useRef(0)
+  // Set in the same tick a load starts, so a page request in that render waits for it (state lags a render).
+  const loadingNow = useRef(false)
   const textAbort = useRef<AbortController | null>(null)
   const feedbackAbort = useRef<AbortController | null>(null)
   const feedbackInFlight = useRef(false)
@@ -132,7 +140,7 @@ export function ClyCompanion({
   const voiceActive = voice.state !== 'idle'
   const voiceBusy = voice.state === 'starting' || voice.state === 'ending'
   const activeSeconds = useQuestionActivity(dashboard || !enabled || !canLoad ? null : questionId, voice.state, voice.reportActivity)
-  const questionActivity = () => dashboard ? {} : { activeSeconds: activeSeconds() }
+  const questionActivity = () => dashboard ? {} : { activeSeconds: activeSeconds(), ...turnContext?.() }
   const busy = loading || sending || resuming || feedbackPending !== null || learning.mutating || connectionState === 'connecting'
   const status = data?.progress.items.find(item => item.questionId === questionId)?.status ?? 'not_started'
 
@@ -155,7 +163,7 @@ export function ClyCompanion({
     const abort = new AbortController(); textAbort.current = abort
     dashboardInteracted.current = false; stickToBottom.current = !dashboard
     if (dashboard && bodyRef.current) bodyRef.current.scrollTop = 0
-    setLoading(true); setError(null); setPending(null); setSending(false); setFeedbackPending(null); setRetryingId(null)
+    setLoading(true); loadingNow.current = true; setError(null); setPending(null); setSending(false); setFeedbackPending(null); setRetryingId(null)
     if (dashboard) setData(null)
     try {
       const result = await api<ConversationResult>(conversationBase, { method: 'POST', body: dashboard ? { newChat } : { questionId, newChat, ...(resumeLastDoubt ? { resumeLastDoubt: true } : {}) }, signal: abort.signal })
@@ -165,7 +173,7 @@ export function ClyCompanion({
       if (!dashboard && (resumeLastDoubt || newChat)) resumedContext.current = context
       setData(result); progressCallback.current?.(result.progress)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
-    finally { if (generation.current === token) setLoading(false) }
+    finally { if (generation.current === token) { setLoading(false); loadingNow.current = false } }
   }, [questionId, mode, dashboard, conversationBase, resumeLastDoubtOnOpen])
 
   useEffect(() => {
@@ -174,12 +182,12 @@ export function ClyCompanion({
     resumedContext.current = null
     setTeachingOverrides({})
     dashboardInteracted.current = false
-    setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); setSending(false); setFeedbackPending(null); setRetryingId(null); setResuming(false)
+    setData(null); setDraft(''); setError(null); setPending(null); setLoading(false); loadingNow.current = false; setSending(false); setFeedbackPending(null); setRetryingId(null); setResuming(false)
     return () => { ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort() }
   }, [questionId, mode])
   useEffect(() => {
     if (open && enabled && canLoad) void load()
-    if (!open || !enabled || !canLoad) { setTeachingOverrides({}); endVoice.current(); ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); feedbackInFlight.current = false; resumeInFlight.current = false; setLoading(false); setSending(false); setPending(null); setFeedbackPending(null); setRetryingId(null); setResuming(false); if (!canLoad) setData(null) }
+    if (!open || !enabled || !canLoad) { setTeachingOverrides({}); endVoice.current(); ++generation.current; textAbort.current?.abort(); feedbackAbort.current?.abort(); feedbackInFlight.current = false; resumeInFlight.current = false; setLoading(false); loadingNow.current = false; setSending(false); setPending(null); setFeedbackPending(null); setRetryingId(null); setResuming(false); if (!canLoad) setData(null) }
   }, [open, enabled, canLoad, load])
   useEffect(() => {
     const previous = wasOpen.current; wasOpen.current = open
@@ -217,9 +225,10 @@ export function ClyCompanion({
     return () => { observer.disconnect(); viewport.removeEventListener('scroll', onScroll) }
   }, [open, docked, dashboard])
 
-  async function send(message: string, intent: 'ask' | 'summary' = 'ask', mode?: 'explain' | 'hint') {
+  async function send(message: string, intent: 'ask' | 'summary' = 'ask', mode?: 'explain' | 'hint', extra?: Record<string, unknown>) {
     if (!data || busy || voiceBusy || !message.trim()) return
-    const attached = intent === 'ask' && !dashboard ? selection : null
+    // A page's own request (extra, e.g. a lesson Recap) is not about the learner's selection.
+    const attached = intent === 'ask' && !dashboard && !extra ? selection : null
     let content: string
     try { content = selectedQuestionMessage(message, attached) }
     catch (error) { setError(error instanceof Error ? error.message : 'Please shorten your message.'); return }
@@ -235,15 +244,28 @@ export function ClyCompanion({
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setPending(content)
     try {
-      const result = await api<Pick<ConversationResult, 'messages' | 'progress' | 'retryableMessageId' | 'overview'>>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity(), ...(mode && !dashboard ? { mode } : {}) }, signal: abort.signal })
+      const result = await api<Pick<ConversationResult, 'messages' | 'progress' | 'retryableMessageId' | 'overview'>>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity(), ...extra, ...(mode && !dashboard ? { mode } : {}) }, signal: abort.signal })
       if (generation.current !== token) return
       setData(current => current ? { ...current, ...result } : current)
       progressCallback.current?.(result.progress)
       setDraft(''); voice.clearTurns()
+      if (extra) askExtra.current = { messageId: result.retryableMessageId ?? null, extra }
       if (attached) setSelection(current => current === attached ? null : current)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
     finally { if (generation.current === token) { setSending(false); setPending(null) } }
   }
+
+  // The page's one-off request (a lesson's Recap) is sent once its conversation has loaded.
+  // Waits out a voice session: a spoken turn could not carry the request's extra fields.
+  const askedId = useRef<number | null>(null)
+  // The reply a page request produced, so "Try again" sends the same extra fields.
+  const askExtra = useRef<{ messageId: string | null; extra: Record<string, unknown> } | null>(null)
+  useEffect(() => {
+    if (!ask || askedId.current === ask.id || !data || busy || voiceBusy || voiceActive || loadingNow.current) return
+    askedId.current = ask.id
+    void send(ask.text, 'ask', undefined, ask.extra)
+  })
+  useEffect(() => { onVoiceActive?.(voiceActive) }, [voiceActive, onVoiceActive])
 
   async function restoreConversation(id: string, signal: AbortSignal): Promise<boolean> {
     if (!canLoad || busy || voiceActive || signal.aborted) return false
@@ -308,7 +330,7 @@ export function ClyCompanion({
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setRetryingId(messageId); setError(null); dashboardInteracted.current = true; stickToBottom.current = true
     try {
-      const result = await api<ConversationResult>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/retry`, { method: 'POST', body: { messageId, clientTurnId: newTurnId(), teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity() }, signal: abort.signal })
+      const result = await api<ConversationResult>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/retry`, { method: 'POST', body: { messageId, clientTurnId: newTurnId(), teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity(), ...(askExtra.current?.messageId === messageId ? askExtra.current.extra : {}) }, signal: abort.signal })
       if (generation.current !== token || abort.signal.aborted) return
       setData(result); voice.clearTurns(); learning.reload(); progressCallback.current?.(result.progress)
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }

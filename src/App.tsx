@@ -5,12 +5,16 @@ import { ClyCompanion, useClyCompanion } from '@/components/ai-companion/ClyComp
 import { ClyMarkdown } from '@/components/ai-companion/ClyMarkdown'
 import { CLY_HIGHLIGHT_EVENT, type ClyHighlight } from '@/components/ai-companion/ClyVisual'
 import { ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-panel'
+import { VideoLessonLibrary, VideoLessonPage } from '@/components/video-lessons/VideoLessons'
+
+type View = 'dashboard' | 'practice' | 'lessons'
+const VIDEO_BANK = 'video-lessons'
 
 /** A test host around the production Cly component, not a replacement website UI. */
 function TestHost() {
-  const [view, setView] = useState<'dashboard' | 'practice'>(() => {
+  const [view, setView] = useState<View>(() => {
     const params = new URLSearchParams(window.location.search)
-    if (params.get('view') === 'dashboard' || params.get('view') === 'practice') return params.get('view') as 'dashboard' | 'practice'
+    if (params.get('view') === 'dashboard' || params.get('view') === 'practice' || params.get('view') === 'lessons') return params.get('view') as View
     return params.get('preview') === 'site' || params.get('controls') === 'test' || params.has('bank') || params.has('section') ? 'practice' : 'dashboard'
   })
   const [showTestingControls, setShowTestingControls] = useState(() => {
@@ -27,6 +31,7 @@ function TestHost() {
     return value === 'QA' || value === 'VARC' || value === 'DILR' ? value : 'ALL'
   })
   const [questionId, setQuestionId] = useState('')
+  const [lessonId, setLessonId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('lesson'))
   const [resumeQuestionId, setResumeQuestionId] = useState<string | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -35,7 +40,7 @@ function TestHost() {
   const [highlight, setHighlight] = useState<ClyHighlight | null>(null)
   const revision = useRef(0)
   const resumeRevision = useRef(0)
-  const pendingOpen = useRef<'dashboard' | { questionId: string } | null>(null)
+  const pendingOpen = useRef<'dashboard' | { questionId: string } | { lessonId: string } | null>(null)
   const panel = useClyPanel()
   const companion = useClyCompanion()
   const init = useCallback(async () => {
@@ -82,14 +87,14 @@ function TestHost() {
     try { await api('/logout', { method: 'POST' }); await init() }
     catch (error) { setError(errorMessage(error)); setBusy(false) }
   }
-  const bankQuestions = useMemo(() => questions.filter(question => !banks.length || question.bankId === bankId), [questions, banks.length, bankId])
+  const bankQuestions = useMemo(() => questions.filter(question => question.bankId !== VIDEO_BANK && (!banks.length || question.bankId === bankId)), [questions, banks.length, bankId])
   const visibleQuestions = useMemo(() => bankQuestions.filter(question => !banks.length || section === 'ALL' || question.section === section), [bankQuestions, banks.length, section])
   useEffect(() => {
     setQuestionId(current => visibleQuestions.some(question => question.id === current) ? current : visibleQuestions[0]?.id ?? '')
   }, [visibleQuestions])
   const selected = visibleQuestions.find(question => question.id === questionId)
   const selectedBank = banks.find(bank => bank.id === bankId)
-  const companionQuestionId = view === 'practice' ? selected?.id : null
+  const companionQuestionId = view === 'practice' ? selected?.id : view === 'lessons' && lessonId ? `vl-${lessonId}` : null
   useEffect(() => { companion.setOpen(false); companion.setSelection(null) }, [companionQuestionId, session?.profile?.id, view, companion.setOpen, companion.setSelection])
   useEffect(() => { setResumeQuestionId(current => current === companionQuestionId ? current : null) }, [companionQuestionId])
   // Resume and Back are explicit learner actions. Ordinary page/profile changes
@@ -97,18 +102,24 @@ function TestHost() {
   useEffect(() => {
     const target = pendingOpen.current
     if (!session?.authenticated || !target) return
-    if (target === 'dashboard' ? view !== 'dashboard' : view !== 'practice' || selected?.id !== target.questionId) return
+    if (target === 'dashboard' ? view !== 'dashboard' : 'lessonId' in target ? view !== 'lessons' || lessonId !== target.lessonId : view !== 'practice' || selected?.id !== target.questionId) return
     pendingOpen.current = null; companion.setOpen(true)
-  }, [view, selected?.id, session?.authenticated, companion.setOpen])
+  }, [view, selected?.id, lessonId, session?.authenticated, companion.setOpen])
   const index = visibleQuestions.findIndex(question => question.id === questionId)
   const bankQuestionIds = new Set(bankQuestions.map(question => question.id))
   const bankUnderstood = progress?.items.filter(item => bankQuestionIds.has(item.questionId) && item.status === 'understood').length ?? 0
-  function chooseView(next: 'dashboard' | 'practice', open = false) {
+  function chooseView(next: View, open = false) {
     ++resumeRevision.current
     setResumeQuestionId(null)
     pendingOpen.current = open && next === 'dashboard' ? 'dashboard' : null
-    companion.setOpen(false); companion.setSelection(null); setView(next)
-    const url = new URL(window.location.href); url.searchParams.set('view', next)
+    companion.setOpen(false); companion.setSelection(null); setView(next); setLessonId(null)
+    const url = new URL(window.location.href); url.searchParams.set('view', next); url.searchParams.delete('lesson')
+    window.history.replaceState(null, '', url)
+  }
+  function chooseLesson(next: string | null) {
+    companion.setOpen(false); companion.setSelection(null); setLessonId(next)
+    const url = new URL(window.location.href); url.searchParams.set('view', 'lessons')
+    if (next) url.searchParams.set('lesson', next); else url.searchParams.delete('lesson')
     window.history.replaceState(null, '', url)
   }
   async function resumeLastDoubt(target: DashboardResumeTarget, signal: AbortSignal) {
@@ -119,6 +130,16 @@ function TestHost() {
     if (revision.current !== token || resumeRevision.current !== navigation || signal.aborted) return
     const question = current.questions.find(item => item.id === target.questionId)
     if (!question) throw new ClyApiError('This question is not available in your current session. Choose a question from Practice.')
+    if (question.bankId === VIDEO_BANK) {
+      // A video lesson's doubt: reopen that lesson with Cly on its last conversation.
+      const lesson = question.id.replace(/^vl-/, '')
+      setView('lessons'); setLessonId(lesson); setResumeQuestionId(question.id)
+      pendingOpen.current = { lessonId: lesson }
+      companion.setSelection(null)
+      const url = new URL(window.location.href); url.searchParams.set('view', 'lessons'); url.searchParams.set('lesson', lesson)
+      window.history.replaceState(null, '', url)
+      return
+    }
     setQuestions(current.questions); if (current.banks) setBanks(current.banks)
     const nextBank = question.bankId ?? bankId
     setBankId(nextBank); setSection('ALL'); setQuestionId(question.id); setView('practice')
@@ -156,12 +177,12 @@ function TestHost() {
   useEffect(() => { setHighlight(null) }, [selected?.id])
   useEffect(() => { if (highlight) document.querySelector('mark[data-cly-mark]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [highlight])
   const markFor = (target: ClyHighlight['target'], option?: string) => highlight && highlight.target === target && (target !== 'option' || highlight.option === option) ? highlight.quote : undefined
-  return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || selected) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
-    <div className="mx-auto max-w-4xl">
+  return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || (view === 'practice' && selected) || (view === 'lessons' && lessonId)) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
+    <div className={`mx-auto ${view === 'lessons' && lessonId ? 'max-w-6xl' : 'max-w-4xl'}`}>
       <header className="mb-7"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo">Clymber · Cly</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Try your tutor.</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-2">A test page for the same Cly panel you’ll use on your home page and beside a question.</p></header>
       {health ? <section className="mb-5 rounded-2xl border border-line bg-paper px-4 py-3" aria-label="Test environment"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">{health.provider === 'mock' ? 'Mock demo · no Gemini calls' : 'Gemini mode · live API calls'}</p><span className="text-xs text-ink-muted">{health.reviewMode ? 'Shared review site' : health.mode === 'demo' ? 'Local test profiles' : 'Website session'}</span></div><p className="mt-1 text-xs leading-5 text-ink-2">{health.provider === 'mock' ? 'Text replies are fixed examples for testing the interface and saved progress. Voice is unavailable in this mode.' : health.keyConfigured ? 'Text and microphone audio are sent to Gemini. A successful voice connection still depends on your key’s model access.' : 'No Gemini key is configured. Add GEMINI_API_KEY to the server’s .env file and restart; text and voice require it.'}</p></section> : null}
       {health?.mode === 'demo' && !health.reviewMode ? <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-line-2 px-4 py-3"><span className="mr-1 text-xs text-ink-muted">Demo profile:</span>{(['learner-a', 'learner-b'] as const).map((id, i) => <button key={id} type="button" className="cly-chip" disabled={busy || session?.profile?.id === id} aria-pressed={session?.profile?.id === id} onClick={() => void login(id)}>{i === 0 ? 'Aditi' : 'Rohan'}</button>)}<span className="min-w-0 text-xs text-ink-muted">Separate test progress. These are not site accounts.</span></div> : null}
-      {session?.authenticated ? <nav aria-label="Test view" className="mb-5 flex flex-wrap gap-2"><button type="button" className="cly-chip" aria-pressed={view === 'dashboard'} disabled={busy} onClick={() => chooseView('dashboard')}>Dashboard</button><button type="button" className="cly-chip" aria-pressed={view === 'practice'} disabled={busy} onClick={() => chooseView('practice')}>Practice</button></nav> : null}
+      {session?.authenticated ? <nav aria-label="Test view" className="mb-5 flex flex-wrap gap-2"><button type="button" className="cly-chip" aria-pressed={view === 'dashboard'} disabled={busy} onClick={() => chooseView('dashboard')}>Dashboard</button><button type="button" className="cly-chip" aria-pressed={view === 'practice'} disabled={busy} onClick={() => chooseView('practice')}>Practice</button><button type="button" className="cly-chip" aria-pressed={view === 'lessons'} disabled={busy} onClick={() => chooseView('lessons')}>Video lessons</button></nav> : null}
       {session?.authenticated && view === 'practice' && banks.length ? <section aria-label="Test paper" className="mb-5 rounded-2xl border border-line bg-paper p-4">
         <div className="flex flex-wrap gap-3">
           <label className="min-w-0 flex-[2] text-xs text-ink-muted">Test paper<select aria-label="Test paper" className="mt-1 block w-full rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink" value={bankId} onChange={event => chooseBank(event.target.value)}>{banks.map(bank => <option key={bank.id} value={bank.id}>{bank.title} ({bank.questionCount})</option>)}</select></label>
@@ -194,6 +215,11 @@ function TestHost() {
         </section>
         <p className="mt-4 text-xs leading-5 text-ink-muted">Ask Cly “How am I doing?” for recorded activity across your test sets. Enable testing controls to mark your understanding or use “My progress”. Understanding is your assessment.</p>
         <ClyCompanion key={`${session.profile?.id}:${selected.id}`} handle={companion} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1}`} turnMode={selected.mode} resumeLastDoubtOnOpen={resumeQuestionId === selected.id} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} defaultTeachingStyle={health?.teachingStyle} teachingStyles={health?.teachingStyles} onProgress={setProgress} onBackToDashboard={() => chooseView('dashboard', true)} showProgressControls={health?.mode === 'demo' && showTestingControls} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
+      </> : null}
+      {session?.authenticated && session.profile && view === 'lessons' && !busy ? <>
+        <div className="mb-3 flex items-center justify-between gap-3"><p className="text-sm text-ink-2">{session.profile.displayName}</p><button type="button" className="cly-icon-button" onClick={() => void logout()} aria-label="Sign out of test profile" title="Sign out"><LogOut size={16} /></button></div>
+        {lessonId ? <VideoLessonPage key={`${session.profile.id}:${lessonId}`} lessonId={lessonId} profileId={session.profile.id} health={health} companion={companion} onBack={() => chooseLesson(null)} onProgress={setProgress} resumeLastDoubtOnOpen={resumeQuestionId === `vl-${lessonId}`} showTestingControls={showTestingControls} />
+          : <VideoLessonLibrary profileId={session.profile.id} onOpen={chooseLesson} />}
       </> : null}
       {session?.authenticated && view === 'practice' && !busy && !questions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">This session has no authorized questions. Open a question from the host website first.</p> : null}
       {session?.authenticated && view === 'practice' && !busy && questions.length > 0 && !visibleQuestions.length ? <p className="rounded-xl border border-line bg-paper p-4 text-sm">No questions in this section. Choose another section or paper.</p> : null}

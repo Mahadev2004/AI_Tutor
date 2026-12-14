@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
  */
 const TOKEN = /^[A-Za-z0-9_-]{43}$/
 const HASH = /^[a-f0-9]{64}$/
-const PAYLOAD_KEYS = ['scope', 'userId', 'conversationId', 'expiresAt', 'voice', 'language', 'mode', 'teachingStyle', 'preferenceInputs']
+const PAYLOAD_KEYS = ['scope', 'userId', 'conversationId', 'expiresAt', 'voice', 'language', 'mode', 'teachingStyle', 'preferenceInputs', 'lessonPosition']
 
 const sha256 = value => createHash('sha256').update(value).digest('hex')
 

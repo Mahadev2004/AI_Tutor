@@ -10,6 +10,8 @@ import { normalizeTeachingStyle } from '../../../server/teaching-style.mjs'
 import { buildDemoCurriculum, DEMO_PAPER_PDF } from '../../../server/curriculum.mjs'
 import tutor15 from '../../../data/tutor15_questions.json' with { type: 'json' }
 import paper from '../../../data/papers/cat2025-slot1-full.json' with { type: 'json' }
+import demoLessons from '../../../data/video-lessons/demo-lessons.json' with { type: 'json' }
+import { buildVideoLessons } from '../../../server/video-lessons.mjs'
 import { acceptClientSocket, connectUpstream } from './ws-shim.mjs'
 import { durableObjectDatabase, durableObjectVoiceTickets, nodeRequest, NodeResponse, providerFetch } from './runtime.mjs'
 
@@ -92,6 +94,7 @@ export class ClyReviewer extends DurableObject {
         config: this.config,
         store: this.store,
         curriculum: buildDemoCurriculum(tutor15, paper, PAPER_ASSET),
+        videoLessons: buildVideoLessons(demoLessons),
         voiceTickets: durableObjectVoiceTickets(ctx.storage),
         textProvider: async (config, args) => {
           if (!config.apiKey) throw new ProviderError('GEMINI_KEY_MISSING', 'Cly’s live AI connection is not configured yet. The review site owner needs to enable it.', 503)

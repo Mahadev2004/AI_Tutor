@@ -20,7 +20,7 @@ const PRIMARY = 'inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py
 /** Lesson data writes powers as x^16 or x^(3^15); shown as an equation, KaTeX needs braces around more than one character. */
 export const lessonMath = (text: string) => rawMath(text) === null ? text : text.replace(/\^\(([^()]*)\)/g, '^{$1}').replace(/\^(\d{2,})/g, '^{$1}')
 const watchedShare = (progress: LessonProgress, durationSec: number) => Math.min(1, progress.watchedSec / Math.max(1, durationSec))
-const ask = (handle: ClyCompanionHandle, quote: string) => handle.askAboutSelection({ sourceField: 'REVIEW_EXPLANATION', startOffset: 0, endOffset: Math.min(quote.length, 600), quote: quote.slice(0, 600) })
+const askCly = (handle: ClyCompanionHandle, quote: string) => handle.askAboutSelection({ sourceField: 'REVIEW_EXPLANATION', startOffset: 0, endOffset: Math.min(quote.length, 600), quote: quote.slice(0, 600) })
 
 export function VideoLessonLibrary({ profileId, onOpen }: { profileId: string; onOpen: (lessonId: string) => void }) {
   const [lessons, setLessons] = useState<VideoLessonSummary[] | null>(null)
@@ -181,6 +181,23 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
   revealedRef.current = [...revealed.keys()]
   const turnContext = useCallback(() => ({ videoSec: Math.floor(timeRef.current), ...(openCheckRef.current ? { openCheckId: openCheckRef.current } : {}), ...(revealedRef.current.length ? { revealedNoteIds: revealedRef.current } : {}) }), [])
   const playFrom = useCallback((seconds: number) => seek(seconds), [seek])
+  // Voice pauses the video: Cly hears the lesson from where it stopped.
+  const onVoiceActive = useCallback((active: boolean) => { if (active) player.current?.pauseVideo() }, [])
+  const [ask, setAsk] = useState<{ id: number; text: string; extra: Record<string, unknown> } | null>(null)
+  const recap = useCallback(() => {
+    const current: LessonProgress = progressRef.current
+    companion.setOpen(true)
+    setAsk({ id: Date.now(), text: 'Recap this lesson for me.', extra: { videoSec: Math.floor(timeRef.current), recap: { watchedSec: Math.floor(current.watchedSec), moments: current.moments, answers: Object.entries(current.answers).map(([id, result]) => ({ id, response: result.response })) } } })
+  }, [companion])
+  // The quick check opens over the paused video when the player is wide enough, otherwise just under it.
+  const frame = useRef<HTMLDivElement | null>(null)
+  const [wide, setWide] = useState(true)
+  useEffect(() => {
+    if (!frame.current) return
+    const observer = new ResizeObserver(([entry]) => setWide((entry?.contentRect.width ?? 0) >= 560))
+    observer.observe(frame.current)
+    return () => observer.disconnect()
+  }, [lesson])
 
   const [moment, setMoment] = useState<{ atSec: number; note: string } | null>(null)
   function saveMoment(event: FormEvent) {
@@ -196,19 +213,20 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
   const openCheck = lesson.checkpoints.find(item => item.id === openCheckId) ?? null
   const endUnlocked = lesson.endCheck.length > 0 && (endedThisVisit || progress.watchedSec >= lesson.source.durationSec - END_SLACK_SEC)
   const answeredChecks = lesson.checkpoints.filter(item => progress.answers[item.id]).length
+  const checkCardFor = (item: LessonCheckpoint, overlay: boolean) => <CheckCard key={item.id} overlay={overlay} item={item} label={`Quick check ${lesson.checkpoints.indexOf(item) + 1} of ${lesson.checkpoints.length}`} result={progress.answers[item.id]} onAnswer={response => answer(item.id, response)} onSkip={() => { setSkipped(current => new Set(current).add(item.id)); setOpenCheckId(null); player.current?.playVideo() }} onContinue={() => { setOpenCheckId(null); player.current?.playVideo() }} onWatchAgain={() => seek(item.sourceStartSec)} onAskCly={() => askCly(companion, `Quick check: ${item.question}`)} />
   return <ClyTimeLinkContext.Provider value={playFrom}>
     <button type="button" className="cly-chip mb-4" onClick={onBack}><ArrowLeft size={15} />All video lessons</button>
     <header className="mb-4"><p className={EYEBROW}>{lesson.section} · {lesson.topic} · Video lesson</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{lesson.title}</h2><p className="mt-1 text-sm text-ink-2">{lesson.teacher ? `${lesson.teacher} · ` : ''}{lesson.source.channel} · {Math.max(1, Math.round(lesson.source.durationSec / 60))} min · <span className="font-medium text-indigo">{Math.min(99, Math.round(watchedShare(progress, lesson.source.durationSec) * 100))}% watched · {answeredChecks} of {lesson.checkpoints.length} checks</span></p></header>
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 space-y-4">
-        <div className="relative aspect-video overflow-hidden rounded-[20px] bg-ink">
+        <div ref={frame} className="relative aspect-video overflow-hidden rounded-[20px] bg-ink">
           <div ref={host} className="absolute inset-0 [&>*]:size-full" />
-          {openCheck ? <div className="pointer-events-none absolute inset-0 bg-indigo-ink/70"><p className="m-3 inline-block rounded-full bg-paper px-3 py-1 text-xs font-semibold text-indigo">Paused for a quick check</p></div> : null}
+          {openCheck ? <div className={cn('absolute inset-0 bg-indigo-ink/75 backdrop-blur-[3px]', wide ? 'overflow-y-auto p-4' : 'pointer-events-none')}><p className="mb-3 inline-block rounded-full bg-paper px-3 py-1 text-xs font-semibold text-indigo">Paused for a quick check</p>{wide ? <div ref={checkCard}>{checkCardFor(openCheck, true)}</div> : null}</div> : null}
           {playerError ? <div className="absolute inset-0 grid place-items-center bg-ink/90 p-6 text-center text-sm text-paper"><div><p>{playerError}</p><a className="mt-3 inline-flex items-center gap-1 font-semibold underline" href={lesson.source.url} target="_blank" rel="noopener noreferrer">Watch on YouTube<ExternalLink size={14} /></a></div></div> : null}
         </div>
         <Timeline lesson={lesson} time={time} progress={progress} shownNotes={shownNotes} onSeek={seek} onOpenCheck={id => { player.current?.pauseVideo(); setOpenCheckId(id) }} />
-        {openCheck ? <div ref={checkCard}><CheckCard key={openCheck.id} item={openCheck} label={`Quick check ${lesson.checkpoints.indexOf(openCheck) + 1} of ${lesson.checkpoints.length}`} result={progress.answers[openCheck.id]} onAnswer={response => answer(openCheck.id, response)} onSkip={() => { setSkipped(current => new Set(current).add(openCheck.id)); setOpenCheckId(null); player.current?.playVideo() }} onContinue={() => { setOpenCheckId(null); player.current?.playVideo() }} onWatchAgain={() => seek(openCheck.sourceStartSec)} onAskCly={() => ask(companion, `Quick check: ${openCheck.question}`)} /></div> : null}
-        {openNote ? <NoteCard key={openNote.id} note={openNote} revealed={revealed.get(openNote.id)} onReveal={() => reveal(openNote.id)} onClose={() => setOpenNoteId(null)} onContinue={() => { setOpenNoteId(null); player.current?.playVideo() }} onAskCly={() => ask(companion, openNote.kind === 'UNSOLVED' ? openNote.question : `The video says "${openNote.videoSays}"; correct: ${openNote.correct}`)} /> : null}
+        {openCheck && !wide ? <div ref={checkCard}>{checkCardFor(openCheck, false)}</div> : null}
+        {openNote ? <NoteCard key={openNote.id} note={openNote} revealed={revealed.get(openNote.id)} onReveal={() => reveal(openNote.id)} onClose={() => setOpenNoteId(null)} onContinue={() => { setOpenNoteId(null); player.current?.playVideo() }} onAskCly={() => askCly(companion, openNote.kind === 'UNSOLVED' ? openNote.question : `The video says "${openNote.videoSays}"; correct: ${openNote.correct}`)} /> : null}
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-2">
           <button type="button" className="cly-chip" onClick={() => { player.current?.pauseVideo(); setMoment({ atSec: Math.floor(timeRef.current), note: '' }) }}><Bookmark size={14} />Save this moment</button>
           <a className="inline-flex items-center gap-1 hover:text-indigo" href={`${lesson.source.url}&t=${Math.floor(time)}s`} target="_blank" rel="noopener noreferrer">Lecture by <span className="font-semibold">{lesson.source.channel}</span> · Watch on YouTube<ExternalLink size={13} /></a>
@@ -217,12 +235,12 @@ export function VideoLessonPage({ lessonId, profileId, health, companion, onBack
         <p className="text-[11px] leading-5 text-ink-muted">The lecture belongs to its creator and plays from YouTube. Clymber wrote the chapters, checks and notes around it.</p>
       </div>
       <aside className="min-w-0 space-y-4">
-        <ChapterCard lesson={lesson} index={chapterIndex} time={time} progress={progress} onSeek={seek} onAsk={prompt => ask(companion, prompt)} endUnlocked={endUnlocked} />
-        {endUnlocked ? <div ref={endCard}><EndCheck questions={lesson.endCheck} answers={progress.answers} onAnswer={answer} onWatchAgain={seek} onAskCly={question => ask(companion, `End check: ${question.question}`)} /></div> : null}
-        <MyNotes lesson={lesson} progress={progress} shownNotes={shownNotes} onSeek={seek} onDelete={index => update(current => ({ ...current, moments: current.moments.filter((_, i) => i !== index) }))} />
+        <ChapterCard lesson={lesson} index={chapterIndex} time={time} progress={progress} onSeek={seek} onAsk={prompt => askCly(companion, prompt)} endUnlocked={endUnlocked} />
+        {endUnlocked ? <div ref={endCard}><EndCheck questions={lesson.endCheck} answers={progress.answers} onAnswer={answer} onWatchAgain={seek} onAskCly={question => askCly(companion, `End check: ${question.question}`)} onRecap={recap} /></div> : null}
+        <MyNotes lesson={lesson} progress={progress} shownNotes={shownNotes} onSeek={seek} onRecap={recap} onDelete={index => update(current => ({ ...current, moments: current.moments.filter((_, i) => i !== index) }))} />
       </aside>
     </div>
-    <ClyCompanion key={`${profileId}:${questionId}`} handle={companion} questionId={questionId} questionLabel="This lesson" turnContext={turnContext} resumeLastDoubtOnOpen={resumeLastDoubtOnOpen} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} defaultTeachingStyle={health?.teachingStyle} teachingStyles={health?.teachingStyles} onProgress={onProgress} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
+    <ClyCompanion key={`${profileId}:${questionId}`} handle={companion} questionId={questionId} questionLabel="This lesson" turnContext={turnContext} ask={ask} onVoiceActive={onVoiceActive} resumeLastDoubtOnOpen={resumeLastDoubtOnOpen} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} defaultTeachingStyle={health?.teachingStyle} teachingStyles={health?.teachingStyles} onProgress={onProgress} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
   </ClyTimeLinkContext.Provider>
 }
 
@@ -266,13 +284,13 @@ function QuestionBody({ item, result, onAnswer }: { item: LessonCheckpoint | End
       return <label key={option.key} className={cn('flex gap-2 rounded-xl border px-3 py-2 text-sm', result ? 'cursor-default' : 'cursor-pointer', key ? 'border-indigo bg-indigo-tint' : picked && result ? 'border-rose-ink bg-rose/40' : picked ? 'border-indigo' : 'border-line-2')}><input type="radio" name={item.id} value={option.key} checked={picked} disabled={Boolean(result)} onChange={() => { setChoice(option.key); setError(null) }} className="mt-1 accent-indigo" /><span className="font-semibold">{option.key}.</span><ClyMarkdown content={lessonMath(option.text)} className="min-w-0 flex-1" /></label>
     })}</div> : <label className="mt-3 block text-xs text-ink-muted">Your answer<input inputMode="decimal" value={result ? result.response : choice} disabled={Boolean(result)} onChange={event => { setChoice(event.target.value); setError(null) }} className="mt-1 block w-40 rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink" /></label>}
     {error ? <p className="mt-2 text-[13px] text-rose-ink">{error}</p> : null}
-    {result ? <div aria-live="polite" className={cn('mt-3 rounded-xl p-3 text-sm leading-6', result.correct ? 'bg-indigo-tint' : 'bg-rose/40')}><p className="font-semibold">{result.correct ? 'Right.' : `Not quite. The answer is ${result.answer}.`}</p><ClyMarkdown content={result.explanation} className="mt-1" /></div>
+    {result ? <div aria-live="polite" className={cn('mt-3 rounded-xl p-3 text-sm leading-6', result.correct ? 'bg-indigo-tint' : 'bg-rose/40')}><p className="font-semibold">{result.correct ? 'Right.' : item.format === 'MCQ' ? `Not quite. You chose ${result.response}, which is wrong. The right answer is ${result.answer}.` : `Not quite. You typed ${result.response}; the right answer is ${result.answer}.`}</p><p className="mt-1 font-medium">{result.correct ? 'Why it is right' : `Why ${result.answer} is right`}</p><ClyMarkdown content={result.explanation} /></div>
       : <button type="submit" className={cn(PRIMARY, 'mt-3')} disabled={busy}>{busy ? 'Checking…' : 'Check'}</button>}
   </form>
 }
 
-function CheckCard({ item, label, result, onAnswer, onSkip, onContinue, onWatchAgain, onAskCly }: { item: LessonCheckpoint; label: string; result?: AnswerResult; onAnswer: (response: Response) => Promise<void>; onSkip: () => void; onContinue: () => void; onWatchAgain: () => void; onAskCly: () => void }) {
-  return <section role="dialog" aria-label={label} className={cn(CARD, 'border-indigo/40')}>
+function CheckCard({ item, label, result, overlay, onAnswer, onSkip, onContinue, onWatchAgain, onAskCly }: { item: LessonCheckpoint; label: string; overlay: boolean; result?: AnswerResult; onAnswer: (response: Response) => Promise<void>; onSkip: () => void; onContinue: () => void; onWatchAgain: () => void; onAskCly: () => void }) {
+  return <section role="dialog" aria-label={label} className={cn(CARD, 'border-indigo/40', overlay && 'mx-auto max-w-2xl border-paper/40 bg-paper/90 p-4 shadow-2xl backdrop-blur-md sm:p-5')}>
     <p className={EYEBROW}>{label} · {formatClock(item.atSec)}</p>
     <div className="mt-2"><QuestionBody item={item} result={result} onAnswer={onAnswer} /></div>
     <div className="mt-4 flex flex-wrap gap-2">{result ? <><button type="button" className={PRIMARY} onClick={onContinue}>Continue the video <Play size={13} /></button><button type="button" className="cly-chip" onClick={onWatchAgain}>Watch {formatClock(item.sourceStartSec)} again</button>{!result.correct ? <button type="button" className="cly-chip" onClick={onAskCly}>Ask Cly why</button> : null}</> : <><button type="button" className="cly-chip" onClick={onSkip}>Skip for now</button><button type="button" className="cly-chip" onClick={onAskCly}>Ask Cly for a hint</button></>}</div>
@@ -305,7 +323,7 @@ function ChapterCard({ lesson, index, time, progress, onSeek, onAsk, endUnlocked
 }
 
 const DIFFICULTY = { EASY: 'Easy', MEDIUM: 'Medium', HARD: 'Hard' } as const
-function EndCheck({ questions, answers, onAnswer, onWatchAgain, onAskCly }: { questions: EndCheckQuestion[]; answers: Record<string, AnswerResult>; onAnswer: (id: string, response: Response) => Promise<void>; onWatchAgain: (seconds: number) => void; onAskCly: (question: EndCheckQuestion) => void }) {
+function EndCheck({ questions, answers, onAnswer, onWatchAgain, onAskCly, onRecap }: { questions: EndCheckQuestion[]; answers: Record<string, AnswerResult>; onAnswer: (id: string, response: Response) => Promise<void>; onWatchAgain: (seconds: number) => void; onAskCly: (question: EndCheckQuestion) => void; onRecap: () => void }) {
   const first = questions.findIndex(item => !answers[item.id])
   const [index, setIndex] = useState<number | 'score'>(first >= 0 ? first : 'score')
   const answered = questions.filter(item => answers[item.id])
@@ -320,11 +338,11 @@ function EndCheck({ questions, answers, onAnswer, onWatchAgain, onAskCly }: { qu
       <span className="rounded-full bg-paper-2 px-2 py-0.5 text-[11px] font-semibold text-ink-2">{DIFFICULTY[item.difficulty]}</span>
       <div className="mt-2"><QuestionBody item={item} result={answers[item.id]} onAnswer={response => onAnswer(item.id, response)} /></div>
       <div className="mt-3 flex flex-wrap gap-2">{answers[item.id] ? <><button type="button" className={PRIMARY} onClick={() => setIndex(nextFrom(index))}>Next</button><button type="button" className="cly-chip" onClick={() => onWatchAgain(item.sourceStartSec)}>Watch {formatClock(item.sourceStartSec)} again</button>{!answers[item.id]!.correct ? <button type="button" className="cly-chip" onClick={() => onAskCly(item)}>Ask Cly why</button> : null}</> : <button type="button" className="cly-chip" onClick={() => setIndex(nextFrom(index))}>Skip for now</button>}</div>
-    </div> : <div className="mt-3 text-sm leading-6"><p className="text-lg font-semibold">{correct} of {questions.length} right</p>{answered.length < questions.length ? <p className="text-ink-2">{questions.length - answered.length} still to answer.</p> : null}{questions.filter(question => answers[question.id] && !answers[question.id]!.correct).map(question => <div key={question.id} className="mt-2 rounded-xl bg-rose/30 p-3"><ClyMarkdown content={question.question} className="font-medium" /><p className="mt-1 text-xs text-ink-2">You answered {answers[question.id]!.response}; the answer is {answers[question.id]!.answer}.</p><button type="button" className="mt-1 text-xs font-semibold text-indigo underline" onClick={() => onWatchAgain(question.sourceStartSec)}>Watch {formatClock(question.sourceStartSec)} again</button></div>)}</div>}
+    </div> : <div className="mt-3 text-sm leading-6"><p className="text-lg font-semibold">{correct} of {questions.length} right</p>{answered.length < questions.length ? <p className="text-ink-2">{questions.length - answered.length} still to answer.</p> : null}{questions.filter(question => answers[question.id] && !answers[question.id]!.correct).map(question => <div key={question.id} className="mt-2 rounded-xl bg-rose/30 p-3"><ClyMarkdown content={question.question} className="font-medium" /><p className="mt-1 text-xs text-ink-2">You answered {answers[question.id]!.response}; the answer is {answers[question.id]!.answer}.</p><button type="button" className="mt-1 text-xs font-semibold text-indigo underline" onClick={() => onWatchAgain(question.sourceStartSec)}>Watch {formatClock(question.sourceStartSec)} again</button></div>)}<button type="button" className={cn(PRIMARY, 'mt-3')} onClick={onRecap}>Get my recap from Cly</button></div>}
   </section>
 }
 
-function MyNotes({ lesson, progress, shownNotes, onSeek, onDelete }: { lesson: VideoLesson; progress: LessonProgress; shownNotes: ReadonlySet<string>; onSeek: (seconds: number) => void; onDelete: (index: number) => void }) {
+function MyNotes({ lesson, progress, shownNotes, onSeek, onDelete, onRecap }: { lesson: VideoLesson; progress: LessonProgress; shownNotes: ReadonlySet<string>; onSeek: (seconds: number) => void; onDelete: (index: number) => void; onRecap: () => void }) {
   const entries = useMemo(() => [
     ...progress.moments.map((item, index) => ({ at: item.atSec, key: `m${index}`, label: item.note || 'Saved moment', detail: null as string | null, index })),
     ...lesson.checkpoints.filter(item => progress.answers[item.id]).map(item => ({ at: item.atSec, key: item.id, label: `${progress.answers[item.id]!.correct ? '✓' : '✗'} ${item.question}`, detail: progress.answers[item.id]!.explanation as string | null, index: -1 })),
@@ -334,5 +352,6 @@ function MyNotes({ lesson, progress, shownNotes, onSeek, onDelete }: { lesson: V
     <p className={EYEBROW}>My notes</p>
     {entries.length ? <ul className="mt-2 space-y-1.5">{entries.map(entry => <li key={entry.key} className="flex gap-2 text-[13px] leading-5"><button type="button" onClick={() => onSeek(entry.at)} aria-label={`Play from ${formatClock(entry.at)}`} className="h-fit shrink-0 rounded-full bg-indigo-tint px-2 py-0.5 text-[11px] font-semibold tabular-nums text-indigo">{formatClock(entry.at)}</button><div className="min-w-0 flex-1"><ClyMarkdown content={entry.label} />{entry.detail ? <details className="text-xs text-ink-2"><summary className="cursor-pointer text-ink-muted">Explanation</summary><ClyMarkdown content={entry.detail} /></details> : null}</div>{entry.index >= 0 ? <button type="button" className="cly-icon-button size-6" onClick={() => onDelete(entry.index)} aria-label="Delete this saved moment"><X size={13} /></button> : null}</li>)}</ul>
       : <p className="mt-2 text-[13px] leading-5 text-ink-2">Saved moments, answered checks and Cly’s notes appear here.</p>}
+    <button type="button" className="cly-chip mt-3" onClick={onRecap}>Recap with Cly</button>
   </section>
 }

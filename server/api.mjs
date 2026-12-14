@@ -14,7 +14,7 @@ import { latestExplanationFeedback } from './personalization.mjs'
 import { usageDay, usageSection } from './cost.mjs'
 import { diagramIn, rememberDiagram, withCachedVisual } from './visual-cache.mjs'
 import { questionFingerprint } from './reviewed-visuals.mjs'
-import { buildLecture, buildVideoLessons, gradeAnswer, LECTURE_VOICE_LIMIT_CHARS, lessonIdOf, lessonQuestion, loadDemoVideoLessons, normaliseCitations, readLessonPosition, revealNote, toClientLesson } from './video-lessons.mjs'
+import { buildLecture, buildRecap, buildVideoLessons, gradeAnswer, LECTURE_VOICE_LIMIT_CHARS, lessonIdOf, lessonQuestion, loadDemoVideoLessons, normaliseCitations, readLessonPosition, readRecap, revealNote, toClientLesson } from './video-lessons.mjs'
 
 export const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
@@ -485,8 +485,15 @@ export function createTutorApi({
       }
     }
     if (match[2] === 'turns') {
-      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds'])
+      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds', 'recap'])
       const video = lessonLecture(question, body)
+      if (body.recap !== undefined) {
+        if (!video) throw new AppError(400, 'INVALID_INPUT', 'A recap is only for a video lesson.')
+        let record
+        try { record = readRecap(body.recap) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
+        const asked = store.listMessages(session.userId, value.id).filter(item => item.role === 'USER').map(item => item.contentMarkdown)
+        video.question.lecture.position += `\n\n${buildRecap(video.lesson, record, asked)}`
+      }
       const message = string(body.message, 2000, 'Message')
       const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')

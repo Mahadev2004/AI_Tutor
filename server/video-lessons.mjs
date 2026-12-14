@@ -264,3 +264,45 @@ export function readLessonPosition(body) {
   }
   return value
 }
+
+// ---- The Recap button: what the learner actually did in the lesson (the page keeps it in the browser).
+/** Checks the page's study record; throws a TypeError when it is malformed. */
+export function readRecap(value) {
+  const plain = v => v && typeof v === 'object' && !Array.isArray(v)
+  if (!plain(value) || Object.keys(value).some(key => !['watchedSec', 'moments', 'answers'].includes(key))) throw new TypeError('Invalid recap.')
+  const { watchedSec = 0, moments = [], answers = [] } = value
+  if (typeof watchedSec !== 'number' || !Number.isFinite(watchedSec) || watchedSec < 0 || watchedSec > 86_400) throw new TypeError('Invalid recap position.')
+  if (!Array.isArray(moments) || moments.length > 100 || moments.some(m => !plain(m) || typeof m.atSec !== 'number' || !Number.isFinite(m.atSec) || m.atSec < 0 || (m.note !== undefined && (typeof m.note !== 'string' || m.note.length > 300)))) throw new TypeError('Invalid saved moments.')
+  if (!Array.isArray(answers) || answers.length > 60 || answers.some(a => !plain(a) || typeof a.id !== 'string' || !/^(?:q\d{1,4}|end-\d{1,2})$/.test(a.id) || typeof a.response !== 'string' || a.response.length > 20)) throw new TypeError('Invalid answers.')
+  return { watchedSec, moments: moments.map(m => ({ atSec: m.atSec, note: m.note || '' })), answers: answers.map(a => ({ id: a.id, response: a.response })) }
+}
+
+const DIFFICULTY = { EASY: 'Easy', MEDIUM: 'Medium', HARD: 'Hard' }
+/**
+ * The Recap turn's extra position text, ported from Clymber's buildRecapBlock. Every answer is
+ * marked again here, so the page cannot claim a right answer; an end-check question the learner
+ * has not answered is never read, so its key never reaches Cly.
+ */
+export function buildRecap(lesson, record, questionsAsked = []) {
+  const optionText = (item, key) => item.format === 'MCQ' ? `${key} (${item.options.find(option => option.key === key)?.text ?? '?'})` : key
+  const results = record.answers.flatMap(({ id, response }) => {
+    const item = lesson.checkpoints.find(entry => entry.id === id) ?? (lesson.endCheck ?? []).find(entry => entry.id === id)
+    const grade = item && gradeAnswer(lesson, id, item.format === 'MCQ' ? { format: 'MCQ', choice: response } : { format: 'TITA', value: response })
+    return grade ? [{ item, response: response.trim().toUpperCase(), correct: grade.correct }] : []
+  })
+  const reached = lesson.chapters.filter(chapter => chapter.startSec <= record.watchedSec + 1)
+  const checks = results.filter(result => lesson.checkpoints.includes(result.item))
+  const ends = results.filter(result => !lesson.checkpoints.includes(result.item))
+  const lines = [
+    'THE LEARNER PRESSED RECAP. Write their recap of this lesson from what they actually did:',
+    `- Watched up to ${formatClock(record.watchedSec)} of ${formatClock(lesson.source.durationSec)}: ${reached.length} of ${lesson.chapters.length} chapters (${reached.map(chapter => `"${chapter.title}"`).join(', ') || 'none yet'}).`,
+    questionsAsked.length ? `- What they asked you:\n${questionsAsked.slice(-12).map(text => `  - "${text.slice(0, 160)}"`).join('\n')}` : '- They have not asked you anything yet.',
+    record.moments.length ? `- Moments they saved:\n${record.moments.map(m => `  - ${formatClock(m.atSec)}${m.note ? `: "${m.note}"` : ''}`).join('\n')}` : '- They have not saved any moments.',
+    checks.length ? `- Quick checks they answered:\n${checks.map(({ item, response, correct }) => correct ? `  - Right: "${item.question}"` : `  - Missed: "${item.question}" (they answered ${optionText(item, response)}; the answer is ${optionText(item, item.answer)}). The video teaches it from ${formatClock(item.sourceStartSec)}.`).join('\n')}` : '- They have not answered any quick checks.',
+  ]
+  if (lesson.endCheck?.length) lines.push(ends.length
+    ? `- End-of-lesson check (they saw the answer to each one they answered):\n${ends.map(({ item, response, correct }) => `  - ${DIFFICULTY[item.difficulty]}, ${correct ? 'right' : 'wrong'}: "${item.question}" They answered ${optionText(item, response)}; the answer is ${optionText(item, item.answer)}. Its method is taught from ${formatClock(item.sourceStartSec)}.`).join('\n')}\n  Score: ${ends.length} of ${lesson.endCheck.length} answered, ${ends.filter(result => result.correct).length} right.`
+    : `- End-of-lesson check: they have not answered any of its ${lesson.endCheck.length} questions yet.`)
+  lines.push('Write the recap in this order, short and plain, with no praise: what the lesson has covered so far, one line per chapter reached, each with its [[t:m:ss]] button; what they asked about, in a line or two; each quick check they missed, with the moment to watch again as a button; their end-of-lesson check score, and each question they got wrong there with its answer and the moment that teaches its method as a button; the moments they saved, as buttons; and one line on what comes next in the video. Leave out any part they have nothing for.')
+  return lines.join('\n')
+}

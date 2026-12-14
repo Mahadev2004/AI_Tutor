@@ -64,6 +64,10 @@ export type ClyCompanionProps = {
   onBackToDashboard?: () => void
   /** Extra page state sent with each turn and voice start, such as a video lesson's playhead. */
   turnContext?: () => Record<string, unknown>
+  /** A message the page asks Cly once per id (e.g. a lesson's Recap button), with extra request fields. */
+  ask?: { id: number; text: string; extra?: Record<string, unknown> } | null
+  /** Told when a voice session starts and ends, so a page can pause its video. */
+  onVoiceActive?: (active: boolean) => void
 }
 
 /** Cookie-authenticated tutor in the deployed Cly launcher and panel layout. */
@@ -73,7 +77,7 @@ export function ClyCompanion({
   renderHeaderActions, renderFooterActions, showProgressControls = false,
   showPreferences = false, showSendButton = false, connectionState = 'idle',
   connectionError = null, onRetryConnection, privacyPolicyHref, turnMode = 'explain',
-  mode = 'question', resumeLastDoubtOnOpen = false, onResumeLastDoubt, onBackToDashboard, turnContext,
+  mode = 'question', resumeLastDoubtOnOpen = false, onResumeLastDoubt, onBackToDashboard, turnContext, ask, onVoiceActive,
 }: ClyCompanionProps) {
   const localHandle = useClyCompanion()
   const { open, setOpen, selection, setSelection } = externalHandle ?? localHandle
@@ -219,7 +223,7 @@ export function ClyCompanion({
     return () => { observer.disconnect(); viewport.removeEventListener('scroll', onScroll) }
   }, [open, docked, dashboard])
 
-  async function send(message: string, intent: 'ask' | 'summary' = 'ask', mode?: 'explain' | 'hint') {
+  async function send(message: string, intent: 'ask' | 'summary' = 'ask', mode?: 'explain' | 'hint', extra?: Record<string, unknown>) {
     if (!data || busy || voiceBusy || !message.trim()) return
     const attached = intent === 'ask' && !dashboard ? selection : null
     let content: string
@@ -237,7 +241,7 @@ export function ClyCompanion({
     const abort = new AbortController(); textAbort.current = abort
     setSending(true); setPending(content)
     try {
-      const result = await api<Pick<ConversationResult, 'messages' | 'progress' | 'retryableMessageId' | 'overview'>>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity(), ...(mode && !dashboard ? { mode } : {}) }, signal: abort.signal })
+      const result = await api<Pick<ConversationResult, 'messages' | 'progress' | 'retryableMessageId' | 'overview'>>(`${conversationBase}/${encodeURIComponent(data.conversation.id)}/turns`, { method: 'POST', body: { message: content, clientTurnId: newTurnId(), intent, teachingStyle: teachingOverrides.teachingStyle, ...teachingFallbacks, ...questionActivity(), ...extra, ...(mode && !dashboard ? { mode } : {}) }, signal: abort.signal })
       if (generation.current !== token) return
       setData(current => current ? { ...current, ...result } : current)
       progressCallback.current?.(result.progress)
@@ -246,6 +250,15 @@ export function ClyCompanion({
     } catch (error) { if (generation.current === token && !abort.signal.aborted) setError(errorMessage(error)) }
     finally { if (generation.current === token) { setSending(false); setPending(null) } }
   }
+
+  // The page's one-off request (a lesson's Recap) is sent once its conversation has loaded.
+  const askedId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!ask || askedId.current === ask.id || !data || busy || voiceBusy) return
+    askedId.current = ask.id
+    void send(ask.text, 'ask', undefined, ask.extra)
+  })
+  useEffect(() => { onVoiceActive?.(voiceActive) }, [voiceActive, onVoiceActive])
 
   async function restoreConversation(id: string, signal: AbortSignal): Promise<boolean> {
     if (!canLoad || busy || voiceActive || signal.aborted) return false

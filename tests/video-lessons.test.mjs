@@ -7,7 +7,7 @@ import { createStore } from '../server/store.mjs'
 import { loadConfig, ROOT } from '../server/config.mjs'
 import { buildTutorInstruction } from '../server/policy.mjs'
 import { buildTextRequest } from '../server/provider.mjs'
-import { buildLecture, buildVideoLessons, gradeAnswer, normaliseCitations, readLessonPosition, revealNote, toClientLesson, LECTURE_VOICE_LIMIT_CHARS } from '../server/video-lessons.mjs'
+import { buildLecture, buildRecap, buildVideoLessons, gradeAnswer, normaliseCitations, readLessonPosition, readRecap, revealNote, toClientLesson, LECTURE_VOICE_LIMIT_CHARS } from '../server/video-lessons.mjs'
 
 const lessons = JSON.parse(readFileSync(`${ROOT}/data/video-lessons/demo-lessons.json`, 'utf8'))
 const library = buildVideoLessons(lessons)
@@ -139,8 +139,30 @@ test('the video lessons API: library, lesson, marking, reveal, and a Cly turn th
   assert.ok(reply.includes('120:00') && !reply.includes('[[t:120:00]]'))
   assert.equal((await call(`/conversations/${conversation}/turns`, { cookie, body: { message: 'x', clientTurnId: 'turn-2', videoSec: 'late' } })).status, 400)
 
+  const recapTurn = await call(`/conversations/${conversation}/turns`, { cookie, body: { message: 'Recap this lesson for me.', clientTurnId: 'turn-r', videoSec: 300, recap: { watchedSec: 300, moments: [], answers: [{ id: check.id, response: check.format === 'MCQ' ? check.answer : check.answer }] } } })
+  assert.equal(recapTurn.status, 200, JSON.stringify(recapTurn.data))
+  assert.match(seen.at(-1).lecture.position, /PRESSED RECAP[\s\S]*Why does the power multiply\?/)
+  assert.equal((await call(`/conversations/${conversation}/turns`, { cookie, body: { message: 'Recap', clientTurnId: 'turn-r2', recap: { watchedSec: 'all' } } })).status, 400)
+
   // A practice turn carries no lecture, whatever the page sends.
   const practiceChat = (await call('/conversations', { cookie, body: { questionId: practice.id } })).data.conversation.id
   await call(`/conversations/${practiceChat}/turns`, { cookie, body: { message: 'Explain.', clientTurnId: 'turn-3', videoSec: 10 } })
   assert.equal(seen.at(-1).lecture, undefined)
+  assert.equal((await call(`/conversations/${practiceChat}/turns`, { cookie, body: { message: 'Recap', clientTurnId: 'turn-4', recap: {} } })).status, 400)
+})
+
+test('the recap is built from what the learner did, marked again on the server, without unanswered end-check keys', () => {
+  const lesson = lessons[0]
+  const mcq = lesson.checkpoints.find(item => item.format === 'MCQ')
+  const wrong = mcq.options.find(option => option.key !== mcq.answer).key
+  const [answered, unanswered] = lesson.endCheck
+  const response = answered.format === 'MCQ' ? answered.answer : answered.answer
+  const recap = buildRecap(lesson, readRecap({ watchedSec: lesson.source.durationSec, moments: [{ atSec: 30, note: 'fixed cost' }], answers: [{ id: mcq.id, response: wrong }, { id: answered.id, response }] }), ['Why subtract?'])
+  assert.match(recap, /THE LEARNER PRESSED RECAP/)
+  assert.ok(recap.includes(`Missed: "${mcq.question}"`) && recap.includes(`the answer is ${mcq.answer}`))
+  assert.ok(recap.includes('"Why subtract?"') && recap.includes('fixed cost'))
+  assert.match(recap, /Score: 1 of 5 answered, 1 right/)
+  assert.ok(!recap.includes(unanswered.question) && !recap.includes(unanswered.explanation))
+  assert.match(buildRecap(lesson, readRecap({}), []), /not answered any of its 5 questions/)
+  for (const bad of [[], { watchedSec: -1 }, { answers: [{ id: 'x', response: 'A' }] }, { moments: [{ atSec: 1, note: 'n'.repeat(301) }] }, { extra: 1 }]) assert.throws(() => readRecap(bad))
 })

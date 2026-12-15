@@ -106,7 +106,13 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
   const [notice, setNotice] = useState<string | null>(null)
   const [allowance, setAllowance] = useState<Allowance | null>(null)
   const refreshAllowance = useCallback(() => { api<Allowance>('/learning-room/allowance').then(setAllowance, () => {}) }, [])
-  useEffect(refreshAllowance, [refreshAllowance])
+  // Read again on return to the tab and every ten minutes, so the daily reset reaches a room left open.
+  useEffect(() => {
+    refreshAllowance()
+    const timer = setInterval(refreshAllowance, 10 * 60_000)
+    window.addEventListener('focus', refreshAllowance)
+    return () => { clearInterval(timer); window.removeEventListener('focus', refreshAllowance) }
+  }, [refreshAllowance])
   const left = minutesLeft(allowance)
   const outOfMinutes = left !== null && left <= 0
   const outOfMinutesRef = useRef(false)
@@ -223,6 +229,12 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
     if (doubtStarted.current === null) { doubtStarted.current = Date.now(); setDoubtAt(timeRef.current) }
   }, [])
   const afterReply = useCallback((progress: Progress) => { onProgress?.(progress); refreshAllowance() }, [onProgress, refreshAllowance])
+  // "Ask Cly for a hint" on an unanswered quiz question goes in hint mode, so Cly does not give the answer away.
+  const [ask, setAsk] = useState<{ id: number; text: string; mode: 'hint' } | null>(null)
+  const askForHint = useCallback((item: QuizQuestion) => {
+    companion.setOpen(true)
+    setAsk({ id: Date.now(), mode: 'hint', text: `Give me a hint for this quiz question, not the answer.\n${quizQuote(item)}` })
+  }, [companion])
 
   // The quiz opens over the paused video when the player is wide enough, otherwise just under it.
   const frame = useRef<HTMLDivElement | null>(null)
@@ -242,7 +254,7 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
     const result = await api<AnswerResult>(`/learning-room/quizzes/${quizId}/answers`, { method: 'POST', body: { questionId: item.id, choice } })
     setQuiz(current => current && current.quiz?.id === quizId ? { ...current, results: { ...current.results, [item.id]: result } } : current)
   }
-  const quizCard = (overlay: boolean) => quiz ? <QuizCard overlay={overlay} state={quiz} atEnd={duration !== null && quiz.toSec >= duration - 1} onAnswer={answer} onNext={() => setQuiz(current => current ? { ...current, index: current.index + 1 } : current)} onFinish={() => closeQuiz(true)} onSkip={() => closeQuiz(false)} onWatchAgain={seconds => { closeQuiz(true, false); seek(seconds) }} onAskCly={(item, result) => askCly(companion, quizQuote(item, result))} /> : null
+  const quizCard = (overlay: boolean) => quiz ? <QuizCard overlay={overlay} state={quiz} atEnd={duration !== null && quiz.toSec >= duration - 1} onAnswer={answer} onNext={() => setQuiz(current => current ? { ...current, index: current.index + 1 } : current)} onFinish={() => closeQuiz(true)} onSkip={() => closeQuiz(false)} onWatchAgain={seconds => { closeQuiz(true, false); seek(seconds) }} onAskCly={(item, result) => result ? askCly(companion, quizQuote(item, result)) : askForHint(item)} /> : null
   return <ClyTimeLinkContext.Provider value={seek}>
     <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0"><p className={EYEBROW}>Learning Room</p><h2 className="mt-1 text-xl font-semibold tracking-tight">{video.title}</h2><p className="mt-1 text-sm text-ink-2">{video.channel}{duration !== null ? ` · ${formatClock(duration)}` : ''}</p></div>
@@ -266,7 +278,7 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
         {outOfMinutes ? <p role="status" className="rounded-xl bg-rose/30 p-3 text-xs text-rose-ink">You have used today’s Cly minutes. The video keeps playing; Ask Cly and quizzes come back at 5:30 AM IST.</p> : null}
         {notice ? <p role="status" className="text-xs text-ink-2">{notice}</p> : null}
         <p className="text-[11px] leading-5 text-ink-muted">The video belongs to its creator and plays from YouTube. <a className="underline" href={`https://www.youtube.com/watch?v=${video.videoId}&t=${Math.floor(time)}s`} target="_blank" rel="noopener noreferrer">Watch on YouTube</a></p>
-        <ClyCompanion key={`${profileId}:${questionId}`} handle={companion} questionId={questionId} questionLabel="This video" turnContext={turnContext} onVoiceActive={onVoiceActive} resumeLastDoubtOnOpen={resumeLastDoubtOnOpen} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} defaultTeachingStyle={health?.teachingStyle} teachingStyles={health?.teachingStyles} onProgress={afterReply} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
+        <ClyCompanion key={`${profileId}:${questionId}`} handle={companion} questionId={questionId} questionLabel="This video" turnContext={turnContext} ask={ask} onVoiceActive={onVoiceActive} resumeLastDoubtOnOpen={resumeLastDoubtOnOpen} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} defaultTeachingStyle={health?.teachingStyle} teachingStyles={health?.teachingStyles} onProgress={afterReply} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
     </div>
   </ClyTimeLinkContext.Provider>
 }

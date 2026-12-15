@@ -160,6 +160,11 @@ export function createStore(filename, { now = () => Date.now(), transactionRunne
       PRIMARY KEY(user_id,day),
       FOREIGN KEY(user_id) REFERENCES cly_users(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS cly_room_quizzes (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, video_id TEXT NOT NULL CHECK(length(video_id) = 11),
+      quiz_json TEXT NOT NULL CHECK(length(quiz_json) <= 16384), created_at INTEGER NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES cly_users(id) ON DELETE CASCADE
+    );
   `);
 
   // Additive migration for a pilot database created before scoped sessions.
@@ -249,6 +254,7 @@ export function createStore(filename, { now = () => Date.now(), transactionRunne
     run('DELETE FROM cly_sessions WHERE expires_at<=?', time);
     run('DELETE FROM cly_used_nonces WHERE expires_at<=?', Math.floor(time / 1000));
     run('DELETE FROM cly_daily_usage WHERE day<?', usageDay(time - 8 * 86_400_000));
+    run('DELETE FROM cly_room_quizzes WHERE created_at<?', time - 8 * 86_400_000);
   }
 
   const store = {
@@ -712,6 +718,18 @@ export function createStore(filename, { now = () => Date.now(), transactionRunne
     dailyTokens(userId, day) {
       identity(userId);
       return all('SELECT tokens FROM cly_daily_usage WHERE user_id=? AND day=?', userId, day)[0]?.tokens ?? 0;
+    },
+    /** A Learning Room quiz with its keys, kept until the learner answers it; returns its id. */
+    saveRoomQuiz(userId, videoId, quiz) {
+      identity(userId);
+      const id = randomUUID();
+      run('INSERT INTO cly_room_quizzes(id,user_id,video_id,quiz_json,created_at) VALUES(?,?,?,?,?)', id, userId, videoId, JSON.stringify(quiz), now());
+      return id;
+    },
+    getRoomQuiz(userId, id) {
+      identity(userId);
+      const row = typeof id === 'string' ? all('SELECT video_id,quiz_json FROM cly_room_quizzes WHERE id=? AND user_id=?', id, userId)[0] : null;
+      return row ? { videoId: row.video_id, ...JSON.parse(row.quiz_json) } : null;
     },
     /** Explicit account erasure utility; all owned rows cascade, including sessions. */
     deleteUserData(userId) {

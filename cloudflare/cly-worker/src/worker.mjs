@@ -10,8 +10,7 @@ import { normalizeTeachingStyle } from '../../../server/teaching-style.mjs'
 import { buildDemoCurriculum, DEMO_PAPER_PDF } from '../../../server/curriculum.mjs'
 import tutor15 from '../../../data/tutor15_questions.json' with { type: 'json' }
 import paper from '../../../data/papers/cat2025-slot1-full.json' with { type: 'json' }
-import demoLessons from '../../../data/video-lessons/demo-lessons.json' with { type: 'json' }
-import { buildVideoLessons } from '../../../server/video-lessons.mjs'
+import { createLearningRoom } from '../../../server/learning-room/service.mjs'
 import { acceptClientSocket, connectUpstream } from './ws-shim.mjs'
 import { durableObjectDatabase, durableObjectVoiceTickets, nodeRequest, NodeResponse, providerFetch } from './runtime.mjs'
 
@@ -83,6 +82,44 @@ function withHeaders(response, headers) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers: merged })
 }
 
+/** A Learning Room result across the Durable Object boundary, where thrown errors lose their code. */
+async function settle(work) {
+  try { return { value: await work } } catch (error) { return { error: { code: typeof error?.code === 'string' ? error.code : 'FAILED', message: String(error?.message || 'The Learning Room failed.'), tokens: Number.isSafeInteger(error?.tokens) ? error.tokens : 0 } } }
+}
+
+/**
+ * The Learning Room's Gemini side, shared by every reviewer: a video's clips are read once and
+ * kept here (Durable Object storage) for all of them. Gemini calls go through GEMINI_EGRESS.
+ */
+export class LearningRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env)
+    const egress = env.GEMINI_EGRESS ?? null
+    this.room = createLearningRoom({
+      config: workerConfig(env),
+      fetchImpl: (url, init) => new URL(url).hostname === 'generativelanguage.googleapis.com' ? providerFetch(url, init, egress) : fetch(url, init),
+      cache: { get: key => ctx.storage.get(key), put: (key, value) => ctx.storage.put(key, value) },
+    })
+  }
+  check(videoId) { return settle(this.room.check(videoId)) }
+  transcript(videoId, durationSec, fromSec, toSec) { return settle(this.room.transcript(videoId, durationSec, fromSec, toSec)) }
+  quiz(request) { return settle(this.room.quiz(request)) }
+}
+
+/** The shared LearningRoom object as the tutor API calls it. */
+function remoteLearningRoom(env) {
+  const call = async work => {
+    const result = await work(env.LEARNING_ROOM.getByName('shared'))
+    if (result.error) throw Object.assign(new Error(result.error.message), { code: result.error.code, tokens: result.error.tokens })
+    return result.value
+  }
+  return {
+    check: videoId => call(room => room.check(videoId)),
+    transcript: (videoId, durationSec, fromSec, toSec) => call(room => room.transcript(videoId, durationSec, fromSec, toSec)),
+    quiz: request => call(room => room.quiz(request)),
+  }
+}
+
 export class ClyReviewer extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
@@ -94,7 +131,7 @@ export class ClyReviewer extends DurableObject {
         config: this.config,
         store: this.store,
         curriculum: buildDemoCurriculum(tutor15, paper, PAPER_ASSET),
-        videoLessons: buildVideoLessons(demoLessons),
+        learningRoom: remoteLearningRoom(env),
         voiceTickets: durableObjectVoiceTickets(ctx.storage),
         textProvider: async (config, args) => {
           if (!config.apiKey) throw new ProviderError('GEMINI_KEY_MISSING', 'Cly’s live AI connection is not configured yet. The review site owner needs to enable it.', 503)

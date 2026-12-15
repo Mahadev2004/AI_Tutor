@@ -65,7 +65,7 @@ export type ClyCompanionProps = {
   /** Extra page state sent with each turn and voice start, such as a video lesson's playhead. */
   turnContext?: () => Record<string, unknown>
   /** A message the page asks Cly once per id (e.g. a lesson's Recap button), with extra request fields. */
-  ask?: { id: number; text: string; extra?: Record<string, unknown> } | null
+  ask?: { id: number; text: string; mode?: 'explain' | 'hint'; extra?: Record<string, unknown> } | null
   /** Told when a voice session starts and ends, so a page can pause its video. */
   onVoiceActive?: (active: boolean) => void
 }
@@ -263,7 +263,7 @@ export function ClyCompanion({
   useEffect(() => {
     if (!ask || askedId.current === ask.id || !data || busy || voiceBusy || voiceActive || loadingNow.current) return
     askedId.current = ask.id
-    void send(ask.text, 'ask', undefined, ask.extra)
+    void send(ask.text, 'ask', ask.mode, ask.extra)
   })
   useEffect(() => { onVoiceActive?.(voiceActive) }, [voiceActive, onVoiceActive])
 

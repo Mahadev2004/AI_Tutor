@@ -34,12 +34,12 @@ async function staticFile(config, req, res, url) {
 }
 
 /** The local Node service: the tutor API, the built test page and the voice WebSocket. */
-export function createApp({ config = loadConfig(), store: suppliedStore, textProvider, liveFactory } = {}) {
+export function createApp({ config = loadConfig(), store: suppliedStore, textProvider, liveFactory, learningRoom } = {}) {
   if (!suppliedStore) mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 })
   const store = suppliedStore || createStore(config.databasePath)
   // Voice sessions end after CLY_VOICE_IDLE_SECONDS quiet seconds unless the caller supplies its own factory.
   const live = liveFactory ?? ((client, options) => attachLiveSession(client, { idleMs: config.voiceIdleMs ?? null, ...options }))
-  const api = createTutorApi({ config, store, textProvider, liveFactory: live })
+  const api = createTutorApi({ config, store, textProvider, liveFactory: live, learningRoom })
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024, perMessageDeflate: false })
   const server = http.createServer((req, res) => api.handleRequest(req, res, (req, res, url) => staticFile(config, req, res, url)))
   server.requestTimeout = 125_000

@@ -14,6 +14,11 @@
  *  - CLY_DAILY_TOKENS           tokens one learner may use per UTC day, text and voice together
  *                               (default 0 = no limit). Voice counts what the provider bills per turn.
  */
+/**
+ * How the page shows the daily token budget as Cly minutes ("3 min left"). A rough rate:
+ * a minute of Cly is a few text turns or a minute of voice. Plans are sold in minutes.
+ */
+export const TOKENS_PER_CLY_MINUTE = 8000
 export const VOICE_COST_DEFAULTS = Object.freeze({ toneTool: false, pointAt: 'named', triggerTokens: 32000, targetTokens: 16000, silenceHoldMs: 1500 })
 
 function whole(value, fallback, min, max, name) {

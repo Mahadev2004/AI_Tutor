@@ -18,13 +18,16 @@
   },
   "vars": {
     "CLY_PUBLIC_ORIGIN": "https://cly.clymber-lab.workers.dev",
-    "CLY_VOICE": "Achernar"
+    "CLY_VOICE": "Achernar",
+    // Daily Cly budget per learner, text and voice together (server/cost.mjs). 24,000 tokens shows
+    // as 3 Cly minutes (TOKENS_PER_CLY_MINUTE); it applies to practice as well as the Learning Room.
+    "CLY_DAILY_TOKENS": "24000"
   },
   // GEMINI_API_KEY is a secret: npx wrangler secret put GEMINI_API_KEY -c cloudflare/cly-worker/wrangler.jsonc
   "durable_objects": {
-    "bindings": [{ "name": "REVIEWERS", "class_name": "ClyReviewer" }]
+    "bindings": [{ "name": "REVIEWERS", "class_name": "ClyReviewer" }, { "name": "LEARNING_ROOM", "class_name": "LearningRoom" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClyReviewer"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClyReviewer"] }, { "tag": "v2", "new_sqlite_classes": ["LearningRoom"] }],
   // All Gemini calls (text and Live) go through this binding. See ../README.md.
   "services": [{ "binding": "GEMINI_EGRESS", "service": "cly-gemini-egress" }],
   "observability": { "enabled": true },

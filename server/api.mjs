@@ -11,10 +11,13 @@ import { normalizeTeachingStyle } from './teaching-style.mjs'
 import { resolveQuestionTone, validActiveSeconds } from './tone.mjs'
 import { assessTutorMessage } from './conduct.mjs'
 import { latestExplanationFeedback } from './personalization.mjs'
-import { usageDay, usageSection } from './cost.mjs'
+import { TOKENS_PER_CLY_MINUTE, usageDay, usageSection } from './cost.mjs'
 import { diagramIn, rememberDiagram, withCachedVisual } from './visual-cache.mjs'
 import { questionFingerprint } from './reviewed-visuals.mjs'
-import { buildLecture, buildRecap, buildVideoLessons, gradeAnswer, LECTURE_VOICE_LIMIT_CHARS, lessonIdOf, lessonQuestion, loadDemoVideoLessons, normaliseCitations, readLessonPosition, readRecap, revealNote, toClientLesson } from './video-lessons.mjs'
+import { buildRoomContext, contextWindow, DURATION_SLACK_SEC, MAX_VIDEO_SEC, normaliseCitations, readRoomPosition, roomQuestion, roomQuestionId, roomVideoIdOf } from './learning-room/context.mjs'
+import { parseYouTubeLink, VideoUnavailable } from './learning-room/link.mjs'
+import { gradeQuizAnswer, MIN_QUIZ_SEGMENT_SEC, QuizUnavailable, toClientQuiz } from './learning-room/quiz.mjs'
+import { createLearningRoom, loadMockSource } from './learning-room/service.mjs'
 
 export const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
@@ -92,7 +95,7 @@ function loopback(address) { return address === '::1' || address === '127.0.0.1'
  */
 export function createTutorApi({
   config, store, textProvider = generateText, liveFactory = attachLiveSession,
-  curriculum: suppliedCurriculum, voiceTickets, sourceResponse, videoLessons: suppliedVideoLessons,
+  curriculum: suppliedCurriculum, voiceTickets, sourceResponse, learningRoom: suppliedLearningRoom,
 } = {}) {
   const keyMissingMessage = config?.publicReview
     ? 'Cly’s live voice connection is not configured yet. The review site owner needs to enable it.'
@@ -103,8 +106,8 @@ export function createTutorApi({
   const rates = new Map()
   const curriculum = suppliedCurriculum || (config.mode === 'demo' ? loadDemoCurriculum(config.root) : { questions: [], banks: [], sources: new Map() })
   const demoQuestions = curriculum.questions
-  // Video lessons are a local and review-site test feature; site mode has none.
-  const videoLessons = config.mode !== 'demo' ? buildVideoLessons([]) : suppliedVideoLessons || loadDemoVideoLessons(config.root)
+  // The Learning Room is a local and review-site test feature; site mode has none.
+  const learningRoom = config.mode !== 'demo' ? null : suppliedLearningRoom || createLearningRoom({ config, mockSource: config.provider === 'mock' ? loadMockSource(config.root) : null })
   const seededDemoUsers = new Set()
   function seedDemoUser(userId) {
     if (config.mode !== 'demo' || seededDemoUsers.has(userId)) return
@@ -171,48 +174,81 @@ export function createTutorApi({
       else rememberDiagram(store, question, message, diagramIn(answer), effectiveMode(question, requestedMode))
     } catch {}
   }
-  /** The lesson and Cly's lecture for a video-lesson conversation; null for any other question. */
-  function lessonLecture(question, body, limitChars) {
+  /**
+   * Cly's lecture for a Learning Room doubt: the last two minutes before the pause, read
+   * clip by clip as needed. Null for any other question; a room question needs a position.
+   */
+  async function roomLecture(question, body) {
+    const videoId = roomVideoIdOf(question.id)
+    if (!videoId) return null
+    if (!learningRoom) throw new AppError(404, 'NOT_FOUND', 'The Learning Room is not available here.')
     let position
-    try { position = readLessonPosition(body) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
-    const lesson = videoLessons.get(lessonIdOf(question.id))
-    return lesson ? { lesson, position, question: { ...question, lecture: buildLecture(lesson, { ...position, limitChars }) } } : null
-  }
-  /** Adds a Recap's study record to the lecture position; only a video lesson takes one. */
-  function addRecap(video, body, messages) {
-    if (body.recap === undefined) return
-    if (!video) throw new AppError(400, 'INVALID_INPUT', 'A recap is only for a video lesson.')
-    let record
-    try { record = readRecap(body.recap) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
-    const asked = messages.filter(item => item.role === 'USER').map(item => item.contentMarkdown)
-    video.question.lecture.position += `\n\n${buildRecap(video.lesson, record, asked)}`
-  }
-  async function handleVideoApi(req, res, url, session) {
-    const method = req.method
-    if (url.pathname === `${PREFIX}/video-lessons`) {
-      if (method !== 'GET') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
-      return json(res, 200, { lessons: videoLessons.list() })
+    try { position = readRoomPosition(body) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
+    const { fromSec, toSec } = contextWindow(position.videoSec)
+    let transcript
+    try { transcript = await learningRoom.transcript(videoId, position.videoDurationSec, fromSec, toSec) } catch {
+      throw new AppError(502, 'VIDEO_READ_FAILED', 'Cly could not read this part of the video just now. Try again in a moment.')
     }
-    const match = /^\/video-lessons\/(yt-[A-Za-z0-9_-]{11})(?:\/(answers|notes\/(n\d{1,4})\/reveal))?$/.exec(url.pathname.slice(PREFIX.length))
-    const lesson = match && videoLessons.get(match[1])
-    if (!lesson) throw new AppError(404, 'NOT_FOUND', 'This video lesson is not available.')
-    if (method === 'GET' && !match[2]) {
-      const question = store.saveQuestion(session.userId, lessonQuestion(lesson))
-      return json(res, 200, { lesson: toClientLesson(lesson), questionId: question.id })
+    const lecture = buildRoomContext({ label: question.stem, durationSec: position.videoDurationSec, atSec: position.videoSec, ...transcript })
+    return { lines: transcript.lines, question: { ...question, lecture } }
+  }
+  const seconds = (value, name) => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new AppError(400, 'INVALID_INPUT', `Invalid ${name}.`)
+    return value
+  }
+  async function handleRoomApi(req, res, url, session) {
+    if (!learningRoom) throw new AppError(404, 'NOT_FOUND', 'The Learning Room is not available here.')
+    const path = url.pathname.slice(PREFIX.length)
+    if (path === '/learning-room/allowance') {
+      if (req.method !== 'GET') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+      const usedTokens = config.dailyTokens && typeof store.dailyTokens === 'function' ? store.dailyTokens(session.userId, usageDay()) : 0
+      return json(res, 200, { limitTokens: config.dailyTokens || null, usedTokens, tokensPerMinute: TOKENS_PER_CLY_MINUTE })
     }
-    if (method !== 'POST' || !match[2]) throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
+    if (req.method !== 'POST') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
     const body = await readJson(req)
-    rate(`lesson:${session.userId}`, 60)
-    if (match[2] === 'answers') {
-      keys(body, ['questionId', 'format', 'choice', 'value'])
-      const result = gradeAnswer(lesson, string(body.questionId, 16, 'Question'), body)
-      if (!result) throw new AppError(400, 'INVALID_ANSWER', 'Choose an option or type a number.')
+    rate(`room:${session.userId}`, 30)
+    if (path === '/learning-room/videos') {
+      keys(body, ['url'])
+      const link = parseYouTubeLink(string(body.url, 2048, 'Link'))
+      if (!link) throw new AppError(400, 'INVALID_LINK', 'That is not a YouTube video link. Paste a link such as https://www.youtube.com/watch?v=… or https://youtu.be/…')
+      let video
+      try { video = await learningRoom.check(link.videoId) } catch (error) {
+        if (error instanceof VideoUnavailable || error?.code === 'NOT_EMBEDDABLE' || error?.code === 'NOT_FOUND') throw new AppError(error.code === 'YOUTUBE_UNREACHABLE' ? 502 : 400, error.code, error.message)
+        throw new AppError(502, 'YOUTUBE_UNREACHABLE', 'YouTube could not be reached. Try again in a moment.')
+      }
+      const question = store.saveQuestion(session.userId, roomQuestion(video))
+      return json(res, 200, { video: { videoId: link.videoId, startSec: link.startSec, title: video.title, channel: video.channel }, questionId: question.id, maxDurationSec: MAX_VIDEO_SEC })
+    }
+    const quizMatch = /^\/learning-room\/videos\/([A-Za-z0-9_-]{11})\/quizzes$/.exec(path)
+    if (quizMatch) {
+      keys(body, ['fromSec', 'toSec', 'videoDurationSec'])
+      const question = store.getQuestion(session.userId, roomQuestionId(quizMatch[1]))
+      if (!question) throw new AppError(404, 'NOT_FOUND', 'Open this video in the Learning Room first.')
+      const durationSec = seconds(body.videoDurationSec, 'video length')
+      const fromSec = seconds(body.fromSec, 'start')
+      const toSec = Math.min(seconds(body.toSec, 'end'), durationSec)
+      if (durationSec === 0 || durationSec > MAX_VIDEO_SEC + DURATION_SLACK_SEC || fromSec >= toSec) throw new AppError(400, 'INVALID_INPUT', 'Invalid part of the video.')
+      if (toSec - fromSec < MIN_QUIZ_SEGMENT_SEC) throw new AppError(422, 'QUIZ_TOO_SHORT', 'Watch at least a minute more before a quiz.')
+      available(session.userId); withinBudget(session.userId)
+      let made
+      try { made = await learningRoom.quiz({ videoId: quizMatch[1], title: question.topic, durationSec, fromSec, toSec }) } catch (error) {
+        if (error instanceof QuizUnavailable || error?.code === 'QUIZ_UNAVAILABLE') throw new AppError(422, 'QUIZ_UNAVAILABLE', error.message)
+        throw new AppError(502, 'QUIZ_FAILED', 'Cly could not make a quiz just now. Try again in a moment.')
+      }
+      if (made.tokens > 0) countUsage(session.userId)(made.tokens)
+      const quiz = { fromSec, toSec, questions: made.questions }
+      return json(res, 200, { quiz: toClientQuiz(store.saveRoomQuiz(session.userId, quizMatch[1], quiz), quiz) })
+    }
+    const answerMatch = /^\/learning-room\/quizzes\/([0-9a-f-]{36})\/answers$/.exec(path)
+    if (answerMatch) {
+      keys(body, ['questionId', 'choice'])
+      const quiz = store.getRoomQuiz(session.userId, answerMatch[1])
+      if (!quiz) throw new AppError(404, 'NOT_FOUND', 'This quiz is not available.')
+      const result = gradeQuizAnswer(quiz, string(body.questionId, 8, 'Question'), body.choice)
+      if (!result) throw new AppError(400, 'INVALID_ANSWER', 'Choose one of the options.')
       return json(res, 200, result)
     }
-    keys(body, [])
-    const revealed = revealNote(lesson, match[3])
-    if (!revealed) throw new AppError(404, 'NOT_FOUND', 'This note has no answer to show.')
-    return json(res, 200, revealed)
+    throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
   }
   const countUsage = userId => tokens => { try { if (config.dailyTokens && typeof store.addDailyTokens === 'function') store.addDailyTokens(userId, usageDay(), tokens) } catch {} }
   function dashboardAccess(session) {
@@ -387,7 +423,7 @@ export function createTutorApi({
       return json(res, 200, { profile })
     }
     if (path === '/dashboard' || path.startsWith('/dashboard/')) return handleDashboardApi(req, res, url, session)
-    if (path === '/video-lessons' || path.startsWith('/video-lessons/')) return handleVideoApi(req, res, url, session)
+    if (path.startsWith('/learning-room/')) return handleRoomApi(req, res, url, session)
     if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion), banks: curriculum.banks })
     if (method === 'GET' && (path === '/conversations' || path === '/usage')) {
       if (url.searchParams.getAll('questionId').length !== 1 || [...url.searchParams.keys()].some(key => key !== 'questionId')) throw new AppError(400, 'INVALID_INPUT', 'Choose the current question.')
@@ -451,10 +487,7 @@ export function createTutorApi({
       return json(res, 200, store.setMessageFeedback(session.userId, value.id, messageId, body.rating))
     }
     if (match[2] === 'retry') {
-      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds', 'recap'])
-      const video = lessonLecture(question, body)
-      // A recap tried again carries its study record again; the exchange being replaced is not "asked".
-      addRecap(video, body, store.listMessages(session.userId, value.id).slice(0, -2))
+      keys(body, ['messageId', 'clientTurnId', 'language', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'videoDurationSec'])
       const messageId = string(body.messageId, 128, 'Message identifier')
       const clientTurnId = string(body.clientTurnId, 100, 'Retry identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid retry identifier.')
@@ -482,10 +515,11 @@ export function createTutorApi({
         const originalHistory = store.listMessages(session.userId, value.id)
         const history = originalHistory.slice(0, -2).filter(item => target.mode !== 'hint' || item.hintOnly)
         const explanationFeedback = latestExplanationFeedback(originalHistory, { hint: effectiveMode(question, target.mode) === 'hint' })
-        // A lesson's diagrams are not kept for reuse: one lesson spans many problems.
+        // A video's diagrams are not kept for reuse: one video spans many problems.
+        const video = await roomLecture(question, body)
         const shared = video ? video.question : withCachedVisual(store, question, effectiveMode(question, target.mode))
         const reply = await textProvider(config, { question: shared, message: target.message, history, mode: target.mode, language: selectedLanguage, teachingStyle: style, learnerProfile, explanationFeedback, signal: controller.signal, onUsage: countUsage(session.userId) })
-        const answer = video ? normaliseCitations(reply, video.lesson) : reply
+        const answer = video ? normaliseCitations(reply, video.lines) : reply
         if (!video) reuseDiagram(shared, target.message, answer, target.mode)
         if (controller.signal.aborted || !store.getSession(session.token)) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitReplyRetry(session.userId, value.id, clientTurnId, messageId, answer)
@@ -496,9 +530,7 @@ export function createTutorApi({
       }
     }
     if (match[2] === 'turns') {
-      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds', 'recap'])
-      const video = lessonLecture(question, body)
-      addRecap(video, body, store.listMessages(session.userId, value.id))
+      keys(body, ['message', 'clientTurnId', 'mode', 'language', 'intent', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'videoDurationSec'])
       const message = string(body.message, 2000, 'Message')
       const clientTurnId = string(body.clientTurnId, 100, 'Turn identifier')
       if (!/^[A-Za-z0-9_-]+$/.test(clientTurnId)) throw new AppError(400, 'INVALID_INPUT', 'Invalid turn identifier.')
@@ -518,12 +550,13 @@ export function createTutorApi({
       const onClose = () => { if (!res.writableEnded) controller.abort() }
       res.on('close', onClose)
       try {
+        const video = summary ? null : await roomLecture(question, body)
         const shared = summary ? question : video ? video.question : withCachedVisual(store, question, effectiveMode(question, requestedMode))
         const reply = summary ? progressReply(store.getProgress(session.userId), selectedLanguage, message) : await textProvider(config, {
           question: shared, message, history: store.listMessages(session.userId, value.id),
           mode: requestedMode, language: selectedLanguage, teachingStyle: style, learnerProfile, signal: controller.signal, onUsage: countUsage(session.userId),
         })
-        const answer = video && !summary ? normaliseCitations(reply, video.lesson) : reply
+        const answer = video ? normaliseCitations(reply, video.lines) : reply
         if (!summary && !video) reuseDiagram(shared, message, answer, requestedMode)
         if (controller.signal.aborted) return json(res, 409, { error: { code: 'CANCELLED', message: 'This reply was stopped because the session changed.' } })
         store.commitTurn(session.userId, value.id, clientTurnId, { userText: message, assistantText: answer, mode: summary ? 'SUMMARY' : 'TEXT', hintOnly: effectiveMode(question, requestedMode) === 'hint' })
@@ -534,10 +567,8 @@ export function createTutorApi({
       }
     }
     if (match[2] === 'voice-ticket') {
-      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'openCheckId', 'revealedNoteIds'])
+      keys(body, ['voice', 'language', 'mode', 'teachingStyle', 'fallbackTeachingStyle', 'fallbackVoice', 'activeSeconds', 'videoSec', 'videoDurationSec'])
       const selectedMode = mode(body.mode)
-      // A voice session hears the lesson position from when it starts.
-      const lessonPosition = lessonLecture(question, body)?.position
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
       const { selectedLanguage, style, voice } = resolvePreferences(body, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, body.activeSeconds).style })
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
@@ -545,9 +576,11 @@ export function createTutorApi({
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', keyMissingMessage)
       available(session.userId); rate(`voice:${session.userId}`, 10)
       const now = Date.now()
+      // A voice session on a Learning Room video hears the two minutes before the pause, as at its start.
+      const roomLectureText = (await roomLecture(question, body))?.question.lecture
       // Issuing replaces unused tickets for this session; a repeated button press cannot grow memory.
       const ticket = randomBytes(32).toString('base64url')
-      tickets.issue(ticket, { sessionHash: sessionHash(session.token), userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style, preferenceInputs: preferenceInputs(body), lessonPosition }, { now })
+      tickets.issue(ticket, { sessionHash: sessionHash(session.token), userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style, preferenceInputs: preferenceInputs(body), roomLecture: roomLectureText }, { now })
       return json(res, 200, { ticket, wsPath: `${PREFIX}/live?ticket=${ticket}`, expiresIn: 30 })
     }
     throw new AppError(404, 'NOT_FOUND', 'This endpoint does not exist.')
@@ -583,7 +616,7 @@ export function createTutorApi({
       const learnerProfile = store.getLearningProfile(session.userId, { topic: question.topic })
       settings = resolvePreferences(item.preferenceInputs || {}, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, item.preferenceInputs?.activeSeconds).style })
       const messages = store.listMessages(session.userId, item.conversationId)
-      const video = item.lessonPosition ? lessonLecture(question, item.lessonPosition, LECTURE_VOICE_LIMIT_CHARS) : null
+      const video = item.roomLecture ? { question: { ...question, lecture: item.roomLecture } } : null
       liveContext = {
         systemInstruction: buildTutorInstruction(video ? video.question : question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }),
         visualQuestion: effectiveMode(question, item.mode) === 'hint' ? { ...question, mode: 'hint' } : video ? question : withCachedVisual(store, question, item.mode),

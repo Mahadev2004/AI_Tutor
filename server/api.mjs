@@ -232,6 +232,8 @@ export function createTutorApi({
       available(session.userId); withinBudget(session.userId)
       let made
       try { made = await learningRoom.quiz({ videoId: quizMatch[1], title: question.topic, durationSec, fromSec, toSec }) } catch (error) {
+        // A quiz that fails after Gemini answered still used the learner's allowance.
+        if (Number.isSafeInteger(error?.tokens) && error.tokens > 0) countUsage(session.userId)(error.tokens)
         if (error instanceof QuizUnavailable || error?.code === 'QUIZ_UNAVAILABLE') throw new AppError(422, 'QUIZ_UNAVAILABLE', error.message)
         throw new AppError(502, 'QUIZ_FAILED', 'Cly could not make a quiz just now. Try again in a moment.')
       }
@@ -575,9 +577,10 @@ export function createTutorApi({
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved references. Set CLY_PROVIDER=gemini and a Gemini API key to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', keyMissingMessage)
       available(session.userId); rate(`voice:${session.userId}`, 10)
-      const now = Date.now()
       // A voice session on a Learning Room video hears the two minutes before the pause, as at its start.
+      // Read first: a clip Gemini has not read yet can take a while, and the ticket's 30 seconds start after.
       const roomLectureText = (await roomLecture(question, body))?.question.lecture
+      const now = Date.now()
       // Issuing replaces unused tickets for this session; a repeated button press cannot grow memory.
       const ticket = randomBytes(32).toString('base64url')
       tickets.issue(ticket, { sessionHash: sessionHash(session.token), userId: session.userId, conversationId: value.id, expiresAt: now + 30_000, voice, language: selectedLanguage, mode: selectedMode, teachingStyle: style, preferenceInputs: preferenceInputs(body), roomLecture: roomLectureText }, { now })

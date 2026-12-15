@@ -84,7 +84,7 @@ function withHeaders(response, headers) {
 
 /** A Learning Room result across the Durable Object boundary, where thrown errors lose their code. */
 async function settle(work) {
-  try { return { value: await work } } catch (error) { return { error: { code: typeof error?.code === 'string' ? error.code : 'FAILED', message: String(error?.message || 'The Learning Room failed.') } } }
+  try { return { value: await work } } catch (error) { return { error: { code: typeof error?.code === 'string' ? error.code : 'FAILED', message: String(error?.message || 'The Learning Room failed.'), tokens: Number.isSafeInteger(error?.tokens) ? error.tokens : 0 } } }
 }
 
 /**
@@ -110,7 +110,7 @@ export class LearningRoom extends DurableObject {
 function remoteLearningRoom(env) {
   const call = async work => {
     const result = await work(env.LEARNING_ROOM.getByName('shared'))
-    if (result.error) throw Object.assign(new Error(result.error.message), { code: result.error.code })
+    if (result.error) throw Object.assign(new Error(result.error.message), { code: result.error.code, tokens: result.error.tokens })
     return result.value
   }
   return {

@@ -113,6 +113,9 @@ test('a quiz keeps only the questions a second model answers the same way, and g
   assert.deepEqual(gradeQuizAnswer({ questions: quiz.questions }, 'q2', 'c'), { correct: true, response: 'C', answer: 'C', explanation: 'Because 3.', sourceStartSec: 60, sourceEndSec: 540 })
   assert.equal(gradeQuizAnswer({ questions: quiz.questions }, 'q2', 'E'), null)
   assert.equal(readQuizReply({ questions: [question(1, 'A'), question(2, 'A'), question(3, 'A'), question(4, 'A')] }, segment).length, 3)
+  // When the two models agree on fewer than two questions, the tokens already spent still count.
+  replies.push({ questions: [question(1, 'A'), question(2, 'B')] }, { answers: [{ id: 'q1', working: '', answer: 'B' }, { id: 'q2', working: '', answer: 'B' }] })
+  await assert.rejects(geminiQuiz(segment, { apiKey: 'test-key-1234567890', fetchImpl, backoffMs: [] }), { code: 'QUIZ_UNAVAILABLE', tokens: 240 })
 })
 
 test('the practice prompt is unchanged: no Learning Room text without a lecture', () => {

@@ -86,21 +86,25 @@ export function readQuizReply(reply, { fromSec, toSec }) {
   }).slice(0, 3).map((item, index) => ({ id: `q${index + 1}`, ...item }))
 }
 
-/** Writes and checks a quiz on a stretch with Gemini; `usage` is the tokens it cost. */
+/** Writes and checks a quiz on a stretch with Gemini; `tokens` is what it cost, also on an error thrown after a reply. */
 export async function geminiQuiz(segment, gemini) {
   let tokens = 0
   const count = usage => { tokens += usage.inputTokens + usage.outputTokens + usage.thoughtTokens }
-  const written = await callGeminiJson({ ...gemini, model: QUIZ_WRITE_MODEL, parts: [{ text: quizPrompt(segment, 3) }], responseSchema: QUIZ_SCHEMA, thinkingLevel: 'medium', maxOutputTokens: 8_192, timeoutMs: 90_000 })
-  count(written.usage)
-  const drafts = readQuizReply(JSON.parse(written.text), segment)
-  if (!drafts.length) throw new QuizUnavailable('Cly could not write questions on this part of the video. Watch a little more and try again.')
-  const checked = await callGeminiJson({ ...gemini, model: QUIZ_VERIFY_MODEL, parts: [{ text: verifyPrompt(segment, drafts) }], responseSchema: VERIFY_SCHEMA, thinkingLevel: 'medium', maxOutputTokens: 4_096, timeoutMs: 60_000 })
-  count(checked.usage)
-  const second = new Map((JSON.parse(checked.text).answers ?? []).map(item => [item.id, item.answer]))
-  // Only questions both models answer the same way are asked.
-  const agreed = drafts.filter(item => second.get(item.id) === item.answer).map((item, index) => ({ ...item, id: `q${index + 1}` }))
-  if (agreed.length < 2) throw new QuizUnavailable('Cly could not write questions it is sure of for this part of the video. Try again a little later in the video.')
-  return { questions: agreed, tokens }
+  try {
+    const written = await callGeminiJson({ ...gemini, model: QUIZ_WRITE_MODEL, parts: [{ text: quizPrompt(segment, 3) }], responseSchema: QUIZ_SCHEMA, thinkingLevel: 'medium', maxOutputTokens: 8_192, timeoutMs: 90_000 })
+    count(written.usage)
+    const drafts = readQuizReply(JSON.parse(written.text), segment)
+    if (!drafts.length) throw new QuizUnavailable('Cly could not write questions on this part of the video. Watch a little more and try again.')
+    const checked = await callGeminiJson({ ...gemini, model: QUIZ_VERIFY_MODEL, parts: [{ text: verifyPrompt(segment, drafts) }], responseSchema: VERIFY_SCHEMA, thinkingLevel: 'medium', maxOutputTokens: 4_096, timeoutMs: 60_000 })
+    count(checked.usage)
+    const second = new Map((JSON.parse(checked.text).answers ?? []).map(item => [item.id, item.answer]))
+    // Only questions both models answer the same way are asked.
+    const agreed = drafts.filter(item => second.get(item.id) === item.answer).map((item, index) => ({ ...item, id: `q${index + 1}` }))
+    if (agreed.length < 2) throw new QuizUnavailable('Cly could not write questions it is sure of for this part of the video. Try again a little later in the video.')
+    return { questions: agreed, tokens }
+  } catch (error) {
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { tokens })
+  }
 }
 
 /** Mock mode: "which line did the teacher say?" questions from the transcript, no Gemini. */

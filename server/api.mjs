@@ -230,13 +230,16 @@ export function createTutorApi({
       if (durationSec === 0 || durationSec > MAX_VIDEO_SEC + DURATION_SLACK_SEC || fromSec >= toSec) throw new AppError(400, 'INVALID_INPUT', 'Invalid part of the video.')
       if (toSec - fromSec < MIN_QUIZ_SEGMENT_SEC) throw new AppError(422, 'QUIZ_TOO_SHORT', 'Watch at least a minute more before a quiz.')
       available(session.userId); withinBudget(session.userId)
+      // One Cly operation at a time per learner, as for text turns: parallel quizzes cannot overrun the budget.
+      const operation = { sessionToken: session.token, cancel: () => {} }
+      active.set(session.userId, operation)
       let made
       try { made = await learningRoom.quiz({ videoId: quizMatch[1], title: question.topic, durationSec, fromSec, toSec }) } catch (error) {
         // A quiz that fails after Gemini answered still used the learner's allowance.
         if (Number.isSafeInteger(error?.tokens) && error.tokens > 0) countUsage(session.userId)(error.tokens)
         if (error instanceof QuizUnavailable || error?.code === 'QUIZ_UNAVAILABLE') throw new AppError(422, 'QUIZ_UNAVAILABLE', error.message)
         throw new AppError(502, 'QUIZ_FAILED', 'Cly could not make a quiz just now. Try again in a moment.')
-      }
+      } finally { if (active.get(session.userId) === operation) active.delete(session.userId) }
       if (made.tokens > 0) countUsage(session.userId)(made.tokens)
       const quiz = { fromSec, toSec, questions: made.questions }
       return json(res, 200, { quiz: toClientQuiz(store.saveRoomQuiz(session.userId, quizMatch[1], quiz), quiz) })
@@ -577,6 +580,8 @@ export function createTutorApi({
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved references. Set CLY_PROVIDER=gemini and a Gemini API key to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', keyMissingMessage)
       available(session.userId); rate(`voice:${session.userId}`, 10)
+      // An exhausted allowance must not start paid clip reads below.
+      if (roomVideoIdOf(question.id)) withinBudget(session.userId)
       // A voice session on a Learning Room video hears the two minutes before the pause, as at its start.
       // Read first: a clip Gemini has not read yet can take a while, and the ticket's 30 seconds start after.
       const roomLectureText = (await roomLecture(question, body))?.question.lecture

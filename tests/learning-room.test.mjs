@@ -186,3 +186,28 @@ test('the Learning Room API: open a video, a doubt with the last two minutes, qu
   assert.ok((await call('/learning-room/allowance', { cookie })).data.usedTokens >= 24000)
   assert.equal((await call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })).data.error.code, 'DAILY_LIMIT')
 })
+
+test('a learner makes one quiz at a time, so parallel quizzes cannot pass the daily budget together', async t => {
+  const store = createStore(':memory:')
+  const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_DAILY_TOKENS: '24000' })
+  const slowRoom = {
+    check: async videoId => ({ videoId, url: '', title: 'T', channel: 'C' }),
+    transcript: async () => ({ lines: [], board: [] }),
+    quiz: async () => { await new Promise(resolve => setTimeout(resolve, 300)); return { questions: [{ id: 'q1', question: 'Q?', options: ['A', 'B', 'C', 'D'].map(key => ({ key, text: key })), answer: 'A', explanation: 'E', sourceStartSec: 0, sourceEndSec: 60 }], tokens: 100 } },
+  }
+  const app = createApp({ config, store, learningRoom: slowRoom })
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
+  t.after(async () => { await app.close(); store.close() })
+  const base = `http://127.0.0.1:${app.server.address().port}/api/cly`
+  const call = async (path, { cookie, body } = {}) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { origin: config.publicOrigin, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] }
+  }
+  const cookie = (await call('/demo/login', { body: { profileId: 'learner-a' } })).cookie
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: ID } })).status, 200)
+  const pair = await Promise.all([0, 1].map(() => call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })))
+  assert.deepEqual(pair.map(result => result.status).sort(), [200, 409])
+  assert.equal((await call('/learning-room/allowance', { cookie })).data.usedTokens, 100)
+  // The slot is free again once the quiz is made.
+  assert.equal((await call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })).status, 200)
+})

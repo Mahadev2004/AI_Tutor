@@ -48,7 +48,7 @@ function playerErrorText(code: number) {
   return 'The video could not play here. Try another video.'
 }
 
-type Opened = { video: RoomVideo; questionId: string; maxDurationSec: number }
+type Opened = { video: RoomVideo; questionId: string; maxDurationSec: number; openedAt: number }
 type Shared = { profileId: string; health: Health | null; companion: ClyCompanionHandle; onProgress?: (progress: Progress) => void; resumeLastDoubtOnOpen?: boolean; showTestingControls?: boolean }
 
 export function LearningRoom({ initialVideoId, onOpenVideo, ...shared }: Shared & { initialVideoId: string | null; onOpenVideo: (videoId: string) => void }) {
@@ -63,8 +63,9 @@ export function LearningRoom({ initialVideoId, onOpenVideo, ...shared }: Shared 
     reopened.current = true
     setOpening(true); setError(null)
     try {
-      const result = await api<Opened>('/learning-room/videos', { method: 'POST', body: { url } })
-      setOpened(result); onOpenVideo(result.video.videoId); setLink('')
+      const result = await api<Omit<Opened, 'openedAt'>>('/learning-room/videos', { method: 'POST', body: { url } })
+      // Every open starts a fresh room, even for the video already open (a new start time resets its quizzes).
+      setOpened({ ...result, openedAt: Date.now() }); onOpenVideo(result.video.videoId); setLink('')
     } catch (failure) { setError(errorMessage(failure)) }
     finally { setOpening(false) }
   }, [onOpenVideo])
@@ -86,7 +87,7 @@ export function LearningRoom({ initialVideoId, onOpenVideo, ...shared }: Shared 
       </div>
       {error ? <p id="room-link-error" role="alert" className="mt-2 text-[13px] text-rose-ink">{error}</p> : null}
     </form>
-    {opened ? <Room key={opened.video.videoId} opened={opened} {...shared} /> : !opening ? <p className="rounded-xl border border-dashed border-line-2 p-6 text-center text-sm text-ink-muted">Nothing is playing yet. Paste a link above to start.</p> : null}
+    {opened ? <Room key={opened.openedAt} opened={opened} {...shared} /> : !opening ? <p className="rounded-xl border border-dashed border-line-2 p-6 text-center text-sm text-ink-muted">Nothing is playing yet. Paste a link above to start.</p> : null}
   </section>
 }
 
@@ -108,6 +109,8 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
   useEffect(refreshAllowance, [refreshAllowance])
   const left = minutesLeft(allowance)
   const outOfMinutes = left !== null && left <= 0
+  const outOfMinutesRef = useRef(false)
+  outOfMinutesRef.current = outOfMinutes
 
   // ---- Quizzes. Each covers the video since the last one (or since the learner started).
   const doneStops = useRef(new Set<number>())
@@ -143,7 +146,8 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
     const length = durationRef.current
     if (length === null || quizOpen.current) return
     const stop = stopReached(quizStops(length), previous, now, doneStops.current)
-    if (stop !== null) { doneStops.current.add(stop); void startQuiz(stop, false) }
+    // With no Cly minutes left the video just keeps playing past a stop.
+    if (stop !== null) { doneStops.current.add(stop); if (!outOfMinutesRef.current) void startQuiz(stop, false) }
   }
   useEffect(() => {
     if (!host.current) return

@@ -24,6 +24,13 @@ export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache
       return mock ? { videoId, url: `https://www.youtube.com/watch?v=${videoId}`, title: 'YouTube video (mock mode)', channel: 'Mock mode' } : checkYouTubeVideo(videoId, { fetchImpl })
     },
     transcript: (videoId, durationSec, fromSec, toSec) => transcriber.between(videoId, durationSec, fromSec, toSec),
+    /**
+     * Starts reading a video once its length is known, so doubts and quizzes find it cached. Returns
+     * at once; the read goes on. (The Worker reads it from an alarm instead: LearningRoom.prepare.)
+     */
+    prepare(videoId, durationSec) {
+      transcriber.between(videoId, durationSec, 0, durationSec).catch(error => console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', videoId, error: String(error?.message ?? error).slice(0, 200) })))
+    },
     async quiz({ videoId, title, durationSec, fromSec, toSec }) {
       const { lines, board } = await transcriber.between(videoId, durationSec, fromSec, toSec)
       const segment = { title, fromSec, toSec, lines, board }

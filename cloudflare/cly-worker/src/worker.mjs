@@ -104,7 +104,27 @@ export class LearningRoom extends DurableObject {
   check(videoId) { return settle(this.room.check(videoId)) }
   transcript(videoId, durationSec, fromSec, toSec) { return settle(this.room.transcript(videoId, durationSec, fromSec, toSec)) }
   quiz(request) { return settle(this.room.quiz(request)) }
+  /** Queues a whole-video read and returns: the alarm reads it, so it outlives the request that asked. */
+  prepare(videoId, durationSec) {
+    return settle((async () => {
+      const queue = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
+      if (!queue.some(item => item.videoId === videoId)) queue.push({ videoId, durationSec })
+      await this.ctx.storage.put(PREPARE_KEY, queue)
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now())
+    })())
+  }
+  async alarm() {
+    const queue = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
+    const next = queue.shift()
+    await this.ctx.storage.put(PREPARE_KEY, queue)
+    if (next) {
+      const result = await settle(this.room.transcript(next.videoId, next.durationSec, 0, next.durationSec))
+      if (result.error) console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', videoId: next.videoId, error: String(result.error.message).slice(0, 200) }))
+    }
+    if (queue.length) await this.ctx.storage.setAlarm(Date.now())
+  }
 }
+const PREPARE_KEY = 'room-prepare'
 
 /** The shared LearningRoom object as the tutor API calls it. */
 function remoteLearningRoom(env) {
@@ -117,6 +137,7 @@ function remoteLearningRoom(env) {
     check: videoId => call(room => room.check(videoId)),
     transcript: (videoId, durationSec, fromSec, toSec) => call(room => room.transcript(videoId, durationSec, fromSec, toSec)),
     quiz: request => call(room => room.quiz(request)),
+    prepare: (videoId, durationSec) => call(room => room.prepare(videoId, durationSec)),
   }
 }
 

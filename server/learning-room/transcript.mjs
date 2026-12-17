@@ -10,7 +10,12 @@ import { callGeminiJson } from './gemini.mjs'
 import { planVideoWindows, stitchWindowTranscriptions } from './stitch.mjs'
 import { parseClockToSeconds } from './time.mjs'
 
-export const CLIP_SEC = 90
+/**
+ * One clip is the whole video (the Learning Room takes up to 15 minutes, MAX_VIDEO_SEC plus
+ * slack). Gemini's clip offsets are documented for uploaded video, not YouTube links, and every
+ * 90 s "clip" call took 40-80 s and sometimes hung (17 Dec 2026): one read per video is faster.
+ */
+export const CLIP_SEC = 905
 export const CLIP_OVERLAP_SEC = 10
 export const TRANSCRIBE_MODEL = 'gemini-3.8-flash'
 /** Read a clip with this model when TRANSCRIBE_MODEL is busy. */
@@ -137,10 +142,12 @@ export function geminiClipReader(gemini) {
       model: TRANSCRIBE_MODEL,
       fallbackModel: TRANSCRIBE_FALLBACK_MODEL,
       parts: [
-        { fileData: { fileUri: `https://www.youtube.com/watch?v=${videoId}`, mimeType: 'video/mp4' }, videoMetadata: { startOffset: `${window.startSec}s`, endOffset: `${window.endSec}s` } },
+        { fileData: { fileUri: `https://www.youtube.com/watch?v=${videoId}`, mimeType: 'video/mp4' } },
         { text: transcriptionPrompt(window.endSec - window.startSec) },
       ],
-      responseSchema: TRANSCRIPTION_SCHEMA, thinkingLevel: 'low', maxOutputTokens: 16_384, timeoutMs: 60_000,
+      responseSchema: TRANSCRIPTION_SCHEMA, thinkingLevel: 'low', maxOutputTokens: 32_768,
+      // Low resolution (66 tokens a frame, not 258): a lecture is mostly speech, and the read is 3-4x faster.
+      mediaResolution: 'MEDIA_RESOLUTION_LOW', stream: true, timeoutMs: 300_000, backoffMs: [10_000],
     })
     return JSON.parse(reply)
   }

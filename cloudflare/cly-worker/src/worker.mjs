@@ -115,16 +115,30 @@ export class LearningRoom extends DurableObject {
   }
   async alarm() {
     const queue = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
-    const next = queue.shift()
+    const index = queue.findIndex(item => (item.notBefore ?? 0) <= Date.now())
+    const next = index >= 0 ? queue.splice(index, 1)[0] : null
     await this.ctx.storage.put(PREPARE_KEY, queue)
     if (next) {
       const result = await settle(this.room.transcript(next.videoId, next.durationSec, 0, next.durationSec))
-      if (result.error) console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', videoId: next.videoId, error: String(result.error.message).slice(0, 200) }))
+      if (result.error) {
+        // Gemini's "high demand" 503s pass in minutes (17 Dec 2026): try again later, then give up.
+        const tries = (next.tries ?? 0) + 1
+        console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', videoId: next.videoId, tries, error: String(result.error.message).slice(0, 200) }))
+        if (tries < PREPARE_TRIES) {
+          const latest = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
+          if (!latest.some(item => item.videoId === next.videoId)) latest.push({ videoId: next.videoId, durationSec: next.durationSec, tries, notBefore: Date.now() + PREPARE_RETRY_MS * 2 ** (tries - 1) })
+          await this.ctx.storage.put(PREPARE_KEY, latest)
+        }
+      }
     }
-    if (queue.length) await this.ctx.storage.setAlarm(Date.now())
+    const rest = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
+    if (rest.length) await this.ctx.storage.setAlarm(Math.max(Date.now(), Math.min(...rest.map(item => item.notBefore ?? 0))))
   }
 }
 const PREPARE_KEY = 'room-prepare'
+/** A failed background read is tried again after 1, 2 and 4 minutes. */
+const PREPARE_TRIES = 4
+const PREPARE_RETRY_MS = 60_000
 
 /** The shared LearningRoom object as the tutor API calls it. */
 function remoteLearningRoom(env) {

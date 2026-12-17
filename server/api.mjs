@@ -105,7 +105,9 @@ export function createTutorApi({
   if (!config || !store) throw new TypeError('Tutor configuration and store are required.')
   const active = new Map()
   /** Learners with a quiz being made: one at a time, kept apart from `active` so a slow quiz never blocks a doubt. */
-  const quizzing = new Set()
+  const quizzing = new Map()
+  /** The video each learner has open in the Learning Room, so opening another stops the old one's work. */
+  const watching = new Map()
   const tickets = voiceTickets || createMemoryVoiceTickets()
   const rates = new Map()
   const curriculum = suppliedCurriculum || (config.mode === 'demo' ? loadDemoCurriculum(config.root) : { questions: [], banks: [], sources: new Map() })
@@ -182,7 +184,7 @@ export function createTutorApi({
    * Cly's lecture for a Learning Room doubt: the last two minutes before the pause, read
    * clip by clip as needed. Null for any other question; a room question needs a position.
    */
-  async function roomLecture(question, body) {
+  async function roomLecture(question, body, userId) {
     const videoId = roomVideoIdOf(question.id)
     if (!videoId) return null
     if (!learningRoom) throw new AppError(404, 'NOT_FOUND', 'The Learning Room is not available here.')
@@ -195,7 +197,7 @@ export function createTutorApi({
     let timer
     try {
       transcript = await Promise.race([
-        learningRoom.transcript(videoId, position.videoDurationSec, fromSec, toSec),
+        learningRoom.transcript(videoId, position.videoDurationSec, fromSec, toSec, userId),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('The video read took too long.')), ROOM_READ_WAIT_MS) }),
       ])
     } catch (error) {
@@ -235,6 +237,16 @@ export function createTutorApi({
         throw new AppError(502, 'YOUTUBE_UNREACHABLE', 'YouTube could not be reached. Try again in a moment.')
       }
       const question = store.saveQuestion(session.userId, roomQuestion(video))
+      // Opening another video stops Cly's work on the one before (its quiz, its preparation), and
+      // nothing unfinished of it is kept (owner, 17 Dec 2026).
+      const previous = watching.get(session.userId)
+      watching.set(session.userId, link.videoId)
+      if (previous && previous !== link.videoId) {
+        if (quizzing.get(session.userId)?.videoId === previous) quizzing.delete(session.userId)
+        try { await learningRoom.release?.(session.userId, previous) } catch (error) {
+          console.warn(JSON.stringify({ event: 'learning_room_release_failed', error: String(error?.message ?? error).slice(0, 200) }))
+        }
+      }
       return json(res, 200, { video: { videoId: link.videoId, startSec: link.startSec, title: video.title, channel: video.channel }, questionId: question.id, maxDurationSec: MAX_VIDEO_SEC })
     }
     const prepareMatch = /^\/learning-room\/videos\/([A-Za-z0-9_-]{11})\/prepare$/.exec(path)
@@ -246,7 +258,7 @@ export function createTutorApi({
       if (!question) throw new AppError(404, 'NOT_FOUND', 'Open this video in the Learning Room first.')
       const durationSec = seconds(body.videoDurationSec, 'video length')
       if (durationSec === 0 || durationSec > MAX_VIDEO_SEC + DURATION_SLACK_SEC) throw new AppError(400, 'INVALID_INPUT', 'Invalid video length.')
-      try { await learningRoom.prepare?.(prepareMatch[1], durationSec, question.topic) } catch (error) {
+      try { await learningRoom.prepare?.(prepareMatch[1], durationSec, question.topic, session.userId) } catch (error) {
         console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', error: String(error?.message ?? error).slice(0, 200) }))
       }
       return json(res, 202, { preparing: true })
@@ -264,15 +276,20 @@ export function createTutorApi({
       if (quizzing.has(session.userId)) throw new AppError(409, 'BUSY', 'Cly is still making your last quiz.')
       withinBudget(session.userId)
       // One quiz at a time per learner, so parallel quizzes cannot overrun the budget.
-      quizzing.add(session.userId)
+      const making = { videoId: quizMatch[1] }
+      quizzing.set(session.userId, making)
       let made
-      try { made = await learningRoom.quiz({ videoId: quizMatch[1], title: question.topic, durationSec, fromSec, toSec }) } catch (error) {
+      try { made = await learningRoom.quiz({ videoId: quizMatch[1], title: question.topic, durationSec, fromSec, toSec, learnerId: session.userId }) } catch (error) {
+        if (error?.code === 'ABORTED') throw new AppError(409, 'CANCELLED', 'You opened another video, so this quiz was stopped.')
         // A quiz that fails after Gemini answered still used the learner's allowance.
         if (Number.isSafeInteger(error?.tokens) && error.tokens > 0) countUsage(session.userId)(error.tokens)
         if (error instanceof QuizUnavailable || error?.code === 'QUIZ_UNAVAILABLE') throw new AppError(422, 'QUIZ_UNAVAILABLE', error.message)
         throw new AppError(502, 'QUIZ_FAILED', 'Cly could not make a quiz just now. Try again in a moment.')
-      } finally { quizzing.delete(session.userId) }
+      } finally { if (quizzing.get(session.userId) === making) quizzing.delete(session.userId) }
       if (made.tokens > 0) countUsage(session.userId)(made.tokens)
+      // Made for a video the learner has since left: counted, but not kept.
+      const nowOn = watching.get(session.userId)
+      if (nowOn && nowOn !== quizMatch[1]) throw new AppError(409, 'CANCELLED', 'You opened another video, so this quiz was stopped.')
       const quiz = { fromSec, toSec, questions: made.questions }
       return json(res, 200, { quiz: toClientQuiz(store.saveRoomQuiz(session.userId, quizMatch[1], quiz), quiz) })
     }
@@ -553,7 +570,7 @@ export function createTutorApi({
         const history = originalHistory.slice(0, -2).filter(item => target.mode !== 'hint' || item.hintOnly)
         const explanationFeedback = latestExplanationFeedback(originalHistory, { hint: effectiveMode(question, target.mode) === 'hint' })
         // A video's diagrams are not kept for reuse: one video spans many problems.
-        const video = await roomLecture(question, body)
+        const video = await roomLecture(question, body, session.userId)
         const shared = video ? video.question : withCachedVisual(store, question, effectiveMode(question, target.mode))
         const reply = await textProvider(config, { question: shared, message: target.message, history, mode: target.mode, language: selectedLanguage, teachingStyle: style, learnerProfile, explanationFeedback, signal: controller.signal, onUsage: countUsage(session.userId) })
         const answer = video ? normaliseCitations(reply, video.lines) : reply
@@ -587,7 +604,7 @@ export function createTutorApi({
       const onClose = () => { if (!res.writableEnded) controller.abort() }
       res.on('close', onClose)
       try {
-        const video = summary ? null : await roomLecture(question, body)
+        const video = summary ? null : await roomLecture(question, body, session.userId)
         const shared = summary ? question : video ? video.question : withCachedVisual(store, question, effectiveMode(question, requestedMode))
         const reply = summary ? progressReply(store.getProgress(session.userId), selectedLanguage, message) : await textProvider(config, {
           question: shared, message, history: store.listMessages(session.userId, value.id),
@@ -616,7 +633,7 @@ export function createTutorApi({
       if (roomVideoIdOf(question.id)) withinBudget(session.userId)
       // A voice session on a Learning Room video hears the two minutes before the pause, as at its start.
       // Read first: a clip Gemini has not read yet can take a while, and the ticket's 30 seconds start after.
-      const roomLectureText = (await roomLecture(question, body))?.question.lecture
+      const roomLectureText = (await roomLecture(question, body, session.userId))?.question.lecture
       const now = Date.now()
       // Issuing replaces unused tickets for this session; a repeated button press cannot grow memory.
       const ticket = randomBytes(32).toString('base64url')

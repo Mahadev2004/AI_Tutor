@@ -98,18 +98,32 @@ export class LearningRoom extends DurableObject {
     this.room = createLearningRoom({
       config: workerConfig(env),
       fetchImpl: (url, init) => new URL(url).hostname === 'generativelanguage.googleapis.com' ? providerFetch(url, init, egress) : fetch(url, init),
-      cache: { get: key => ctx.storage.get(key), put: (key, value) => ctx.storage.put(key, value) },
+      cache: {
+        get: key => ctx.storage.get(key), put: (key, value) => ctx.storage.put(key, value),
+        remove: async prefix => { const keys = [...(await ctx.storage.list({ prefix })).keys()]; for (let i = 0; i < keys.length; i += 128) await ctx.storage.delete(keys.slice(i, i + 128)) },
+      },
     })
   }
   check(videoId) { return settle(this.room.check(videoId)) }
-  transcript(videoId, durationSec, fromSec, toSec) { return settle(this.room.transcript(videoId, durationSec, fromSec, toSec)) }
+  transcript(videoId, durationSec, fromSec, toSec, learnerId) { return settle(this.room.transcript(videoId, durationSec, fromSec, toSec, learnerId)) }
   quiz(request) { return settle(this.room.quiz(request)) }
   ready(videoId) { return settle(this.room.ready(videoId)) }
+  /** A learner left a video: stop its work if nobody else is on it, and drop its queued preparation. */
+  release(learnerId, videoId) {
+    return settle((async () => {
+      const stopped = await this.room.release(learnerId, videoId)
+      const queue = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
+      // Stopped: its queued preparation goes too. Others still on it: it stays, without this learner.
+      const left = stopped ? queue.filter(item => item.videoId !== videoId) : queue.map(item => (item.videoId === videoId && item.learnerId === learnerId ? { ...item, learnerId: null } : item))
+      await this.ctx.storage.put(PREPARE_KEY, left)
+      return stopped
+    })())
+  }
   /** Queues a video's preparation and returns: the alarm reads it and writes its quizzes, outliving the request. */
-  prepare(videoId, durationSec, title) {
+  prepare(videoId, durationSec, title, learnerId) {
     return settle((async () => {
       const queue = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
-      if (!queue.some(item => item.videoId === videoId)) queue.push({ videoId, durationSec, title })
+      if (!queue.some(item => item.videoId === videoId)) queue.push({ videoId, durationSec, title, learnerId })
       await this.ctx.storage.put(PREPARE_KEY, queue)
       if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now())
     })())
@@ -120,8 +134,9 @@ export class LearningRoom extends DurableObject {
     const next = index >= 0 ? queue.splice(index, 1)[0] : null
     await this.ctx.storage.put(PREPARE_KEY, queue)
     if (next) {
-      const result = await settle(this.room.prepareLesson(next.videoId, next.durationSec, next.title))
-      if (result.error) {
+      const result = await settle(this.room.prepareLesson(next.videoId, next.durationSec, next.title, next.learnerId))
+      // Stopped because the learner opened another video: not a failure, so no retry.
+      if (result.error && result.error.code !== 'ABORTED') {
         // Gemini's "high demand" 503s pass in minutes (17 Dec 2026): try again later, then give up.
         const tries = (next.tries ?? 0) + 1
         console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', videoId: next.videoId, tries, error: String(result.error.message).slice(0, 200) }))
@@ -150,9 +165,10 @@ function remoteLearningRoom(env) {
   }
   return {
     check: videoId => call(room => room.check(videoId)),
-    transcript: (videoId, durationSec, fromSec, toSec) => call(room => room.transcript(videoId, durationSec, fromSec, toSec)),
+    transcript: (videoId, durationSec, fromSec, toSec, learnerId) => call(room => room.transcript(videoId, durationSec, fromSec, toSec, learnerId)),
     quiz: request => call(room => room.quiz(request)),
-    prepare: (videoId, durationSec, title) => call(room => room.prepare(videoId, durationSec, title)),
+    prepare: (videoId, durationSec, title, learnerId) => call(room => room.prepare(videoId, durationSec, title, learnerId)),
+    release: (learnerId, videoId) => call(room => room.release(learnerId, videoId)),
     ready: videoId => call(room => room.ready(videoId)),
   }
 }

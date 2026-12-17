@@ -29,6 +29,9 @@ export function joinStream(text) {
   return { candidates: [{ content: { parts: [{ text: parts.map(part => (part.thought ? '' : part.text ?? '')).join('') }] }, finishReason }], usageMetadata }
 }
 
+/** Thrown when the learner moved on to another video and its work was stopped. */
+export function cancelled() { return Object.assign(new Error('Stopped: the learner opened another video.'), { code: 'ABORTED' }) }
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 /**
  * Waits before each further attempt when Gemini is busy (429/500/503) or the
@@ -51,7 +54,7 @@ function retryDelayMs(payload) {
  * busy try it switches to `fallbackModel`, when given: Gemini's 503s are per model.
  * Returns the JSON text and the billed tokens.
  */
-export async function callGeminiJson({ apiKey, model, fallbackModel, parts, responseSchema, thinkingLevel, maxOutputTokens, timeoutMs, mediaResolution, stream = false, fetchImpl = globalThis.fetch, backoffMs = BACKOFF_MS, maxWaitMs = MAX_WAIT_MS }) {
+export async function callGeminiJson({ apiKey, model, fallbackModel, parts, responseSchema, thinkingLevel, maxOutputTokens, timeoutMs, mediaResolution, stream = false, signal, fetchImpl = globalThis.fetch, backoffMs = BACKOFF_MS, maxWaitMs = MAX_WAIT_MS }) {
   if (!apiKey) throw new Error('GEMINI_API_KEY is not set.')
   const body = JSON.stringify({
     contents: [{ role: 'user', parts }],
@@ -62,13 +65,15 @@ export async function callGeminiJson({ apiKey, model, fallbackModel, parts, resp
   let wantMs = 0
   for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
     if (attempt > 0) await sleep(Math.min(Math.max(backoffMs[attempt - 1], wantMs), maxWaitMs))
+    if (signal?.aborted) throw cancelled()
     const using = attempt > 0 && fallbackModel ? fallbackModel : model
     // Streaming keeps bytes flowing during a long video read: a silent call is cut at ~125 s (524).
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(using)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`
     let response
     try {
-      response = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body, signal: AbortSignal.timeout(timeoutMs) })
+      response = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) })
     } catch (error) {
+      if (signal?.aborted) throw cancelled()
       lastError = `Gemini request failed: ${error instanceof Error ? error.message : String(error)}`
       console.warn(JSON.stringify({ event: 'learning_room_gemini_retry', model: using, attempt, error: lastError }))
       wantMs = 0

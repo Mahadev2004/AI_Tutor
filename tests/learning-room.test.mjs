@@ -361,3 +361,70 @@ test('the page learns when a pasted video\'s quizzes are ready, and its quizzes 
   assert.equal(made.status, 200, JSON.stringify(made.data))
   assert.equal((await call('/learning-room/allowance', { cookie })).data.usedTokens, 0)
 })
+
+test('a Gemini call stops at once when its video is left, with no retry', async () => {
+  const controller = new AbortController()
+  let calls = 0
+  const fetchImpl = (_url, init) => { calls += 1; return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))) }
+  const call = callGeminiJson({ apiKey: 'test-key-1234567890', model: 'm', parts: [{ text: 'x' }], timeoutMs: 60_000, signal: controller.signal, fetchImpl, backoffMs: [0, 0, 0] })
+  controller.abort()
+  await assert.rejects(call, { code: 'ABORTED' })
+  assert.equal(calls, 1)
+})
+
+test('leaving a video stops its preparation and keeps none of it, unless another learner is still on it', async () => {
+  const kept = new Map()
+  const cache = { get: key => kept.get(key), put: (key, value) => { kept.set(key, value) }, remove: prefix => { for (const key of [...kept.keys()]) if (key.startsWith(prefix)) kept.delete(key) } }
+  // Through the service: two learners on one video, then both leave.
+  const service = createLearningRoom({ config: { provider: 'mock' }, mockSource, cache })
+  const first = service.prepareLesson(ID, 537, 'Functions', 'learner-a')
+  const second = service.prepareLesson(ID, 537, 'Functions', 'learner-b')
+  assert.equal(await service.release('learner-a', ID), false, 'learner-b still wants it')
+  await Promise.all([first, second])
+  assert.equal(await service.ready(ID), true)
+  // A video nobody is left on: its work stops and nothing unfinished stays.
+  const other = 'abcdefghijk'
+  const stopping = service.prepareLesson(other, 537, 'Other', 'learner-a')
+  assert.equal(await service.release('learner-a', other), true)
+  await assert.rejects(stopping, { code: 'ABORTED' })
+  assert.deepEqual([...kept.keys()].filter(key => key.includes(other)), [])
+  assert.equal(await service.ready(other), false)
+})
+
+test('opening another video stops the quiz still being made for the last one, and frees the learner for the new one', async t => {
+  const store = createStore(':memory:')
+  const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_DAILY_TOKENS: '24000' })
+  const released = []
+  const stops = new Map()
+  const question = { id: 'q1', question: 'Q?', options: ['A', 'B', 'C', 'D'].map(key => ({ key, text: key })), answer: 'A', explanation: 'E', sourceStartSec: 0, sourceEndSec: 60 }
+  const room = {
+    check: async videoId => ({ videoId, url: '', title: `T ${videoId}`, channel: 'C' }),
+    transcript: async () => ({ lines: [], board: [] }),
+    // Video A's quiz hangs on a busy Gemini until its work is stopped; any other video's is quick.
+    quiz: ({ videoId }) => videoId === ID ? new Promise((_, reject) => stops.set(videoId, () => reject(Object.assign(new Error('stopped'), { code: 'ABORTED' })))) : Promise.resolve({ questions: [question], tokens: 50 }),
+    release: async (learnerId, videoId) => { released.push([learnerId, videoId]); stops.get(videoId)?.(); return true },
+  }
+  const app = createApp({ config, store, learningRoom: room })
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
+  t.after(async () => { await app.close(); store.close() })
+  const base = `http://127.0.0.1:${app.server.address().port}/api/cly`
+  const call = async (path, { cookie, body } = {}) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { origin: config.publicOrigin, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] }
+  }
+  const cookie = (await call('/demo/login', { body: { profileId: 'learner-a' } })).cookie
+  const other = 'abcdefghijk'
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: ID } })).status, 200)
+  const stuck = call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })
+  while (!stops.has(ID)) await new Promise(resolve => setTimeout(resolve, 5))
+  // The learner reloads with another video.
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: other } })).status, 200)
+  assert.equal(released.length, 1); assert.equal(released[0][1], ID)
+  const old = await stuck
+  assert.equal(old.status, 409); assert.equal(old.data.error.code, 'CANCELLED')
+  // The new video's quiz is not held up by the old one.
+  assert.equal((await call(`/learning-room/videos/${other}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })).status, 200)
+  // Reopening the same video releases nothing.
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: other } })).status, 200)
+  assert.equal(released.length, 1)
+})

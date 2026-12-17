@@ -17,8 +17,8 @@ export function formatClock(total: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-/** A quiz about every nine minutes (inside the 8–10 asked for), and one at the end. */
-export const QUIZ_EVERY_SEC = 9 * 60
+/** A quiz about every four minutes, to check what was just watched, and one at the end (server/learning-room/context.mjs has the same). */
+export const QUIZ_EVERY_SEC = 4 * 60
 /** A stop this close to the end is left to the end quiz. */
 export const QUIZ_END_GAP_SEC = 2 * 60
 /** Less video than this since the last quiz has too little to ask about (the server agrees). */

@@ -44,6 +44,8 @@ export function workerConfig(env) {
     liveModel: env.CLY_LIVE_MODEL || 'gemini-3.8-live',
     voiceName, teachingStyle, siteSecret: '', secureCookie: true,
     textTimeoutMs: 60000, voiceMaxMs: null, voiceIdleMs: voiceIdleMs(env.CLY_VOICE_IDLE_SECONDS),
+    // The Learning Room reads videos only when this is "1" (transcripts cost tokens; off for now).
+    roomReadsVideo: env.CLY_ROOM_READ_VIDEO === '1',
     // A mistyped variable keeps the defaults rather than taking the review site down.
     voiceCost: orDefault(() => voiceCostConfig(env), voiceCostConfig()), dailyTokens: orDefault(() => dailyTokenBudget(env), 0),
   })

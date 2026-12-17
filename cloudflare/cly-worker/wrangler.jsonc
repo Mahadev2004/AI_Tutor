@@ -21,7 +21,10 @@
     "CLY_VOICE": "Achernar",
     // Daily Cly budget per learner, text and voice together (server/cost.mjs). 0 = no limit: off for
     // the owner's testing (17 Dec 2026). Set "24000" again for 3 Cly minutes a day (TOKENS_PER_CLY_MINUTE).
-    "CLY_DAILY_TOKENS": "0"
+    "CLY_DAILY_TOKENS": "0",
+    // "1" lets the Learning Room read videos (a transcript per video, about Rs 5-10 each); "0" keeps
+    // quizzes from the title and doubts from the learner's words (owner, 17 Dec 2026).
+    "CLY_ROOM_READ_VIDEO": "0"
   },
   // GEMINI_API_KEY is a secret: npx wrangler secret put GEMINI_API_KEY -c cloudflare/cly-worker/wrangler.jsonc
   "durable_objects": {

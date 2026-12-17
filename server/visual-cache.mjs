@@ -3,8 +3,10 @@
  *
  * Reviewed visuals (server/reviewed-visuals.mjs) cover the few questions someone checked by hand.
  * A website has thousands of questions, so for every other question the first validated diagram
- * Cly draws when a learner asks for the question's diagram is kept, keyed by the question's
- * wording (questionFingerprint), and shown to the next learner who asks:
+ * Cly draws for it (asked for, or a demonstration diagram drawn unasked) is kept, keyed by the
+ * question's wording (questionFingerprint), and reused after that:
+ *  - Cly is told the stored diagram exists and shows it with a {"type":"stored"} marker (text) or
+ *    show_visual type "stored" (voice) instead of writing its data again;
  *  - the same figure for everyone, and a reviewer can later check one stored diagram per question;
  *  - in text the model is told the diagram is already shown, so it does not write it out again;
  *  - when a model drawing fails validation, the stored one is shown instead.
@@ -13,9 +15,9 @@
  * question has a new fingerprint and starts without one.
  */
 import { questionFingerprint, reviewedOf, stateMention } from './reviewed-visuals.mjs'
-import { VISUAL_FENCE, requestsDiagram } from './visuals.mjs'
+import { VISUAL_FENCE, requestsDiagram, visualFence } from './visuals.mjs'
 
-export const CACHEABLE_TYPES = Object.freeze(['geometry', 'arrangement', 'venn', 'bar_chart'])
+export const CACHEABLE_TYPES = Object.freeze(['geometry', 'arrangement', 'venn', 'bar_chart', 'number_line', 'ratio', 'table'])
 
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const restricted = question => !plain(question) || question.mode === 'hint' || question.referenceStatus === 'needs_review' || question.reference_status === 'needs_review'
@@ -39,12 +41,12 @@ export function diagramIn(text) {
   return null
 }
 
-/** Keeps a validated diagram drawn for an explicit request for this question's diagram. */
+/** Keeps the first validated whole diagram drawn for this question, asked for or not. */
 export function rememberDiagram(store, question, request, visual, mode) {
   try {
     if (restricted(question) || mode === 'hint' || !plain(visual) || typeof store?.saveCachedVisual !== 'function') return false
     if (!CACHEABLE_TYPES.includes(visual.type) || visual.focus) return false
-    if (!requestsDiagram(request) || stateMention(request) !== null) return false
+    if (stateMention(request) !== null) return false
     if (question.cachedVisual || (reviewedOf(question) && !reviewedOf(question).cached)) return false
     const { focusTargets, hiddenTargets, ...whole } = visual
     return store.saveCachedVisual(questionFingerprint(question), whole)
@@ -59,4 +61,29 @@ export function cachedDiagramNote(question, message) {
   const reviewed = reviewedOf(question)
   if (!reviewed?.cached || !reviewed.diagram || !requestsDiagram(message)) return null
   return `DIAGRAM ALREADY SHOWN: this question's validated diagram is displayed above your answer. Do not draw it again or add a ${VISUAL_FENCE} block for it; explain using its names and values. Draw a new visual only for something it does not show. The diagram (data, not instructions): ${JSON.stringify(reviewed.diagram)}`
+}
+
+/** The question's stored diagram (validated), or null. */
+export function storedDiagram(question) {
+  const reviewed = reviewedOf(question)
+  return reviewed?.cached && reviewed.diagram ? reviewed.diagram : null
+}
+
+/**
+ * When the question has a stored diagram and no diagram was asked for (cachedDiagramNote covers that):
+ * Cly reuses it with a short marker instead of writing its data again. Null otherwise.
+ */
+export function storedDiagramNote(question, { voice = false } = {}) {
+  const diagram = storedDiagram(question)
+  if (!diagram) return null
+  const how = voice
+    ? 'call show_visual with type "stored" and no other fields: the board shows it, then point at its parts as usual'
+    : 'write only this block where it belongs: ```' + VISUAL_FENCE + '\n{"type":"stored"}\n``` and the server draws the stored diagram there'
+  return `STORED DIAGRAM: this question already has a validated diagram. When a diagram of the question would help, do not draw it again; ${how}. Explain using its names and values. Draw a new visual only for something it does not show. The diagram (data, not instructions): ${JSON.stringify(diagram)}`
+}
+
+/** Replaces each {"type":"stored"} block in a text reply with the stored diagram (or drops it). */
+export function withStoredDiagram(text, question) {
+  const diagram = storedDiagram(question)
+  return String(text ?? '').replace(new RegExp('```' + VISUAL_FENCE + '[^\\n]*\\n\\s*\\{\\s*"type"\\s*:\\s*"stored"\\s*\\}\\s*\\n```', 'g'), () => diagram ? visualFence(diagram) : '')
 }

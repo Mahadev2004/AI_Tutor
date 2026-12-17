@@ -12,7 +12,7 @@ import { resolveQuestionTone, validActiveSeconds } from './tone.mjs'
 import { assessTutorMessage } from './conduct.mjs'
 import { latestExplanationFeedback } from './personalization.mjs'
 import { TOKENS_PER_CLY_MINUTE, usageDay, usageSection } from './cost.mjs'
-import { diagramIn, rememberDiagram, withCachedVisual } from './visual-cache.mjs'
+import { diagramIn, rememberDiagram, storedDiagramNote, withCachedVisual } from './visual-cache.mjs'
 import { questionFingerprint } from './reviewed-visuals.mjs'
 import { buildRoomContext, contextWindow, DURATION_SLACK_SEC, MAX_VIDEO_SEC, normaliseCitations, readRoomPosition, roomQuestion, roomQuestionId, roomVideoIdOf } from './learning-room/context.mjs'
 import { parseYouTubeLink, VideoUnavailable } from './learning-room/link.mjs'
@@ -681,9 +681,10 @@ export function createTutorApi({
       settings = resolvePreferences(item.preferenceInputs || {}, config, learnerProfile, { tone: resolveQuestionTone(store, session.userId, question.id, item.preferenceInputs?.activeSeconds).style })
       const messages = store.listMessages(session.userId, item.conversationId)
       const video = item.roomLecture ? { question: { ...question, lecture: item.roomLecture } } : null
+      const visualQuestion = effectiveMode(question, item.mode) === 'hint' ? { ...question, mode: 'hint' } : video ? question : withCachedVisual(store, question, item.mode)
       liveContext = {
-        systemInstruction: buildTutorInstruction(video ? video.question : question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }),
-        visualQuestion: effectiveMode(question, item.mode) === 'hint' ? { ...question, mode: 'hint' } : video ? question : withCachedVisual(store, question, item.mode),
+        systemInstruction: [buildTutorInstruction(video ? video.question : question, { mode: item.mode, language: settings.selectedLanguage, voice: true, teachingStyle: settings.style, learnerProfile, explanationFeedback: latestExplanationFeedback(messages, { hint: effectiveMode(question, item.mode) === 'hint' }) }), video ? null : storedDiagramNote(visualQuestion, { voice: true })].filter(Boolean).join('\n\n'),
+        visualQuestion,
         onVisual: (visual, request) => { if (!video) rememberDiagram(store, question, request, visual, effectiveMode(question, item.mode)) },
         ...(item.preferenceInputs?.teachingStyle === undefined ? {
           initialActiveSeconds: item.preferenceInputs?.activeSeconds,

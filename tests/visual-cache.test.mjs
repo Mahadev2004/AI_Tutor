@@ -6,7 +6,7 @@ import { createStore } from '../server/store.mjs'
 import { loadConfig } from '../server/config.mjs'
 import { questionFingerprint, requestedDiagram, reviewedOf } from '../server/reviewed-visuals.mjs'
 import { buildTextRequest } from '../server/provider.mjs'
-import { diagramIn, rememberDiagram, withCachedVisual } from '../server/visual-cache.mjs'
+import { diagramIn, rememberDiagram, storedDiagramNote, withCachedVisual, withStoredDiagram } from '../server/visual-cache.mjs'
 import { usageDay } from '../server/cost.mjs'
 
 const triangle = { type: 'geometry', points: [{ id: 'A', x: 0, y: 0 }, { id: 'B', x: 4, y: 0 }, { id: 'C', x: 0, y: 3 }], segments: [{ from: 'A', to: 'B', label: '4 cm' }, { from: 'B', to: 'C' }, { from: 'C', to: 'A', label: '3 cm' }], caption: 'Triangle ABC' }
@@ -41,12 +41,13 @@ test('a store keeps the first diagram per question wording and nothing after', (
   store.close()
 })
 
-test('only an explicit request for the whole diagram is kept, never hint mode, states or step lists', () => {
+test('the first whole diagram is kept, asked for or not, never hint mode, states or step lists', () => {
   const saved = []
   const store = { saveCachedVisual: (key, visual) => { saved.push([key, visual]); return true } }
   assert.equal(rememberDiagram(store, question, 'diagram dikhao', triangle), true)
   assert.deepEqual(saved[0], [questionFingerprint(question), triangle])
-  assert.equal(rememberDiagram(store, question, 'why is BC 5?', triangle), false)
+  // A demonstration diagram drawn unasked is kept too.
+  assert.equal(rememberDiagram(store, question, 'why is BC 5?', triangle), true)
   assert.equal(rememberDiagram(store, question, 'show the diagram', triangle, 'hint'), false)
   assert.equal(rememberDiagram(store, { ...question, referenceStatus: 'needs_review' }, 'show the diagram', triangle), false)
   assert.equal(rememberDiagram(store, question, 'show the diagram after turn 3', triangle), false)
@@ -69,9 +70,21 @@ test('a stored diagram answers the next request without being written again', ()
   assert.match(system, /DIAGRAM ALREADY SHOWN/)
   assert.ok(system.includes('"caption":"Triangle ABC"'))
   assert.doesNotMatch(buildTextRequest(shared, 'why is BC 5?', []).systemInstruction.parts[0].text, /DIAGRAM ALREADY SHOWN/)
+  // Unasked, Cly is told to reuse it with a short marker instead of writing it again.
+  assert.match(buildTextRequest(shared, 'why is BC 5?', []).systemInstruction.parts[0].text, /STORED DIAGRAM[\s\S]*"type":"stored"/)
+  assert.doesNotMatch(buildTextRequest(shared, 'why is BC 5?', [], { mode: 'hint' }).systemInstruction.parts[0].text, /STORED DIAGRAM/)
   assert.doesNotMatch(buildTextRequest(shared, 'draw the diagram', [], { mode: 'hint' }).systemInstruction.parts[0].text, /DIAGRAM ALREADY SHOWN/)
   assert.equal(withCachedVisual(store, question, 'hint'), question)
   assert.equal(withCachedVisual({ getCachedVisual: () => null }, question), question)
+})
+
+test('a stored marker becomes the stored diagram, and is dropped without one', () => {
+  const shared = withCachedVisual({ getCachedVisual: () => triangle }, question)
+  const reply = 'Look:\n\n```cly-visual\n{"type":"stored"}\n```\n\nBC = 5.'
+  assert.equal(diagramIn(withStoredDiagram(reply, shared)).caption, 'Triangle ABC')
+  assert.equal(withStoredDiagram(reply, question).includes('cly-visual'), false)
+  assert.match(storedDiagramNote(shared, { voice: true }), /show_visual with type "stored"/)
+  assert.equal(storedDiagramNote(question), null)
 })
 
 test('the first learner\'s diagram is reused for the next learner over HTTP', async t => {

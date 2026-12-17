@@ -11,6 +11,7 @@ import { buildRoomContext, contextWindow, CONTEXT_SEC, normaliseCitations, readR
 import { CLIP_CONCURRENCY, clipsBetween, createTranscriber, mockClipReader, parseClipReply } from '../server/learning-room/transcript.mjs'
 import { callGeminiJson, joinStream } from '../server/learning-room/gemini.mjs'
 import { geminiQuiz, gradeQuizAnswer, readQuizReply, toClientQuiz } from '../server/learning-room/quiz.mjs'
+import { bankSections, createLearningRoom } from '../server/learning-room/service.mjs'
 
 const mockSource = JSON.parse(readFileSync(`${ROOT}/data/learning-room/mock-source.json`, 'utf8'))
 const practice = JSON.parse(readFileSync(`${ROOT}/data/tutor15_questions.json`, 'utf8')).questions[0]
@@ -302,7 +303,7 @@ test('opening a video asks the server to read it in the background, for a checke
     check: async videoId => ({ videoId, url: '', title: 'T', channel: 'C' }),
     transcript: async () => ({ lines: [], board: [] }),
     quiz: async () => ({ questions: [], tokens: 0 }),
-    prepare: async (videoId, durationSec) => { prepared.push([videoId, durationSec]) },
+    prepare: async (videoId, durationSec, title) => { prepared.push([videoId, durationSec, title]) },
   }
   const app = createApp({ config, store, learningRoom: room })
   app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
@@ -317,5 +318,46 @@ test('opening a video asks the server to read it in the background, for a checke
   assert.equal((await call('/learning-room/videos', { cookie, body: { url: ID } })).status, 200)
   assert.equal((await call(`/learning-room/videos/${ID}/prepare`, { cookie, body: { videoDurationSec: 7200 } })).status, 400)
   assert.equal((await call(`/learning-room/videos/${ID}/prepare`, { cookie, body: { videoDurationSec: 537.02 } })).status, 202)
-  assert.deepEqual(prepared, [[ID, 537.02]])
+  assert.deepEqual(prepared.map(item => item.slice(0, 2)), [[ID, 537.02]])
+  assert.equal(typeof prepared[0][2], 'string')
+})
+
+test('a pasted video gets its quizzes written once, three minutes at a time, and served with no wait', async () => {
+  assert.deepEqual(bankSections(537), [{ fromSec: 0, toSec: 180 }, { fromSec: 180, toSec: 360 }, { fromSec: 360, toSec: 537 }])
+  assert.deepEqual(bankSections(400), [{ fromSec: 0, toSec: 180 }, { fromSec: 180, toSec: 400 }])
+  const room = createLearningRoom({ config: { provider: 'mock' }, mockSource })
+  assert.equal(await room.ready(ID), false)
+  const lesson = await room.prepareLesson(ID, 537, 'Functions')
+  assert.equal(await room.ready(ID), true)
+  assert.ok(lesson.questions.length >= 4)
+  assert.equal(await room.prepareLesson(ID, 537, 'Functions'), lesson, 'kept, not written again')
+  // The nine-minute stop and "Test me now" both take bank questions on what was watched, free.
+  const end = await room.quiz({ videoId: ID, title: 'Functions', durationSec: 537, fromSec: 0, toSec: 537 })
+  assert.equal(end.tokens, 0); assert.equal(end.prepared, true)
+  assert.deepEqual(end.questions.map(item => item.id), ['q1', 'q2', 'q3'])
+  const early = await room.quiz({ videoId: ID, title: 'Functions', durationSec: 537, fromSec: 0, toSec: 200 })
+  assert.ok(early.prepared && early.questions.every(item => item.sourceEndSec <= 230))
+})
+
+test('the page learns when a pasted video\'s quizzes are ready, and its quizzes then cost no Cly minutes', async t => {
+  const store = createStore(':memory:')
+  const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_DAILY_TOKENS: '24000' })
+  const app = createApp({ config, store })
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
+  t.after(async () => { await app.close(); store.close() })
+  const base = `http://127.0.0.1:${app.server.address().port}/api/cly`
+  const call = async (path, { cookie, body } = {}) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { origin: config.publicOrigin, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] }
+  }
+  const cookie = (await call('/demo/login', { body: { profileId: 'learner-a' } })).cookie
+  assert.equal((await call(`/learning-room/videos/${ID}`, { cookie })).status, 404)
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: ID } })).status, 200)
+  assert.equal((await call(`/learning-room/videos/${ID}/prepare`, { cookie, body: { videoDurationSec: 537 } })).status, 202)
+  let ready = false
+  for (let tries = 0; tries < 50 && !ready; tries += 1) { ready = (await call(`/learning-room/videos/${ID}`, { cookie })).data.ready; if (!ready) await new Promise(resolve => setTimeout(resolve, 20)) }
+  assert.equal(ready, true)
+  const made = await call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 537, videoDurationSec: 537 } })
+  assert.equal(made.status, 200, JSON.stringify(made.data))
+  assert.equal((await call('/learning-room/allowance', { cookie })).data.usedTokens, 0)
 })

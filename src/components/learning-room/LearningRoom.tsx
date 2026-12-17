@@ -248,6 +248,18 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
     return () => observer.disconnect()
   }, [])
 
+  // Cly writes this video's quizzes in the background once its length is known (the prepare call
+  // above); ask every 20 s until they are ready.
+  const [quizzesReady, setQuizzesReady] = useState(false)
+  useEffect(() => {
+    if (duration === null || quizzesReady) return
+    let stopped = false
+    const check = () => api<{ ready: boolean }>(`/learning-room/videos/${video.videoId}`).then(result => { if (!stopped && result.ready) setQuizzesReady(true) }, () => {})
+    void check()
+    const timer = setInterval(check, 20_000)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [duration, quizzesReady, video.videoId])
+
   const ready = duration !== null && !playerError
   const nextStop = duration !== null ? quizStops(duration).find(stop => stop > time && !doneStops.current.has(stop)) : undefined
   const answer = async (item: QuizQuestion, choice: string) => {
@@ -274,8 +286,12 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
           {doubtAt !== null ? <button type="button" className={PRIMARY} onClick={resume}><Play size={14} />Resume from {formatClock(doubtAt)}</button>
             : <button type="button" className={PRIMARY} disabled={!ready || outOfMinutes || Boolean(quiz)} onClick={askAboutNow}>Ask Cly about this moment</button>}
           <button type="button" className="cly-chip" disabled={!ready || outOfMinutes || Boolean(quiz)} onClick={() => void startQuiz(readNow(), true)}>Test me now</button>
-          <span className="ml-auto text-xs text-ink-muted">{ready ? nextStop !== undefined ? `Next quiz at ${formatClock(nextStop)}` : 'No more quizzes in this video' : playerError ? '' : 'Loading the video…'}</span>
+          <span className="ml-auto text-xs text-ink-muted">{ready ? `${nextStop !== undefined ? `Next quiz at ${formatClock(nextStop)}` : 'No more quizzes in this video'} · ${quizzesReady ? 'quizzes ready' : 'Cly is preparing your quizzes…'}` : playerError ? '' : 'Loading the video…'}</span>
         </div>
+        {duration !== null ? <div className="relative h-1.5 rounded-full bg-line-2" aria-hidden="true">
+          <div className="h-full rounded-full bg-indigo/30" style={{ width: `${Math.min(100, (time / duration) * 100)}%` }} />
+          {quizStops(duration).map(stop => <span key={stop} title={`Quiz at ${formatClock(stop)}`} className={cn('absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full', doneStops.current.has(stop) ? 'bg-indigo/40' : 'bg-indigo')} style={{ left: `${Math.min(99, (stop / duration) * 100)}%` }} />)}
+        </div> : null}
         {doubtAt !== null ? <p className="text-xs text-ink-2">Paused at {formatClock(doubtAt)}. Cly reads the two minutes before this moment; type or speak your doubt in Cly’s panel.</p> : null}
         {outOfMinutes ? <p role="status" className="rounded-xl bg-rose/30 p-3 text-xs text-rose-ink">You have used today’s Cly minutes. The video keeps playing; Ask Cly and quizzes come back at 5:30 AM IST.</p> : null}
         {notice ? <p role="status" className="text-xs text-ink-2">{notice}</p> : null}

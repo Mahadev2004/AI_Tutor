@@ -6,7 +6,7 @@ import { lastGeometryIn, sanitizeVisuals, visualFence } from './visuals.mjs'
 import { requestedDiagram } from './reviewed-visuals.mjs'
 import { identityReply, isIdentityQuestion } from './conduct.mjs'
 import { usageSection } from './cost.mjs'
-import { cachedDiagramNote } from './visual-cache.mjs'
+import { cachedDiagramNote, storedDiagramNote, withStoredDiagram } from './visual-cache.mjs'
 import { repairEscapedBreaks } from '../src/lib/math-transcript.mjs'
 
 export class ProviderError extends Error {
@@ -73,7 +73,7 @@ export function buildTextRequest(question, message, history, options = {}) {
   const explanationFeedback = options.explanationFeedback === undefined
     ? latestExplanationFeedback(history, { hint: effectiveMode(question, options.mode) === 'hint' }) : options.explanationFeedback
   return {
-    systemInstruction: { parts: [{ text: [buildTutorInstruction(question, { ...options, explanationFeedback }), effectiveMode(question, options.mode) === 'hint' ? null : cachedDiagramNote(question, message)].filter(Boolean).join('\n\n') }] },
+    systemInstruction: { parts: [{ text: [buildTutorInstruction(question, { ...options, explanationFeedback }), effectiveMode(question, options.mode) === 'hint' ? null : cachedDiagramNote(question, message) ?? storedDiagramNote(question)].filter(Boolean).join('\n\n') }] },
     contents: [...previous.map(turn => ({ role: turn.role, parts: [{ text: turn.text }] })), { role: 'user', parts: [{ text: message }] }],
     generationConfig: {
       maxOutputTokens: 4096,
@@ -139,7 +139,7 @@ export async function generateText(config, { question, dashboard, message, histo
         const payload = await boundedBody(response)
         const answer = parseTextResponse(payload)
         const hintOnly = effectiveMode(question ?? {}, mode) === 'hint'
-        let result = sanitizeVisuals(answer, dashboard ? null : hintOnly ? { ...question, mode: 'hint' } : question, { previousGeometry: dashboard || hintOnly ? null : lastGeometryIn(history.map(item => item?.contentMarkdown ?? item?.text)) })
+        let result = sanitizeVisuals(dashboard || hintOnly ? answer : withStoredDiagram(answer, question), dashboard ? null : hintOnly ? { ...question, mode: 'hint' } : question, { previousGeometry: dashboard || hintOnly ? null : lastGeometryIn(history.map(item => item?.contentMarkdown ?? item?.text)) })
         if (!dashboard && !hintOnly && !result.includes('```cly-visual')) {
           const fallback = requestedDiagram(question, message)
           if (fallback) result = visualFence(fallback)+'\n\n'+result.replace(/(?:I(?: am|'m) unable to (?:display|show) (?:the |a )?(?:visual|diagram)(?: at the moment)?|I (?:cannot|can't) (?:display|show) (?:the |a )?(?:visual|diagram))[,.:]?\s*(?:but\s+)?/gi,'').trim()

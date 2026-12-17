@@ -168,3 +168,15 @@ test('existing complete fraction equations and complex numeric expressions are n
   assert.equal(equations(markdown('1/6 + 1/3 = 1/2')), 1)
   assert.equal((markdown('1/6 + 1/3 = 1/2').match(/<mfrac>/g) ?? []).length, 3)
 })
+
+test('a display equation written inside brackets stays inline with its brackets', () => {
+  for (const content of [String.raw`gain from bonds (\[0.06 \times B\]), not just the principal (\[B\]).`,
+    'gain from bonds (\n\\[0.06 \\times B\\]\n), not just the principal.']) {
+    const html = markdown(content)
+    assert.equal((html.match(/<p>/g) ?? []).length, 1, content)
+    assert.doesNotMatch(html, /cly-math-display/)
+    assert.match(html, /bonds \(<span class="cly-math-inline"/)
+  }
+  // A standalone display is unchanged.
+  assert.match(markdown('So\n\\[x = 5\\]\nThen.'), /cly-math-display/)
+})

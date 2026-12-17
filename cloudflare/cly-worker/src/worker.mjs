@@ -125,9 +125,13 @@ export class LearningRoom extends DurableObject {
   prepare(videoId, durationSec, title, learnerId) {
     return settle((async () => {
       const queue = (await this.ctx.storage.get(PREPARE_KEY)) ?? []
-      if (!queue.some(item => item.videoId === videoId)) queue.push({ videoId, durationSec, title, learnerId })
+      // A learner on it now: due at once with fresh tries, even if an earlier try left it waiting.
+      const item = { videoId, durationSec, title, learnerId }
+      const index = queue.findIndex(queued => queued.videoId === videoId)
+      if (index >= 0) queue[index] = item; else queue.push(item)
       await this.ctx.storage.put(PREPARE_KEY, queue)
-      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now())
+      const alarm = await this.ctx.storage.getAlarm()
+      if (alarm === null || alarm > Date.now()) await this.ctx.storage.setAlarm(Date.now())
     })())
   }
   async alarm() {

@@ -217,6 +217,11 @@ export function createTutorApi({
       const usedTokens = config.dailyTokens && typeof store.dailyTokens === 'function' ? store.dailyTokens(session.userId, usageDay()) : 0
       return json(res, 200, { limitTokens: config.dailyTokens || null, usedTokens, tokensPerMinute: TOKENS_PER_CLY_MINUTE })
     }
+    const videoMatch = /^\/learning-room\/videos\/([A-Za-z0-9_-]{11})$/.exec(path)
+    if (videoMatch && req.method === 'GET') {
+      if (!store.getQuestion(session.userId, roomQuestionId(videoMatch[1]))) throw new AppError(404, 'NOT_FOUND', 'Open this video in the Learning Room first.')
+      return json(res, 200, { ready: Boolean(await learningRoom.ready?.(videoMatch[1])) })
+    }
     if (req.method !== 'POST') throw new AppError(405, 'METHOD_NOT_ALLOWED', 'This method is not supported.')
     const body = await readJson(req)
     rate(`room:${session.userId}`, 30)
@@ -237,10 +242,11 @@ export function createTutorApi({
       // The page sends this once the player knows the length: the video is read in the background
       // (once for every learner), so a doubt or quiz minutes later finds it ready.
       keys(body, ['videoDurationSec'])
-      if (!store.getQuestion(session.userId, roomQuestionId(prepareMatch[1]))) throw new AppError(404, 'NOT_FOUND', 'Open this video in the Learning Room first.')
+      const question = store.getQuestion(session.userId, roomQuestionId(prepareMatch[1]))
+      if (!question) throw new AppError(404, 'NOT_FOUND', 'Open this video in the Learning Room first.')
       const durationSec = seconds(body.videoDurationSec, 'video length')
       if (durationSec === 0 || durationSec > MAX_VIDEO_SEC + DURATION_SLACK_SEC) throw new AppError(400, 'INVALID_INPUT', 'Invalid video length.')
-      try { await learningRoom.prepare?.(prepareMatch[1], durationSec) } catch (error) {
+      try { await learningRoom.prepare?.(prepareMatch[1], durationSec, question.topic) } catch (error) {
         console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', error: String(error?.message ?? error).slice(0, 200) }))
       }
       return json(res, 202, { preparing: true })

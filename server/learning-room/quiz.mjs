@@ -10,6 +10,8 @@ import { formatSecondsAsClock, parseClockToSeconds } from './time.mjs'
 
 export const QUIZ_WRITE_MODEL = 'gemini-3.8-flash'
 export const QUIZ_VERIFY_MODEL = 'gemini-3.5-flash-lite'
+/** Write the quiz with this model when QUIZ_WRITE_MODEL is busy. */
+export const QUIZ_WRITE_FALLBACK_MODEL = 'gemini-3.5-flash'
 const OPTION_KEYS = ['A', 'B', 'C', 'D']
 /** Less video than this has too little to ask about. */
 export const MIN_QUIZ_SEGMENT_SEC = 60
@@ -91,7 +93,7 @@ export async function geminiQuiz(segment, gemini) {
   let tokens = 0
   const count = usage => { tokens += usage.inputTokens + usage.outputTokens + usage.thoughtTokens }
   try {
-    const written = await callGeminiJson({ ...gemini, model: QUIZ_WRITE_MODEL, parts: [{ text: quizPrompt(segment, 3) }], responseSchema: QUIZ_SCHEMA, thinkingLevel: 'medium', maxOutputTokens: 8_192, timeoutMs: 90_000 })
+    const written = await callGeminiJson({ ...gemini, model: QUIZ_WRITE_MODEL, fallbackModel: QUIZ_WRITE_FALLBACK_MODEL, parts: [{ text: quizPrompt(segment, 3) }], responseSchema: QUIZ_SCHEMA, thinkingLevel: 'medium', maxOutputTokens: 8_192, timeoutMs: 90_000 })
     count(written.usage)
     const drafts = readQuizReply(JSON.parse(written.text), segment)
     if (!drafts.length) throw new QuizUnavailable('Cly could not write questions on this part of the video. Watch a little more and try again.')

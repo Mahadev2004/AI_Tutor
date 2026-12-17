@@ -13,8 +13,13 @@ import { parseClockToSeconds } from './time.mjs'
 export const CLIP_SEC = 90
 export const CLIP_OVERLAP_SEC = 10
 export const TRANSCRIBE_MODEL = 'gemini-3.8-flash'
-/** Parallel clip reads for one request; Workers allow six open connections. */
-const CLIP_CONCURRENCY = 3
+/** Read a clip with this model when TRANSCRIBE_MODEL is busy. */
+export const TRANSCRIBE_FALLBACK_MODEL = 'gemini-3.5-flash'
+/**
+ * Clip reads in flight at once for everyone the transcriber serves (on the Worker, one shared
+ * object): more than this at once got 503s and then 429s from Gemini (15 Dec 2026).
+ */
+export const CLIP_CONCURRENCY = 2
 
 function mmss(seconds) {
   const whole = Math.round(seconds)
@@ -88,6 +93,13 @@ export function clipsBetween(durationSec, fromSec, toSec) {
  */
 export function createTranscriber({ readClip, cache }) {
   const pending = new Map()
+  let running = 0
+  const waiting = []
+  async function limited(work) {
+    while (running >= CLIP_CONCURRENCY) await new Promise(resolve => waiting.push(resolve))
+    running += 1
+    try { return await work() } finally { running -= 1; waiting.shift()?.() }
+  }
   async function clip(videoId, window) {
     const key = `${videoId}:${window.startSec}-${window.endSec}`
     const kept = await cache.get(key)
@@ -95,7 +107,7 @@ export function createTranscriber({ readClip, cache }) {
     if (!pending.has(key)) {
       pending.set(key, (async () => {
         try {
-          const reply = await readClip(videoId, window)
+          const reply = await limited(() => readClip(videoId, window))
           await cache.put(key, reply)
           return reply
         } finally { pending.delete(key) }
@@ -107,10 +119,7 @@ export function createTranscriber({ readClip, cache }) {
     /** Timed lines and board work for [fromSec, toSec], read clip by clip as needed. */
     async between(videoId, durationSec, fromSec, toSec) {
       const windows = clipsBetween(durationSec, fromSec, toSec)
-      const read = []
-      for (let index = 0; index < windows.length; index += CLIP_CONCURRENCY) {
-        read.push(...await Promise.all(windows.slice(index, index + CLIP_CONCURRENCY).map(window => clip(videoId, window))))
-      }
+      const read = await Promise.all(windows.map(window => clip(videoId, window)))
       const stitched = stitchWindowTranscriptions(read, durationSec)
       return {
         lines: stitched.lines.filter(line => line.endSec > fromSec && line.startSec < toSec),
@@ -126,11 +135,12 @@ export function geminiClipReader(gemini) {
     const { text: reply } = await callGeminiJson({
       ...gemini,
       model: TRANSCRIBE_MODEL,
+      fallbackModel: TRANSCRIBE_FALLBACK_MODEL,
       parts: [
         { fileData: { fileUri: `https://www.youtube.com/watch?v=${videoId}`, mimeType: 'video/mp4' }, videoMetadata: { startOffset: `${window.startSec}s`, endOffset: `${window.endSec}s` } },
         { text: transcriptionPrompt(window.endSec - window.startSec) },
       ],
-      responseSchema: TRANSCRIPTION_SCHEMA, thinkingLevel: 'low', maxOutputTokens: 16_384, timeoutMs: 120_000,
+      responseSchema: TRANSCRIPTION_SCHEMA, thinkingLevel: 'low', maxOutputTokens: 16_384, timeoutMs: 60_000,
     })
     return JSON.parse(reply)
   }

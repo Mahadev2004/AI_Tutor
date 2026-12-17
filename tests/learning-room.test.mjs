@@ -8,7 +8,8 @@ import { loadConfig, ROOT } from '../server/config.mjs'
 import { buildTutorInstruction } from '../server/policy.mjs'
 import { parseStartTime, parseYouTubeLink, checkYouTubeVideo } from '../server/learning-room/link.mjs'
 import { buildRoomContext, contextWindow, CONTEXT_SEC, normaliseCitations, readRoomPosition } from '../server/learning-room/context.mjs'
-import { clipsBetween, createTranscriber, mockClipReader, parseClipReply } from '../server/learning-room/transcript.mjs'
+import { CLIP_CONCURRENCY, clipsBetween, createTranscriber, mockClipReader, parseClipReply } from '../server/learning-room/transcript.mjs'
+import { callGeminiJson } from '../server/learning-room/gemini.mjs'
 import { geminiQuiz, gradeQuizAnswer, readQuizReply, toClientQuiz } from '../server/learning-room/quiz.mjs'
 
 const mockSource = JSON.parse(readFileSync(`${ROOT}/data/learning-room/mock-source.json`, 'utf8'))
@@ -210,4 +211,68 @@ test('a learner makes one quiz at a time, so parallel quizzes cannot pass the da
   assert.equal((await call('/learning-room/allowance', { cookie })).data.usedTokens, 100)
   // The slot is free again once the quiz is made.
   assert.equal((await call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })).status, 200)
+})
+
+test('a busy Gemini is tried again on the fallback model, waiting as a 429 asks but never too long', async () => {
+  const seen = []
+  const replies = [
+    new Response(JSON.stringify({ error: { message: 'The model is overloaded.' } }), { status: 503 }),
+    new Response(JSON.stringify({ error: { message: 'Quota', details: [{ retryDelay: '40s' }] } }), { status: 429 }),
+    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] }, finishReason: 'STOP' }] })),
+  ]
+  const fetchImpl = async url => { seen.push(new URL(url).pathname.split('/').at(-1)); return replies.shift() }
+  const startedAt = Date.now()
+  const result = await callGeminiJson({ apiKey: 'test-key-1234567890', model: 'main-model', fallbackModel: 'spare-model', parts: [{ text: 'x' }], timeoutMs: 1000, fetchImpl, backoffMs: [0, 0, 0], maxWaitMs: 50 })
+  assert.equal(result.text, '{"ok":true}')
+  assert.deepEqual(seen, ['main-model:generateContent', 'spare-model:generateContent', 'spare-model:generateContent'])
+  assert.ok(Date.now() - startedAt < 1000, 'the 40 s the 429 asked for is capped')
+})
+
+test('clip reads are limited for everyone at once, so a quiz and a doubt cannot flood Gemini', async () => {
+  let running = 0; let most = 0
+  const read = mockClipReader(mockSource)
+  const cache = new Map()
+  const transcriber = createTranscriber({
+    readClip: async (videoId, window) => { running += 1; most = Math.max(most, running); await new Promise(resolve => setTimeout(resolve, 20)); running -= 1; return read(videoId, window) },
+    cache: { get: key => cache.get(key), put: (key, value) => { cache.set(key, value) } },
+  })
+  await Promise.all([transcriber.between(ID, 537, 0, 537), transcriber.between('abcdefghijk', 537, 0, 300)])
+  assert.equal(most, CLIP_CONCURRENCY)
+  assert.ok(cache.size > CLIP_CONCURRENCY * 2)
+})
+
+test('a doubt is answered without the video when it cannot be read, and a quiz being made never blocks it', async t => {
+  const seen = []
+  const store = createStore(':memory:')
+  const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_DAILY_TOKENS: '24000' })
+  let finishQuiz
+  const room = {
+    check: async videoId => ({ videoId, url: '', title: 'T', channel: 'C' }),
+    transcript: async () => { throw new Error('Gemini 503: The model is overloaded.') },
+    quiz: () => new Promise(resolve => { finishQuiz = () => resolve({ questions: [{ id: 'q1', question: 'Q?', options: ['A', 'B', 'C', 'D'].map(key => ({ key, text: key })), answer: 'A', explanation: 'E', sourceStartSec: 0, sourceEndSec: 60 }], tokens: 100 }) }),
+  }
+  const app = createApp({ config, store, learningRoom: room, textProvider: async (_config, args) => { seen.push(args.question); return 'I could not hear that part, but here is the idea [[t:4:14]].' } })
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
+  t.after(async () => { await app.close(); store.close() })
+  const base = `http://127.0.0.1:${app.server.address().port}/api/cly`
+  const call = async (path, { cookie, body } = {}) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { origin: config.publicOrigin, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] }
+  }
+  const cookie = (await call('/demo/login', { body: { profileId: 'learner-a' } })).cookie
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: ID } })).status, 200)
+  // The 9-minute quiz starts and stays busy with Gemini...
+  const quiz = call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })
+  while (!finishQuiz) await new Promise(resolve => setTimeout(resolve, 5))
+  // ...and the learner asks a doubt meanwhile: it is answered, without the transcript.
+  const conversation = (await call('/conversations', { cookie, body: { questionId: `lr-${ID}` } })).data.conversation.id
+  const turn = await call(`/conversations/${conversation}/turns`, { cookie, body: { message: 'Why?', clientTurnId: 'turn-1', mode: 'explain', videoSec: 300, videoDurationSec: 537, activeSeconds: 5 } })
+  assert.equal(turn.status, 200, JSON.stringify(turn.data))
+  assert.match(seen.at(-1).lecture.material, /could not read this part of the video/)
+  assert.match(seen.at(-1).lecture.position, /paused at 5:00/)
+  assert.doesNotMatch(turn.data.messages.at(-1).contentMarkdown, /\[\[t:/)
+  // A second quiz waits for the first; the first still completes.
+  assert.equal((await call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })).status, 409)
+  finishQuiz()
+  assert.equal((await quiz).status, 200)
 })

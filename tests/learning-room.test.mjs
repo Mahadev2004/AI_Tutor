@@ -9,7 +9,7 @@ import { buildTutorInstruction } from '../server/policy.mjs'
 import { parseStartTime, parseYouTubeLink, checkYouTubeVideo } from '../server/learning-room/link.mjs'
 import { buildRoomContext, contextWindow, CONTEXT_SEC, normaliseCitations, readRoomPosition } from '../server/learning-room/context.mjs'
 import { CLIP_CONCURRENCY, clipsBetween, createTranscriber, mockClipReader, parseClipReply } from '../server/learning-room/transcript.mjs'
-import { callGeminiJson } from '../server/learning-room/gemini.mjs'
+import { callGeminiJson, joinStream } from '../server/learning-room/gemini.mjs'
 import { geminiQuiz, gradeQuizAnswer, readQuizReply, toClientQuiz } from '../server/learning-room/quiz.mjs'
 
 const mockSource = JSON.parse(readFileSync(`${ROOT}/data/learning-room/mock-source.json`, 'utf8'))
@@ -77,14 +77,15 @@ test('a doubt reads the two minutes before the pause, and the position is checke
   assert.equal(normaliseCitations('See [[t:4:14]] and [[t:9:00]] and [[t:9:99]].', lines), 'See [[t:4:10]] and 9:00 and .')
 })
 
-test('transcripts are read clip by clip, once per video, and stitched', async () => {
-  assert.deepEqual(clipsBetween(600, 180, 300).map(window => [window.startSec, window.endSec]), [[160, 250], [240, 330]])
+test('a video up to 15 minutes is read in one call, once, and cut to the stretch asked', async () => {
+  assert.deepEqual(clipsBetween(600, 180, 300).map(window => [window.startSec, window.endSec]), [[0, 600]])
+  assert.deepEqual(clipsBetween(905, 800, 900).map(window => [window.startSec, window.endSec]), [[0, 905]])
   const reads = []
   const read = mockClipReader(mockSource)
   const cache = new Map()
   const transcriber = createTranscriber({ readClip: async (videoId, window) => { reads.push(`${videoId}:${window.startSec}`); return read(videoId, window) }, cache: { get: key => cache.get(key), put: (key, value) => { cache.set(key, value) } } })
   const [first, second] = await Promise.all([transcriber.between(ID, 537, 180, 300), transcriber.between(ID, 537, 180, 300)])
-  assert.deepEqual(reads, [`${ID}:160`, `${ID}:240`])
+  assert.deepEqual(reads, [`${ID}:0`])
   assert.deepEqual(first, second)
   assert.ok(first.lines.length > 5 && first.lines.every(line => line.endSec > 180 && line.startSec < 300))
   assert.ok(first.lines.every((line, index) => index === 0 || line.startSec >= first.lines[index - 1].startSec))
@@ -92,7 +93,7 @@ test('transcripts are read clip by clip, once per video, and stitched', async ()
   const expected = mockSource.transcript.filter(line => line.startSec >= 185 && line.startSec < 295).map(line => line.spoken)
   for (const spoken of expected) assert.equal(first.lines.filter(line => line.spoken === spoken).length, 1, spoken)
   await transcriber.between(ID, 537, 200, 260)
-  assert.equal(reads.length, 2)
+  assert.equal(reads.length, 1)
   assert.deepEqual(parseClipReply({ startSec: 80, endSec: 170 }, { speech: [{ t: '00:05', spoken: ' a  b ' }, { t: 'bad', spoken: 'x' }], board: [] }).speech, [{ relSec: 5, spoken: 'a b' }])
 })
 
@@ -236,9 +237,9 @@ test('clip reads are limited for everyone at once, so a quiz and a doubt cannot 
     readClip: async (videoId, window) => { running += 1; most = Math.max(most, running); await new Promise(resolve => setTimeout(resolve, 20)); running -= 1; return read(videoId, window) },
     cache: { get: key => cache.get(key), put: (key, value) => { cache.set(key, value) } },
   })
-  await Promise.all([transcriber.between(ID, 537, 0, 537), transcriber.between('abcdefghijk', 537, 0, 300)])
+  await Promise.all([ID, 'abcdefghijk', 'bcdefghijkl', 'cdefghijklm'].map(id => transcriber.between(id, 537, 0, 300)))
   assert.equal(most, CLIP_CONCURRENCY)
-  assert.ok(cache.size > CLIP_CONCURRENCY * 2)
+  assert.equal(cache.size, 4)
 })
 
 test('a doubt is answered without the video when it cannot be read, and a quiz being made never blocks it', async t => {
@@ -275,4 +276,46 @@ test('a doubt is answered without the video when it cannot be read, and a quiz b
   assert.equal((await call(`/learning-room/videos/${ID}/quizzes`, { cookie, body: { fromSec: 0, toSec: 120, videoDurationSec: 537 } })).status, 409)
   finishQuiz()
   assert.equal((await quiz).status, 200)
+})
+
+test('a long video read streams, and the streamed chunks join into one reply', async () => {
+  const sse = [
+    { candidates: [{ content: { parts: [{ text: 'thinking', thought: true }] } }] },
+    { candidates: [{ content: { parts: [{ text: '{"speech":[' }] } }] },
+    { candidates: [{ content: { parts: [{ text: ']}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 50000, candidatesTokenCount: 900, promptTokensDetails: [{ modality: 'VIDEO', tokenCount: 40000 }] } },
+  ].map(chunk => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join('')
+  assert.equal(joinStream(sse).candidates[0].content.parts[0].text, '{"speech":[]}')
+  let asked
+  const fetchImpl = async (url, init) => { asked = { url, body: JSON.parse(init.body) }; return new Response(sse) }
+  const result = await callGeminiJson({ apiKey: 'test-key-1234567890', model: 'm', parts: [{ text: 'x' }], timeoutMs: 1000, mediaResolution: 'MEDIA_RESOLUTION_LOW', stream: true, fetchImpl, backoffMs: [] })
+  assert.match(asked.url, /m:streamGenerateContent\?alt=sse$/)
+  assert.equal(asked.body.generationConfig.mediaResolution, 'MEDIA_RESOLUTION_LOW')
+  assert.equal(result.text, '{"speech":[]}')
+  assert.equal(result.usage.videoTokens, 40000)
+})
+
+test('opening a video asks the server to read it in the background, for a checked length only', async t => {
+  const prepared = []
+  const store = createStore(':memory:')
+  const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_DAILY_TOKENS: '24000' })
+  const room = {
+    check: async videoId => ({ videoId, url: '', title: 'T', channel: 'C' }),
+    transcript: async () => ({ lines: [], board: [] }),
+    quiz: async () => ({ questions: [], tokens: 0 }),
+    prepare: async (videoId, durationSec) => { prepared.push([videoId, durationSec]) },
+  }
+  const app = createApp({ config, store, learningRoom: room })
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
+  t.after(async () => { await app.close(); store.close() })
+  const base = `http://127.0.0.1:${app.server.address().port}/api/cly`
+  const call = async (path, { cookie, body } = {}) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { origin: config.publicOrigin, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] }
+  }
+  const cookie = (await call('/demo/login', { body: { profileId: 'learner-a' } })).cookie
+  assert.equal((await call(`/learning-room/videos/${ID}/prepare`, { cookie, body: { videoDurationSec: 537 } })).status, 404)
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: ID } })).status, 200)
+  assert.equal((await call(`/learning-room/videos/${ID}/prepare`, { cookie, body: { videoDurationSec: 7200 } })).status, 400)
+  assert.equal((await call(`/learning-room/videos/${ID}/prepare`, { cookie, body: { videoDurationSec: 537.02 } })).status, 202)
+  assert.deepEqual(prepared, [[ID, 537.02]])
 })

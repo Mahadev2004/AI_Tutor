@@ -174,6 +174,8 @@ function Room({ opened, profileId, health, companion, onProgress, resumeLastDoub
       if (!(length > 0) || durationRef.current !== null) return
       if (length > maxDurationSec + 5) { setPlayerError(`This video is ${formatClock(length)} long. The Learning Room takes videos up to ${Math.round(maxDurationSec / 60)} minutes; try a shorter one.`); player.current?.pauseVideo(); return }
       durationRef.current = length; setDuration(length)
+      // Cly starts reading the video now, so a doubt or quiz later finds it ready.
+      void api(`/learning-room/videos/${video.videoId}/prepare`, { method: 'POST', body: { videoDurationSec: length } }).catch(() => {})
     }
     loadYouTube().then(YT => {
       if (cancelled) return

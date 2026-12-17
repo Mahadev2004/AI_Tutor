@@ -232,6 +232,19 @@ export function createTutorApi({
       const question = store.saveQuestion(session.userId, roomQuestion(video))
       return json(res, 200, { video: { videoId: link.videoId, startSec: link.startSec, title: video.title, channel: video.channel }, questionId: question.id, maxDurationSec: MAX_VIDEO_SEC })
     }
+    const prepareMatch = /^\/learning-room\/videos\/([A-Za-z0-9_-]{11})\/prepare$/.exec(path)
+    if (prepareMatch) {
+      // The page sends this once the player knows the length: the video is read in the background
+      // (once for every learner), so a doubt or quiz minutes later finds it ready.
+      keys(body, ['videoDurationSec'])
+      if (!store.getQuestion(session.userId, roomQuestionId(prepareMatch[1]))) throw new AppError(404, 'NOT_FOUND', 'Open this video in the Learning Room first.')
+      const durationSec = seconds(body.videoDurationSec, 'video length')
+      if (durationSec === 0 || durationSec > MAX_VIDEO_SEC + DURATION_SLACK_SEC) throw new AppError(400, 'INVALID_INPUT', 'Invalid video length.')
+      try { await learningRoom.prepare?.(prepareMatch[1], durationSec) } catch (error) {
+        console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', error: String(error?.message ?? error).slice(0, 200) }))
+      }
+      return json(res, 202, { preparing: true })
+    }
     const quizMatch = /^\/learning-room\/videos\/([A-Za-z0-9_-]{11})\/quizzes$/.exec(path)
     if (quizMatch) {
       keys(body, ['fromSec', 'toSec', 'videoDurationSec'])

@@ -41,12 +41,27 @@ export function diagramIn(text) {
   return null
 }
 
-/** Keeps the first validated whole diagram drawn for this question, asked for or not. */
+// Words that ask for something other than the question's own figure: a change, a hypothesis, a part.
+const VARIANT = /\b(?:instead|suppose|what if|if|assume|assuming|change|changed|replace|modify|modified|different|another|new|only|just|part|half|without|except|extend|extended|alternate|alternative|rotate|flip|swap|larger|smaller|bigger)\b|\b(?:agar|maan lo|maano|badal|badlo|sirf|dusra|doosra|naya|alag)\b|अगर|मान लो|बदल|सिर्फ|दूसरा|नया|अलग/iu
+const PART = /\b(?:triangle|quadrilateral|line|side|segment|angle|point|chair|seat|set|bar)\s+[A-Z0-9]/u
+
+/** About the question as set: no variation, part or state, and no number the question does not contain. */
+export function wholeQuestionRequest(request, question) {
+  const text = String(request ?? '')
+  if (stateMention(text) !== null || text.length > 200 || VARIANT.test(text) || PART.test(text)) return false
+  const source = JSON.stringify([question?.stem, question?.context, question?.options])
+  return (text.match(/\d+(?:\.\d+)?/g) ?? []).every(number => source.includes(number))
+}
+
+/**
+ * Keeps the first validated whole diagram drawn for this question, asked for or not. A diagram
+ * drawn for a variation ("AB = 10 instead", "what if", "only triangle ABD") is never shared.
+ */
 export function rememberDiagram(store, question, request, visual, mode) {
   try {
     if (restricted(question) || mode === 'hint' || !plain(visual) || typeof store?.saveCachedVisual !== 'function') return false
     if (!CACHEABLE_TYPES.includes(visual.type) || visual.focus) return false
-    if (stateMention(request) !== null) return false
+    if (!wholeQuestionRequest(request, question)) return false
     if (question.cachedVisual || (reviewedOf(question) && !reviewedOf(question).cached)) return false
     const { focusTargets, hiddenTargets, ...whole } = visual
     return store.saveCachedVisual(questionFingerprint(question), whole)

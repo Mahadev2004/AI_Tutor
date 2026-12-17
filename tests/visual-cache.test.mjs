@@ -51,6 +51,8 @@ test('the first whole diagram is kept, asked for or not, never hint mode, states
   assert.equal(rememberDiagram(store, question, 'show the diagram', triangle, 'hint'), false)
   assert.equal(rememberDiagram(store, { ...question, referenceStatus: 'needs_review' }, 'show the diagram', triangle), false)
   assert.equal(rememberDiagram(store, question, 'show the diagram after turn 3', triangle), false)
+  // A variation of the question is never shared as its diagram.
+  for (const variant of ['what if AB = 10 instead?', 'only triangle ABD', 'draw it with AC = 9', 'agar AB badal de to?']) assert.equal(rememberDiagram(store, question, variant, triangle), false, variant)
   assert.equal(rememberDiagram(store, question, 'show the diagram', { type: 'steps', steps: ['a', 'b'] }), false)
   assert.equal(rememberDiagram(store, question, 'show the diagram', { ...triangle, focus: true }), false)
   const kept = rememberDiagram(store, question, 'show the diagram', { ...triangle, focusTargets: ['A'], hiddenTargets: [] })

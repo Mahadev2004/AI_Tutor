@@ -24,7 +24,9 @@
     "CLY_DAILY_TOKENS": "0",
     // "1" lets the Learning Room read videos (a transcript per video, about Rs 5-10 each); "0" keeps
     // quizzes from the title and doubts from the learner's words (owner, 17 Dec 2026).
-    "CLY_ROOM_READ_VIDEO": "0"
+    "CLY_ROOM_READ_VIDEO": "0",
+    // "0" turns the Learning Room off (owner, 17 Dec 2026: testing practice and solutions for now).
+    "CLY_LEARNING_ROOM": "0"
   },
   // GEMINI_API_KEY is a secret: npx wrangler secret put GEMINI_API_KEY -c cloudflare/cly-worker/wrangler.jsonc
   "durable_objects": {

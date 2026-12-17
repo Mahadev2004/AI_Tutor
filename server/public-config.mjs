@@ -15,7 +15,7 @@ export function publicConfig(config) {
   return {
     ok: true, version: VERSION, mode: config.mode, provider: config.provider, keyConfigured: Boolean(config.apiKey),
     textModel: config.textModel, liveModel: config.liveModel, voices: VOICES, voiceName: config.voiceName,
-    teachingStyle: config.teachingStyle ?? 'moderate', teachingStyles: TEACHING_STYLES,
+    teachingStyle: config.teachingStyle ?? 'moderate', teachingStyles: TEACHING_STYLES, learningRoom: config.learningRoom !== false,
     ...(config.publicReview ? { reviewMode: true, geminiConfigured: Boolean(config.apiKey) } : {}),
   }
 }

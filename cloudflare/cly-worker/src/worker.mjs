@@ -46,6 +46,7 @@ export function workerConfig(env) {
     textTimeoutMs: 60000, voiceMaxMs: null, voiceIdleMs: voiceIdleMs(env.CLY_VOICE_IDLE_SECONDS),
     // The Learning Room reads videos only when this is "1" (transcripts cost tokens; off for now).
     roomReadsVideo: env.CLY_ROOM_READ_VIDEO === '1',
+    learningRoom: env.CLY_LEARNING_ROOM !== '0',
     // A mistyped variable keeps the defaults rather than taking the review site down.
     voiceCost: orDefault(() => voiceCostConfig(env), voiceCostConfig()), dailyTokens: orDefault(() => dailyTokenBudget(env), 0),
   })

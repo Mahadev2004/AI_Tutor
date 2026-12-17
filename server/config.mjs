@@ -79,5 +79,7 @@ export function loadConfig(env = process.env, root = ROOT) {
     voiceCost: voiceCostConfig(env), dailyTokens: dailyTokenBudget(env),
     // "0": the Learning Room does not read videos (no transcript cost); quizzes from the title.
     roomReadsVideo: env.CLY_ROOM_READ_VIDEO !== '0',
+    // "0" turns the Learning Room off: its API answers 404 and the page hides it.
+    learningRoom: env.CLY_LEARNING_ROOM !== '0',
   })
 }

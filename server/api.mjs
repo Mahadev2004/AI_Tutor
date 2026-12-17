@@ -481,7 +481,10 @@ export function createTutorApi({
       return json(res, 200, { profile })
     }
     if (path === '/dashboard' || path.startsWith('/dashboard/')) return handleDashboardApi(req, res, url, session)
-    if (path.startsWith('/learning-room/')) return handleRoomApi(req, res, url, session)
+    if (path.startsWith('/learning-room/')) {
+      if (config.learningRoom === false) throw new AppError(404, 'NOT_FOUND', 'The Learning Room is off on this site.')
+      return handleRoomApi(req, res, url, session)
+    }
     if (method === 'GET' && path === '/questions') return json(res, 200, { questions: store.listQuestions(session.userId).filter(q => config.mode !== 'site' || session.questionIds.includes(q.id)).map(publicQuestion), banks: curriculum.banks })
     if (method === 'GET' && (path === '/conversations' || path === '/usage')) {
       if (url.searchParams.getAll('questionId').length !== 1 || [...url.searchParams.keys()].some(key => key !== 'questionId')) throw new AppError(400, 'INVALID_INPUT', 'Choose the current question.')

@@ -480,3 +480,18 @@ test('with video reading off, a doubt goes to Cly with the title and pause point
   assert.doesNotMatch(lecture.material, /TRANSCRIPT/)
   assert.match(lecture.position, /paused at 3:20 of 8:50/)
 })
+
+test('the Learning Room can be switched off: its API answers 404 and health tells the page', async t => {
+  const store = createStore(':memory:')
+  const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_LEARNING_ROOM: '0' })
+  const app = createApp({ config, store })
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
+  t.after(async () => { await app.close(); store.close() })
+  const base = `http://127.0.0.1:${app.server.address().port}/api/cly`
+  const health = await (await fetch(`${base}/health`)).json()
+  assert.equal(health.learningRoom, false)
+  const login = await fetch(`${base}/demo/login`, { method: 'POST', headers: { origin: config.publicOrigin, 'content-type': 'application/json' }, body: JSON.stringify({ profileId: 'learner-a' }) })
+  const cookie = login.headers.get('set-cookie')?.split(';')[0]
+  const opened = await fetch(`${base}/learning-room/videos`, { method: 'POST', headers: { origin: config.publicOrigin, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ url: ID }) })
+  assert.equal(opened.status, 404)
+})

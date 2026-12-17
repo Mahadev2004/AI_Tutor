@@ -27,24 +27,41 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * waiting, and the whole lesson has to finish inside one background run.
  */
 const BACKOFF_MS = [5_000, 15_000, 30_000]
+/** The longest wait between attempts, even when a 429 asks for longer: a learner is waiting. */
+const MAX_WAIT_MS = 30_000
 
-/** One call, tried again when busy. Returns the JSON text and the billed tokens. */
-export async function callGeminiJson({ apiKey, model, parts, responseSchema, thinkingLevel, maxOutputTokens, timeoutMs, fetchImpl = globalThis.fetch, backoffMs = BACKOFF_MS }) {
+/** The wait a 429 asks for (google.rpc.RetryInfo, "23s"), in ms; 0 when it names none. */
+function retryDelayMs(payload) {
+  const delay = (payload?.error?.details ?? []).find(detail => typeof detail?.retryDelay === 'string')?.retryDelay
+  const seconds = Number.parseFloat(delay ?? '')
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0
+}
+
+/**
+ * One call, tried again when busy (429/500/503 or no answer in time). After the first
+ * busy try it switches to `fallbackModel`, when given: Gemini's 503s are per model.
+ * Returns the JSON text and the billed tokens.
+ */
+export async function callGeminiJson({ apiKey, model, fallbackModel, parts, responseSchema, thinkingLevel, maxOutputTokens, timeoutMs, fetchImpl = globalThis.fetch, backoffMs = BACKOFF_MS, maxWaitMs = MAX_WAIT_MS }) {
   if (!apiKey) throw new Error('GEMINI_API_KEY is not set.')
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
   const body = JSON.stringify({
     contents: [{ role: 'user', parts }],
     generationConfig: { temperature: 0, maxOutputTokens, responseMimeType: 'application/json', responseSchema, thinkingConfig: { thinkingLevel } },
   })
   const startedAt = Date.now()
   let lastError = ''
+  let wantMs = 0
   for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
-    if (attempt > 0) await sleep(backoffMs[attempt - 1])
+    if (attempt > 0) await sleep(Math.min(Math.max(backoffMs[attempt - 1], wantMs), maxWaitMs))
+    const using = attempt > 0 && fallbackModel ? fallbackModel : model
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(using)}:generateContent`
     let response
     try {
       response = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body, signal: AbortSignal.timeout(timeoutMs) })
     } catch (error) {
       lastError = `Gemini request failed: ${error instanceof Error ? error.message : String(error)}`
+      console.warn(JSON.stringify({ event: 'learning_room_gemini_retry', model: using, attempt, error: lastError }))
+      wantMs = 0
       continue
     }
     const text = await response.text()
@@ -52,6 +69,9 @@ export async function callGeminiJson({ apiKey, model, parts, responseSchema, thi
     try { payload = JSON.parse(text) } catch { payload = null }
     if (!response.ok) {
       lastError = `Gemini ${response.status}: ${payload?.error?.message ?? 'no detail'}`
+      // The status and Google's message only, never the request.
+      console.warn(JSON.stringify({ event: 'learning_room_gemini_error', model: using, attempt, status: response.status, message: String(payload?.error?.message ?? '').slice(0, 300) }))
+      wantMs = retryDelayMs(payload)
       if ([429, 500, 503].includes(response.status)) continue
       throw new Error(lastError)
     }

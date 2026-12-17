@@ -21,6 +21,8 @@ import { createLearningRoom, loadMockSource } from './learning-room/service.mjs'
 
 export const PREFIX = '/api/cly'
 const MAX_BODY = 98_304
+/** How long a Learning Room doubt waits for the video's last two minutes before Cly answers without them. */
+const ROOM_READ_WAIT_MS = 25_000
 export class AppError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code }
 }
@@ -102,6 +104,8 @@ export function createTutorApi({
     : 'Set GEMINI_API_KEY on the server and restart Cly before starting voice.'
   if (!config || !store) throw new TypeError('Tutor configuration and store are required.')
   const active = new Map()
+  /** Learners with a quiz being made: one at a time, kept apart from `active` so a slow quiz never blocks a doubt. */
+  const quizzing = new Set()
   const tickets = voiceTickets || createMemoryVoiceTickets()
   const rates = new Map()
   const curriculum = suppliedCurriculum || (config.mode === 'demo' ? loadDemoCurriculum(config.root) : { questions: [], banks: [], sources: new Map() })
@@ -185,12 +189,21 @@ export function createTutorApi({
     let position
     try { position = readRoomPosition(body) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
     const { fromSec, toSec } = contextWindow(position.videoSec)
-    let transcript
-    try { transcript = await learningRoom.transcript(videoId, position.videoDurationSec, fromSec, toSec) } catch {
-      throw new AppError(502, 'VIDEO_READ_FAILED', 'Cly could not read this part of the video just now. Try again in a moment.')
-    }
-    const lecture = buildRoomContext({ label: question.stem, durationSec: position.videoDurationSec, atSec: position.videoSec, ...transcript })
-    return { lines: transcript.lines, question: { ...question, lecture } }
+    // A doubt never waits long on the video or fails with it: Cly answers without the transcript
+    // and says so. A read still running goes on and is cached for the next doubt.
+    let transcript = null
+    let timer
+    try {
+      transcript = await Promise.race([
+        learningRoom.transcript(videoId, position.videoDurationSec, fromSec, toSec),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('The video read took too long.')), ROOM_READ_WAIT_MS) }),
+      ])
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'learning_room_doubt_without_transcript', error: String(error?.message ?? error).slice(0, 200) }))
+    } finally { clearTimeout(timer) }
+    const heard = transcript ?? { lines: [], board: [] }
+    const lecture = buildRoomContext({ label: question.stem, durationSec: position.videoDurationSec, atSec: position.videoSec, ...heard, unread: !transcript })
+    return { lines: heard.lines, question: { ...question, lecture } }
   }
   const seconds = (value, name) => {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new AppError(400, 'INVALID_INPUT', `Invalid ${name}.`)
@@ -229,17 +242,17 @@ export function createTutorApi({
       const toSec = Math.min(seconds(body.toSec, 'end'), durationSec)
       if (durationSec === 0 || durationSec > MAX_VIDEO_SEC + DURATION_SLACK_SEC || fromSec >= toSec) throw new AppError(400, 'INVALID_INPUT', 'Invalid part of the video.')
       if (toSec - fromSec < MIN_QUIZ_SEGMENT_SEC) throw new AppError(422, 'QUIZ_TOO_SHORT', 'Watch at least a minute more before a quiz.')
-      available(session.userId); withinBudget(session.userId)
-      // One Cly operation at a time per learner, as for text turns: parallel quizzes cannot overrun the budget.
-      const operation = { sessionToken: session.token, cancel: () => {} }
-      active.set(session.userId, operation)
+      if (quizzing.has(session.userId)) throw new AppError(409, 'BUSY', 'Cly is still making your last quiz.')
+      withinBudget(session.userId)
+      // One quiz at a time per learner, so parallel quizzes cannot overrun the budget.
+      quizzing.add(session.userId)
       let made
       try { made = await learningRoom.quiz({ videoId: quizMatch[1], title: question.topic, durationSec, fromSec, toSec }) } catch (error) {
         // A quiz that fails after Gemini answered still used the learner's allowance.
         if (Number.isSafeInteger(error?.tokens) && error.tokens > 0) countUsage(session.userId)(error.tokens)
         if (error instanceof QuizUnavailable || error?.code === 'QUIZ_UNAVAILABLE') throw new AppError(422, 'QUIZ_UNAVAILABLE', error.message)
         throw new AppError(502, 'QUIZ_FAILED', 'Cly could not make a quiz just now. Try again in a moment.')
-      } finally { if (active.get(session.userId) === operation) active.delete(session.userId) }
+      } finally { quizzing.delete(session.userId) }
       if (made.tokens > 0) countUsage(session.userId)(made.tokens)
       const quiz = { fromSec, toSec, questions: made.questions }
       return json(res, 200, { quiz: toClientQuiz(store.saveRoomQuiz(session.userId, quizMatch[1], quiz), quiz) })

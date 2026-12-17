@@ -43,7 +43,10 @@ export function contextWindow(atSec) {
  * saved question's stem); `lines` and `board` are the
  * transcript of contextWindow(atSec) (lines may start a little earlier, as a sentence runs on).
  */
-export function buildRoomContext({ label, durationSec, atSec, lines, board }) {
+/** In place of the transcript when the video could not be read in time. */
+export const UNREAD_NOTE = '(Cly could not read this part of the video just now. Say so in one short line, then answer from the learner\'s words and the topic. Do not quote the lecture or cite [[t:]] times.)'
+
+export function buildRoomContext({ label, durationSec, atSec, lines, board, unread = false }) {
   const { fromSec, toSec } = contextWindow(atSec)
   const heard = lines.filter(line => line.endSec > fromSec && line.startSec <= toSec)
   const written = board.filter(item => item.atSec >= fromSec && item.atSec <= toSec)
@@ -51,7 +54,7 @@ export function buildRoomContext({ label, durationSec, atSec, lines, board }) {
     ROOM_RULES,
     `${label} ${formatSecondsAsClock(durationSec)} long.`,
     `TRANSCRIPT, ${formatSecondsAsClock(fromSec)} to ${formatSecondsAsClock(toSec)}:`,
-    heard.length ? heard.map(lineText).join('\n') : '(nothing is said in this stretch)',
+    unread ? UNREAD_NOTE : heard.length ? heard.map(lineText).join('\n') : '(nothing is said in this stretch)',
     'BOARD IN THIS STRETCH:',
     written.length ? written.map(boardText).join('\n') : '(nothing written)',
   ].join('\n')

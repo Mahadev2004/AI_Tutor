@@ -7,6 +7,7 @@
  */
 import { checkYouTubeVideo } from './link.mjs'
 import { cancelled } from './gemini.mjs'
+import { quizStops } from './context.mjs'
 import { geminiQuiz, mockQuiz } from './quiz.mjs'
 import { createTranscriber, geminiClipReader, mockClipReader } from './transcript.mjs'
 
@@ -27,14 +28,27 @@ export function bankSections(durationSec) {
 }
 
 /** `cache`: { get(key), put(key, value) }, possibly async; a Map-backed one when left out. */
+/** The stretches between quiz stops: a title-only video gets one set of questions per stop. */
+export function stopSections(durationSec) {
+  let fromSec = 0
+  return quizStops(durationSec).map(toSec => { const section = { fromSec, toSec }; fromSec = toSec; return section })
+}
+
 export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache, mockSource = null }) {
   const mock = config.provider === 'mock'
+  /** Off: no video is read (no transcript cost); quizzes come from the title, doubts from the learner's words. */
+  const readsVideo = config.roomReadsVideo !== false
   if (mock && !mockSource) throw new Error('Mock mode needs data/learning-room/mock-source.json.')
   const memory = new Map()
   const gemini = { apiKey: config.apiKey, fetchImpl }
   const store = cache ?? { get: key => memory.get(key), put: (key, value) => { memory.set(key, value) }, remove: prefix => { for (const key of [...memory.keys()]) if (key.startsWith(prefix)) memory.delete(key) } }
   const transcriber = createTranscriber({ readClip: mock ? mockClipReader(mockSource) : geminiClipReader(gemini), cache: store })
-  const writeQuiz = (segment, signal) => (mock ? mockQuiz(segment) : geminiQuiz(segment, { ...gemini, signal }))
+  const writeQuiz = async (segment, signal) => {
+    if (!segment.topicOnly) return mock ? mockQuiz(segment) : geminiQuiz(segment, { ...gemini, signal })
+    const made = mock ? titleMockQuiz(segment) : await geminiQuiz(segment, { ...gemini, signal })
+    // A title-only question is about the whole stretch, so it fits any quiz that covers it.
+    return { ...made, questions: made.questions.map(item => ({ ...item, sourceStartSec: segment.fromSec, sourceEndSec: segment.toSec })) }
+  }
 
   /**
    * The Gemini work on each video, with the learners who still want it. When the last of them opens
@@ -70,13 +84,13 @@ export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache
     const signal = signalFor(videoId, learnerId) // before any await, so a release right after stops it
     const kept = await store.get(`lesson:${videoId}`)
     if (kept) return kept
-    const { lines, board } = await transcriber.between(videoId, durationSec, 0, durationSec, signal)
+    const { lines, board } = readsVideo ? await transcriber.between(videoId, durationSec, 0, durationSec, signal) : { lines: [], board: [] }
     const questions = []
-    for (const section of bankSections(durationSec)) {
+    for (const section of readsVideo ? bankSections(durationSec) : stopSections(durationSec)) {
       const key = `bank:${videoId}:${section.fromSec}-${section.toSec}`
       let part = await store.get(key)
       if (!part) {
-        const segment = { title, ...section, lines: lines.filter(line => line.endSec > section.fromSec && line.startSec < section.toSec), board: board.filter(item => item.atSec >= section.fromSec && item.atSec < section.toSec) }
+        const segment = { title, ...section, durationSec, topicOnly: !readsVideo, lines: lines.filter(line => line.endSec > section.fromSec && line.startSec < section.toSec), board: board.filter(item => item.atSec >= section.fromSec && item.atSec < section.toSec) }
         // A stretch with nothing sure to ask about gets no questions rather than failing the lesson.
         try { part = (await writeQuiz(segment, signal)).questions } catch (error) { if (error?.code !== 'QUIZ_UNAVAILABLE') throw error; part = [] }
         if (signal.aborted) throw cancelled()
@@ -112,6 +126,7 @@ export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache
         return { questions: picked.map((item, index) => ({ ...item, id: `q${index + 1}` })), tokens: 0, prepared: true }
       }
       const signal = signalFor(videoId, learnerId)
+      if (!readsVideo) return writeQuiz({ title, fromSec, toSec, durationSec, lines: [], board: [], topicOnly: true }, signal)
       const { lines, board } = await transcriber.between(videoId, durationSec, fromSec, toSec, signal)
       return writeQuiz({ title, fromSec, toSec, lines, board }, signal)
     },
@@ -120,6 +135,12 @@ export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache
     /** Whether a video's quizzes are ready (its question bank written). */
     async ready(videoId) { return Boolean(await store.get(`lesson:${videoId}`)) },
   }
+}
+
+/** Mock mode, title only: two fixed questions on the title, no Gemini. */
+function titleMockQuiz({ title, fromSec, toSec }) {
+  const options = ['The main idea of this topic', 'An unrelated topic', 'A rule from another subject', 'None of these'].map((text, index) => ({ key: ['A', 'B', 'C', 'D'][index], text }))
+  return { questions: [1, 2].map(n => ({ id: `q${n}`, question: `(Mock quiz ${n}) What does "${title}" teach?`, options, answer: 'A', explanation: 'Mock mode asks this from the title; with Gemini the questions test the topic.', sourceStartSec: fromSec, sourceEndSec: toSec })), tokens: 0 }
 }
 
 /** The saved lecture mock mode reads; null when the file is missing. */

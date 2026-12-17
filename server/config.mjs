@@ -77,5 +77,7 @@ export function loadConfig(env = process.env, root = ROOT) {
     voiceIdleMs: (idle => idle && Math.max(30, idle) * 1000)(integer(env.CLY_VOICE_IDLE_SECONDS, 90, 0, 3600, 'CLY_VOICE_IDLE_SECONDS')) || null,
     // Token-cost controls for voice and the per-learner daily budget (server/cost.mjs).
     voiceCost: voiceCostConfig(env), dailyTokens: dailyTokenBudget(env),
+    // "0": the Learning Room does not read videos (no transcript cost); quizzes from the title.
+    roomReadsVideo: env.CLY_ROOM_READ_VIDEO !== '0',
   })
 }

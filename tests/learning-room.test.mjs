@@ -11,7 +11,8 @@ import { buildRoomContext, contextWindow, CONTEXT_SEC, normaliseCitations, readR
 import { CLIP_CONCURRENCY, clipsBetween, createTranscriber, mockClipReader, parseClipReply } from '../server/learning-room/transcript.mjs'
 import { callGeminiJson, joinStream } from '../server/learning-room/gemini.mjs'
 import { geminiQuiz, gradeQuizAnswer, readQuizReply, toClientQuiz } from '../server/learning-room/quiz.mjs'
-import { bankSections, createLearningRoom } from '../server/learning-room/service.mjs'
+import { bankSections, createLearningRoom, stopSections } from '../server/learning-room/service.mjs'
+import { quizPrompt } from '../server/learning-room/quiz.mjs'
 
 const mockSource = JSON.parse(readFileSync(`${ROOT}/data/learning-room/mock-source.json`, 'utf8'))
 const practice = JSON.parse(readFileSync(`${ROOT}/data/tutor15_questions.json`, 'utf8')).questions[0]
@@ -427,4 +428,55 @@ test('opening another video stops the quiz still being made for the last one, an
   // Reopening the same video releases nothing.
   assert.equal((await call('/learning-room/videos', { cookie, body: { url: other } })).status, 200)
   assert.equal(released.length, 1)
+})
+
+test('with video reading off, quizzes come from the title, one set per stop, and the video is never read', async () => {
+  assert.deepEqual(stopSections(530), [{ fromSec: 0, toSec: 240 }, { fromSec: 240, toSec: 530 }])
+  const prompt = quizPrompt({ title: 'Pythagoras theorem', fromSec: 0, toSec: 240, durationSec: 530, lines: [], board: [], topicOnly: true }, 3)
+  assert.match(prompt, /"Pythagoras theorem", 8:50 long/)
+  assert.match(prompt, /0:00 to 4:00/)
+  assert.doesNotMatch(prompt, /TRANSCRIPT/)
+  const kept = new Map()
+  const room = createLearningRoom({ config: { provider: 'mock', roomReadsVideo: false }, mockSource, cache: { get: key => kept.get(key), put: (key, value) => { kept.set(key, value) } } })
+  const lesson = await room.prepareLesson(ID, 530, 'Pythagoras theorem', 'learner-a')
+  assert.deepEqual([...new Set(lesson.questions.map(item => `${item.sourceStartSec}-${item.sourceEndSec}`))], ['0-240', '240-530'])
+  assert.deepEqual([...kept.keys()].filter(key => key.startsWith(`${ID}:`)), [], 'no transcript read or kept')
+  // The 4:00 stop and the end stop each get their own questions, free.
+  const first = await room.quiz({ videoId: ID, title: 'Pythagoras theorem', durationSec: 530, fromSec: 0, toSec: 240 })
+  const last = await room.quiz({ videoId: ID, title: 'Pythagoras theorem', durationSec: 530, fromSec: 240, toSec: 530 })
+  assert.ok(first.prepared && last.prepared)
+  assert.ok(first.questions.every(item => item.sourceEndSec === 240) && last.questions.every(item => item.sourceStartSec === 240))
+  // Test me now inside a stretch: written from the title, still without reading the video.
+  const now = await room.quiz({ videoId: ID, title: 'Pythagoras theorem', durationSec: 530, fromSec: 0, toSec: 100 })
+  assert.equal(now.questions.length, 2)
+  assert.deepEqual([...kept.keys()].filter(key => key.startsWith(`${ID}:`)), [])
+})
+
+test('with video reading off, a doubt goes to Cly with the title and pause point, and no transcript is fetched', async t => {
+  const seen = []
+  const store = createStore(':memory:')
+  const config = loadConfig({ CLY_PROVIDER: 'mock', CLY_DAILY_TOKENS: '0', CLY_ROOM_READ_VIDEO: '0' })
+  const room = {
+    check: async videoId => ({ videoId, url: '', title: 'Pythagoras theorem', channel: 'C' }),
+    transcript: async () => { throw new Error('the video must not be read') },
+    quiz: async () => ({ questions: [], tokens: 0 }),
+  }
+  const app = createApp({ config, store, learningRoom: room, textProvider: async (_config, args) => { seen.push(args.question); return 'Square the two shorter sides and add them.' } })
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening')
+  t.after(async () => { await app.close(); store.close() })
+  const base = `http://127.0.0.1:${app.server.address().port}/api/cly`
+  const call = async (path, { cookie, body } = {}) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { origin: config.publicOrigin, ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] }
+  }
+  const cookie = (await call('/demo/login', { body: { profileId: 'learner-a' } })).cookie
+  assert.equal((await call('/learning-room/videos', { cookie, body: { url: ID } })).status, 200)
+  const conversation = (await call('/conversations', { cookie, body: { questionId: `lr-${ID}` } })).data.conversation.id
+  const turn = await call(`/conversations/${conversation}/turns`, { cookie, body: { message: 'Hypotenuse kaise nikalte hain?', clientTurnId: 'turn-1', mode: 'explain', videoSec: 200, videoDurationSec: 530, activeSeconds: 4 } })
+  assert.equal(turn.status, 200, JSON.stringify(turn.data))
+  const { lecture } = seen.at(-1)
+  assert.match(lecture.material, /You know the video's title and where they paused/)
+  assert.match(lecture.material, /Never say you cannot read, watch or access the video/)
+  assert.doesNotMatch(lecture.material, /TRANSCRIPT/)
+  assert.match(lecture.position, /paused at 3:20 of 8:50/)
 })

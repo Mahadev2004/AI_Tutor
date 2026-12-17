@@ -190,6 +190,10 @@ export function createTutorApi({
     if (!learningRoom) throw new AppError(404, 'NOT_FOUND', 'The Learning Room is not available here.')
     let position
     try { position = readRoomPosition(body) } catch (error) { throw new AppError(400, 'INVALID_INPUT', error.message) }
+    if (config.roomReadsVideo === false) {
+      const lecture = buildRoomContext({ label: question.stem, durationSec: position.videoDurationSec, atSec: position.videoSec, lines: [], board: [], titleOnly: true })
+      return { lines: [], question: { ...question, lecture } }
+    }
     const { fromSec, toSec } = contextWindow(position.videoSec)
     // A doubt never waits long on the video or fails with it: Cly answers without the transcript
     // and says so. A read still running goes on and is cached for the next doubt.

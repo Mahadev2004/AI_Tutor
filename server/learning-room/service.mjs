@@ -6,6 +6,7 @@
  * Mock mode reads a saved lecture instead of Gemini and skips the YouTube check.
  */
 import { checkYouTubeVideo } from './link.mjs'
+import { cancelled } from './gemini.mjs'
 import { geminiQuiz, mockQuiz } from './quiz.mjs'
 import { createTranscriber, geminiClipReader, mockClipReader } from './transcript.mjs'
 
@@ -31,19 +32,45 @@ export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache
   if (mock && !mockSource) throw new Error('Mock mode needs data/learning-room/mock-source.json.')
   const memory = new Map()
   const gemini = { apiKey: config.apiKey, fetchImpl }
-  const store = cache ?? { get: key => memory.get(key), put: (key, value) => { memory.set(key, value) } }
+  const store = cache ?? { get: key => memory.get(key), put: (key, value) => { memory.set(key, value) }, remove: prefix => { for (const key of [...memory.keys()]) if (key.startsWith(prefix)) memory.delete(key) } }
   const transcriber = createTranscriber({ readClip: mock ? mockClipReader(mockSource) : geminiClipReader(gemini), cache: store })
-  const writeQuiz = segment => (mock ? mockQuiz(segment) : geminiQuiz(segment, gemini))
+  const writeQuiz = (segment, signal) => (mock ? mockQuiz(segment) : geminiQuiz(segment, { ...gemini, signal }))
+
+  /**
+   * The Gemini work on each video, with the learners who still want it. When the last of them opens
+   * another video the work stops (release), so it never holds up the video they are on now.
+   */
+  const work = new Map()
+  function signalFor(videoId, learnerId) {
+    let entry = work.get(videoId)
+    if (!entry || entry.controller.signal.aborted) { entry = { controller: new AbortController(), learners: new Set() }; work.set(videoId, entry) }
+    if (learnerId) entry.learners.add(learnerId)
+    return entry.controller.signal
+  }
+  /**
+   * A learner left `videoId`. With nobody else on it, its work stops and nothing of an unfinished
+   * lesson is kept (owner, 17 Dec 2026). Returns true when the work was stopped.
+   */
+  async function release(learnerId, videoId) {
+    const entry = work.get(videoId)
+    if (!entry) return false
+    entry.learners.delete(learnerId)
+    if (entry.learners.size) return false
+    entry.controller.abort(); work.delete(videoId)
+    if (!(await store.get(`lesson:${videoId}`))) { await store.remove?.(`bank:${videoId}:`); await store.remove?.(`${videoId}:`) }
+    return true
+  }
 
   /**
    * Reads a video once and writes its question bank, three minutes at a time, so learners get
    * quizzes with no wait and no Gemini call. A stretch already written is kept, so a retry after
    * a busy Gemini picks up where it stopped. Returns the lesson; throws when Gemini fails.
    */
-  async function prepareLesson(videoId, durationSec, title) {
+  async function prepareLesson(videoId, durationSec, title, learnerId) {
+    const signal = signalFor(videoId, learnerId) // before any await, so a release right after stops it
     const kept = await store.get(`lesson:${videoId}`)
     if (kept) return kept
-    const { lines, board } = await transcriber.between(videoId, durationSec, 0, durationSec)
+    const { lines, board } = await transcriber.between(videoId, durationSec, 0, durationSec, signal)
     const questions = []
     for (const section of bankSections(durationSec)) {
       const key = `bank:${videoId}:${section.fromSec}-${section.toSec}`
@@ -51,12 +78,14 @@ export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache
       if (!part) {
         const segment = { title, ...section, lines: lines.filter(line => line.endSec > section.fromSec && line.startSec < section.toSec), board: board.filter(item => item.atSec >= section.fromSec && item.atSec < section.toSec) }
         // A stretch with nothing sure to ask about gets no questions rather than failing the lesson.
-        try { part = (await writeQuiz(segment)).questions } catch (error) { if (error?.code !== 'QUIZ_UNAVAILABLE') throw error; part = [] }
+        try { part = (await writeQuiz(segment, signal)).questions } catch (error) { if (error?.code !== 'QUIZ_UNAVAILABLE') throw error; part = [] }
+        if (signal.aborted) throw cancelled()
         await store.put(key, part)
       }
       questions.push(...part)
     }
     const lesson = { videoId, title, durationSec, questions, preparedAt: new Date().toISOString() }
+    if (signal.aborted) throw cancelled()
     await store.put(`lesson:${videoId}`, lesson)
     console.info(JSON.stringify({ event: 'learning_room_lesson_ready', videoId, questions: questions.length }))
     return lesson
@@ -66,26 +95,28 @@ export function createLearningRoom({ config, fetchImpl = globalThis.fetch, cache
     async check(videoId) {
       return mock ? { videoId, url: `https://www.youtube.com/watch?v=${videoId}`, title: 'YouTube video (mock mode)', channel: 'Mock mode' } : checkYouTubeVideo(videoId, { fetchImpl })
     },
-    transcript: (videoId, durationSec, fromSec, toSec) => transcriber.between(videoId, durationSec, fromSec, toSec),
+    transcript: (videoId, durationSec, fromSec, toSec, learnerId) => transcriber.between(videoId, durationSec, fromSec, toSec, signalFor(videoId, learnerId)),
     /**
      * Starts preparing a video once its length is known (transcript, then question bank). Returns at
      * once; the work goes on. (The Worker prepares from an alarm instead: LearningRoom.prepare.)
      */
-    prepare(videoId, durationSec, title) {
-      prepareLesson(videoId, durationSec, title).catch(error => console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', videoId, error: String(error?.message ?? error).slice(0, 200) })))
+    prepare(videoId, durationSec, title, learnerId) {
+      prepareLesson(videoId, durationSec, title, learnerId).catch(error => console.warn(JSON.stringify({ event: 'learning_room_prepare_failed', videoId, error: String(error?.message ?? error).slice(0, 200) })))
     },
     /** A prepared video's questions on what was watched (up to three, the latest), else a quiz written now. */
-    async quiz({ videoId, title, durationSec, fromSec, toSec }) {
+    async quiz({ videoId, title, durationSec, fromSec, toSec, learnerId }) {
       const lesson = await store.get(`lesson:${videoId}`)
       const fits = (lesson?.questions ?? []).filter(item => item.sourceStartSec >= fromSec - BANK_SLACK_SEC && item.sourceEndSec <= toSec + BANK_SLACK_SEC)
       if (fits.length) {
         const picked = [...fits].sort((a, b) => b.sourceEndSec - a.sourceEndSec).slice(0, 3).sort((a, b) => a.sourceStartSec - b.sourceStartSec)
         return { questions: picked.map((item, index) => ({ ...item, id: `q${index + 1}` })), tokens: 0, prepared: true }
       }
-      const { lines, board } = await transcriber.between(videoId, durationSec, fromSec, toSec)
-      return writeQuiz({ title, fromSec, toSec, lines, board })
+      const signal = signalFor(videoId, learnerId)
+      const { lines, board } = await transcriber.between(videoId, durationSec, fromSec, toSec, signal)
+      return writeQuiz({ title, fromSec, toSec, lines, board }, signal)
     },
     prepareLesson,
+    release,
     /** Whether a video's quizzes are ready (its question bank written). */
     async ready(videoId) { return Boolean(await store.get(`lesson:${videoId}`)) },
   }

@@ -6,7 +6,7 @@
  * kept in `cache` for every learner, so Cly's doubts and quizzes read text,
  * not video: about 600 tokens for two minutes, instead of about 12,000.
  */
-import { callGeminiJson } from './gemini.mjs'
+import { callGeminiJson, cancelled } from './gemini.mjs'
 import { planVideoWindows, stitchWindowTranscriptions } from './stitch.mjs'
 import { parseClockToSeconds } from './time.mjs'
 
@@ -105,14 +105,15 @@ export function createTranscriber({ readClip, cache }) {
     running += 1
     try { return await work() } finally { running -= 1; waiting.shift()?.() }
   }
-  async function clip(videoId, window) {
+  async function clip(videoId, window, signal) {
     const key = `${videoId}:${window.startSec}-${window.endSec}`
     const kept = await cache.get(key)
     if (kept) return parseClipReply(window, kept)
     if (!pending.has(key)) {
       pending.set(key, (async () => {
         try {
-          const reply = await limited(() => readClip(videoId, window))
+          const reply = await limited(() => readClip(videoId, window, signal))
+          if (signal?.aborted) throw cancelled() // a video left mid-read keeps nothing
           await cache.put(key, reply)
           return reply
         } finally { pending.delete(key) }
@@ -122,9 +123,9 @@ export function createTranscriber({ readClip, cache }) {
   }
   return {
     /** Timed lines and board work for [fromSec, toSec], read clip by clip as needed. */
-    async between(videoId, durationSec, fromSec, toSec) {
+    async between(videoId, durationSec, fromSec, toSec, signal) {
       const windows = clipsBetween(durationSec, fromSec, toSec)
-      const read = await Promise.all(windows.map(window => clip(videoId, window)))
+      const read = await Promise.all(windows.map(window => clip(videoId, window, signal)))
       const stitched = stitchWindowTranscriptions(read, durationSec)
       return {
         lines: stitched.lines.filter(line => line.endSec > fromSec && line.startSec < toSec),
@@ -136,9 +137,10 @@ export function createTranscriber({ readClip, cache }) {
 
 /** Reads one clip with Gemini from the public YouTube video. */
 export function geminiClipReader(gemini) {
-  return async (videoId, window) => {
+  return async (videoId, window, signal) => {
     const { text: reply } = await callGeminiJson({
       ...gemini,
+      signal,
       model: TRANSCRIBE_MODEL,
       fallbackModel: TRANSCRIBE_FALLBACK_MODEL,
       parts: [

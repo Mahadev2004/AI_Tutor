@@ -151,6 +151,8 @@ function useNarration(beats: Beat[]) {
   const playFrom = useCallback((start: number) => {
     stop()
     const token = run.current
+    // Once the voice fails in a run, the rest of it goes on captions instead of waiting on the voice every line.
+    let silent = false
     setPlaying(true); setDone(false)
     const later = (ms: number, then: () => void) => { timers.current.push(window.setTimeout(() => { if (run.current === token) then() }, ms)) }
     const step = (index: number) => {
@@ -171,7 +173,9 @@ function useNarration(beats: Beat[]) {
       let timing = false
       const timed = () => { if (timing) return; timing = true; beat.reveal.forEach((_, k) => later((k / beat.reveal.length) * seconds * 1000, () => show(piecesAt(beat, k / beat.reveal.length)))) }
       const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined
-      if (settings.current.muted || !synth) { timed(); later(seconds * 1000 + 300, finish); return }
+      if (settings.current.muted || !synth || silent) { timed(); later(seconds * 1000 + 300, finish); return }
+      let fell = false
+      const fallBack = () => { if (fell) return; fell = true; silent = true; setVoiceMissing(true); timed(); later(seconds * 1000 + 300, finish) }
       const utterance = new SpeechSynthesisUtterance(beat.say)
       const voices = synth.getVoices()
       const voice = voices.find(item => /en-IN/i.test(item.lang)) ?? voices.find(item => /^en/i.test(item.lang))
@@ -180,11 +184,12 @@ function useNarration(beats: Beat[]) {
       let started = false
       utterance.onstart = () => { if (run.current === token) { started = true; timed() } }
       utterance.onboundary = event => { if (run.current === token) show(piecesAt(beat, event.charIndex / Math.max(1, beat.say.length))) }
-      utterance.onend = () => { if (run.current === token) finish() }
-      utterance.onerror = event => { if (run.current === token && !/interrupted|canceled/.test(event.error)) { setVoiceMissing(true); timed(); later(seconds * 1000, finish) } }
+      // A blocked voice (no click yet, say) can end at once without ever starting: that is no voice, not a finished line.
+      utterance.onend = () => { if (run.current === token) { if (started) finish(); else fallBack() } }
+      utterance.onerror = event => { if (run.current === token && !/interrupted|canceled/.test(event.error)) fallBack() }
       synth.speak(utterance)
       // Some browsers (and blocked voices) never start: fall back to captions on the same timing.
-      later(2500, () => { if (!started) { try { synth.cancel() } catch { /* no voice */ } setVoiceMissing(true); timed(); later(seconds * 1000 + 300, finish) } })
+      later(2500, () => { if (!started && !fell) { try { synth.cancel() } catch { /* no voice */ } fallBack() } })
     }
     step(start)
   }, [beats, stop])

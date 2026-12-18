@@ -56,3 +56,12 @@ test('the page renders a question, its parts and its drawing', async () => {
   // Before the check the working lines and the tricky-part picker stay hidden.
   assert.doesNotMatch(html, /Which part felt tricky/)
 })
+
+test('the drawing gets whole colours, not this site\'s bare Tailwind channels', async () => {
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { default: QaBreakPage } = await import('../src/components/qa-break/QaBreakPage')
+  const html = renderToStaticMarkup(createElement(QaBreakPage))
+  assert.match(html, /--ink:rgb\(32 32 37\)/)
+  assert.match(html, /--paper:rgb\(255 255 255\)/)
+})

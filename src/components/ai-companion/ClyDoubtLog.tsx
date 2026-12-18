@@ -36,6 +36,7 @@ async function batches<T,R>(items: readonly T[], fn:(item:T)=>Promise<R>, signal
 
 export function ClyDoubtLogButton({questionId,disabled}:{questionId:string|null;disabled:boolean}) {
  const [open,setOpen]=useState(false)
+ useEffect(()=>{if(disabled)setOpen(false)},[disabled])
  return <><button type="button" disabled={disabled} onClick={()=>setOpen(true)} className="cly-chip"><BookOpen aria-hidden="true" className="size-3.5"/>Doubt log</button>{open?<DoubtLog key={questionId??'dashboard'} questionId={questionId} onClose={()=>setOpen(false)}/>:null}</>
 }
 
@@ -62,6 +63,7 @@ function DoubtLog({questionId,onClose}:{questionId:string|null;onClose:()=>void}
      try{
        const [session,result]=await Promise.all([api<Session>('/session',{signal:ctl.signal}),api<{questions:Question[]}>('/questions',{signal:ctl.signal})])
        if(!session.authenticated||!session.profile)throw new Error('Sign in to access your saved doubts.')
+       if(session.mode==='site'&&!result.questions.length)throw new Error('Open a question from your signed-in practice page to view and export its saved doubt sessions.')
        if(ctl.signal.aborted)return
        identity.current=session.profile.id
        setQuestions(result.questions)

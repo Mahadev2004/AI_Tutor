@@ -85,15 +85,15 @@ async function fixture(t, scope, { configuredVoice, configuredStyle, voiceAvaila
 
 for (const scope of ['question', 'dashboard']) {
   for (const variant of [
-    // Since 1.13.0: Achernar by default, Charon and Kore as the alternatives.
+    // Since 1.13.0: Achernar by default, Charon and Puck as the alternatives.
     { label: 'omitted voice uses the built-in Achernar default', expected: 'Achernar' },
-    { label: 'explicit Charon overrides a different configured default', configuredVoice: 'Kore', selectedVoice: 'Charon', expected: 'Charon' },
-    { label: 'omitted voice respects a different configured default', configuredVoice: 'Kore', expected: 'Kore' },
+    { label: 'explicit Charon overrides a different configured default', configuredVoice: 'Puck', selectedVoice: 'Charon', expected: 'Charon' },
+    { label: 'omitted voice respects a different configured default', configuredVoice: 'Puck', expected: 'Puck' },
     // Since 1.11.0 the tone changes the demeanour only: one voice for every tone.
     { label: 'a soft tone keeps the one voice', selectedStyle: 'soft', expected: 'Achernar' },
     { label: 'a strict tone keeps the one voice', selectedStyle: 'strict', expected: 'Achernar' },
     { label: 'a moderate tone keeps a different configured voice', configuredVoice: 'Charon', selectedStyle: 'moderate', expected: 'Charon' },
-    { label: 'explicit voice overrides soft preset without changing its teaching style', selectedStyle: 'soft', selectedVoice: 'Kore', expected: 'Kore' },
+    { label: 'explicit voice overrides soft preset without changing its teaching style', selectedStyle: 'soft', selectedVoice: 'Puck', expected: 'Puck' },
     { label: 'a configured teaching style does not change the default voice', configuredStyle: 'strict', expected: 'Achernar' },
   ]) {
     test(`${scope} ticket reaches Gemini Live setup: ${variant.label}`, { timeout: 5000 }, async t => {
@@ -152,9 +152,9 @@ for (const scope of ['question', 'dashboard']) {
     assert.equal(saved.status, 200)
     const ticket = await f.request(f.ticketPath, { fallbackTeachingStyle: 'moderate', fallbackVoice: 'Charon' })
     assert.equal(ticket.status, 200)
-    if (state === 'changed-after-ticket') assert.equal((await f.request('/learning-profile', { preferences: { voice: 'Kore', language: 'en', approach: 'concise' } })).status, 200)
+    if (state === 'changed-after-ticket') assert.equal((await f.request('/learning-profile', { preferences: { voice: 'Puck', language: 'en', approach: 'concise' } })).status, 200)
     if (state === 'paused-after-ticket') assert.equal((await f.request('/learning-profile', { enabled: false })).status, 200)
-    const expected = state === 'saved' ? 'Achernar' : state === 'changed-after-ticket' ? 'Kore' : 'Charon'
+    const expected = state === 'saved' ? 'Achernar' : state === 'changed-after-ticket' ? 'Puck' : 'Charon'
     const client = new WebSocket(f.base.replace('http:', 'ws:') + ticket.data.wsPath, { headers: { cookie: f.cookie, origin: f.config.publicOrigin } })
     t.after(() => client.terminate())
     const [raw] = await once(client, 'message', { signal: AbortSignal.timeout(4000) })
@@ -167,7 +167,8 @@ for (const scope of ['question', 'dashboard']) {
     } else {
       assert.match(prompt, /ACCOUNT TEACHING MEMORY/)
       assert.match(prompt, /shorter spoken chunks/)
-      assert.match(prompt, state === 'saved' ? /Language preference: Hindi/ : /Language preference: English/)
+      // The reply language is automatic (Dec 2026): a saved language no longer picks it.
+      assert.match(prompt, /Language preference: follow the learner/)
     }
     // A saved teaching style no longer applies: the tone comes from time on the question (fresh: soft).
     assert.match(prompt, /TEACHING STYLE: soft/)

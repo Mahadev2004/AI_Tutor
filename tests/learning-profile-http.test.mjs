@@ -109,14 +109,15 @@ for (const scope of ['question', 'dashboard']) test(`${scope} generation uses ow
   const message = scope === 'question' ? 'Explain the repeated term.' : 'Suggest one topic for today.'
   const first = await f.request(`${prefix}/turns`, { cookie, body: { message, clientTurnId: 'remembered-default' } })
   assert.equal(first.status, 200, JSON.stringify(first.data))
-  assert.equal(f.calls[0].language, 'hi')
+  // The reply language follows the learner automatically; a saved language no longer picks it.
+  assert.equal(f.calls[0].language, 'auto')
   // A saved style no longer applies: the tone is automatic, and a fresh start is soft.
   assert.equal(f.calls[0].teachingStyle, 'soft')
   assert.equal(f.calls[0].learnerProfile.preferences.approach, 'example_first')
   assert.equal(f.calls[0].learnerProfile.preferences.pace, 'slow')
   const overridden = await f.request(`${prefix}/turns`, { cookie, body: { message, clientTurnId: 'current-override', language: 'en', teachingStyle: 'strict' } })
   assert.equal(overridden.status, 200)
-  assert.equal(f.calls[1].language, 'en')
+  assert.equal(f.calls[1].language, 'auto') // automatic, even when a language is sent
   assert.equal(f.calls[1].teachingStyle, 'strict')
   assert.equal((await f.request('/learning-profile', { cookie })).data.profile.preferences.teachingStyle, 'strict')
   const other = await f.login('learner-b')

@@ -112,8 +112,9 @@ export function partBeats(question: QaQuestion, partId: string, answered = true)
   const beats: Beat[] = [{ caption: part.say, say: speakable(part.say), reveal: given }]
   if (!answered) {
     if (part.nudge) beats.push({ caption: `Ask yourself: ${part.nudge}`, say: speakable(`Ask yourself: ${part.nudge}`), reveal: [] })
-    for (const concept of part.concepts ?? []) {
-      const line = `This part uses ${concept.name.replace(/^(A|An|The) /, article => article.toLowerCase())}: $${concept.tex}$.`
+    // Concept names are card titles ("Take away what breaks the rule"), so they follow a colon, not "uses".
+    for (const [at, concept] of (part.concepts ?? []).entries()) {
+      const line = `${at ? 'Another idea here' : 'The idea here'}: ${concept.name}. $${concept.tex}$.`
       beats.push({ caption: line, say: speakable(line), reveal: [] })
       if (concept.example) beats.push({ caption: `For example, ${concept.example}`, say: speakable(`For example, ${concept.example}`), reveal: [] })
     }
@@ -122,9 +123,8 @@ export function partBeats(question: QaQuestion, partId: string, answered = true)
     return beats
   }
   if (part.formulas?.length) {
-    // Formula names start a card ("A triangle cut at the centroid"); mid-sentence their article is small.
-    const names = part.formulas.map(name => name.replace(/^(A|An|The) /, article => article.toLowerCase()))
-    const named = `This part needs ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}.`
+    const names = part.formulas
+    const named = `${names.length > 1 ? 'The ideas' : 'The idea'} this part needs: ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}.`
     beats.push({ caption: named, say: named, reveal: [] })
   }
   beats.push({ caption: part.why, say: speakable(part.why), reveal: added, flash: true })

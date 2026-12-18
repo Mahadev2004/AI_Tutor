@@ -137,9 +137,9 @@ export const CLY_PANEL_WIDTHS: Record<
  * screen (CLY_PANEL_SIZE); these now pick only the closed tab's rail and the panel header's density.
  */
 export const CLY_PANEL_ROOM_QUERIES = {
-  /** 784 + 256 + 600 ≈ 1640; the next common screen width up. */
+  /** Wide screens, from 1680 px. */
   wide: '(min-width: 1680px)',
-  /** 576 + 256 + 600 ≈ 1432. */
+  /** From 1440 px. */
   narrow: '(min-width: 1440px)',
 } as const
 

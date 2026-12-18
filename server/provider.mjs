@@ -6,7 +6,7 @@ import { lastGeometryIn, sanitizeVisuals, visualFence } from './visuals.mjs'
 import { requestedDiagram } from './reviewed-visuals.mjs'
 import { identityReply, isIdentityQuestion } from './conduct.mjs'
 import { usageSection } from './cost.mjs'
-import { cachedDiagramNote, storedDiagramNote, withStoredDiagram } from './visual-cache.mjs'
+import { cachedDiagramNote, diagramIn, storedDiagramNote, withStoredDiagram } from './visual-cache.mjs'
 import { repairEscapedBreaks } from '../src/lib/math-transcript.mjs'
 
 export class ProviderError extends Error {
@@ -137,16 +137,20 @@ export async function generateText(config, { question, dashboard, message, histo
       // Visuals are validated against this question; homepage replies carry none.
       if (response.ok) {
         const payload = await boundedBody(response)
-        const answer = parseTextResponse(payload)
-        const hintOnly = effectiveMode(question ?? {}, mode) === 'hint'
-        let result = sanitizeVisuals(dashboard || hintOnly ? answer : withStoredDiagram(answer, question), dashboard ? null : hintOnly ? { ...question, mode: 'hint' } : question, { previousGeometry: dashboard || hintOnly ? null : lastGeometryIn(history.map(item => item?.contentMarkdown ?? item?.text)) })
-        if (!dashboard && !hintOnly && !result.includes('```cly-visual')) {
-          const fallback = requestedDiagram(question, message)
-          if (fallback) result = visualFence(fallback)+'\n\n'+result.replace(/(?:I(?: am|'m) unable to (?:display|show) (?:the |a )?(?:visual|diagram)(?: at the moment)?|I (?:cannot|can't) (?:display|show) (?:the |a )?(?:visual|diagram))[,.:]?\s*(?:but\s+)?/gi,'').trim()
-        }
+        // Billed tokens count against the daily budget even when the answer below cannot be used.
         const usage = payload?.usageMetadata ?? {}
         const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined
         try { if (typeof onUsage === 'function' && count(usage.totalTokenCount)) onUsage(usage.totalTokenCount) } catch {}
+        const answer = parseTextResponse(payload)
+        const hintOnly = effectiveMode(question ?? {}, mode) === 'hint'
+        // A stored diagram counts as shown before this reply, so focus steps on it validate (history wins).
+        const shown = question?.cachedVisual ? visualFence(question.cachedVisual) : null
+        let result = sanitizeVisuals(dashboard || hintOnly ? answer : withStoredDiagram(answer, question), dashboard ? null : hintOnly ? { ...question, mode: 'hint' } : question, { previousGeometry: dashboard || hintOnly ? null : lastGeometryIn([shown, ...history.map(item => item?.contentMarkdown ?? item?.text)]) })
+        // A stored diagram the model was told is already shown goes in even beside other visuals (steps).
+        if (!dashboard && !hintOnly && (question?.cachedVisual ? !diagramIn(result) : !result.includes('```cly-visual'))) {
+          const fallback = requestedDiagram(question, message)
+          if (fallback) result = visualFence(fallback)+'\n\n'+result.replace(/(?:I(?: am|'m) unable to (?:display|show) (?:the |a )?(?:visual|diagram)(?: at the moment)?|I (?:cannot|can't) (?:display|show) (?:the |a )?(?:visual|diagram))[,.:]?\s*(?:but\s+)?/gi,'').trim()
+        }
         try { console.info(JSON.stringify({ event: 'cly_usage', surface: 'text', section: dashboard ? 'dashboard' : usageSection(question), promptTokens: count(usage.promptTokenCount), outputTokens: count(usage.candidatesTokenCount), totalTokens: count(usage.totalTokenCount), cachedTokens: count(usage.cachedContentTokenCount), visualChars: [...result.matchAll(/```cly-visual[^\n]*\n([\s\S]*?)\n```/g)].reduce((n,m)=>n+m[1].length,0) })) } catch {}
         return result
       }

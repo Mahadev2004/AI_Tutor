@@ -635,9 +635,9 @@ export function createTutorApi({
       if (!VOICES.includes(voice)) throw new AppError(400, 'INVALID_VOICE', 'Choose a supported voice.')
       if (config.provider === 'mock') throw new AppError(409, 'MOCK_VOICE_UNAVAILABLE', 'Mock mode tests the interface and saved references. Set CLY_PROVIDER=gemini and a Gemini API key to test real voice.')
       if (!config.apiKey) throw new AppError(503, 'GEMINI_KEY_MISSING', keyMissingMessage)
-      available(session.userId); rate(`voice:${session.userId}`, 10)
-      // An exhausted allowance must not start paid clip reads below.
-      if (roomVideoIdOf(question.id)) withinBudget(session.userId)
+      // Checked here, so the learner sees the daily-limit message (a WebSocket refusal has no text),
+      // and so an exhausted allowance never starts the paid Learning Room clip reads below.
+      available(session.userId); withinBudget(session.userId); rate(`voice:${session.userId}`, 10)
       // A voice session on a Learning Room video hears the two minutes before the pause, as at its start.
       // Read first: a clip Gemini has not read yet can take a while, and the ticket's 30 seconds start after.
       const roomLectureText = (await roomLecture(question, body, session.userId))?.question.lecture

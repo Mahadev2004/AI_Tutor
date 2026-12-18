@@ -128,3 +128,24 @@ test('without a budget nothing is counted', async t => {
   const user = (await f.request('/session', { cookie: a })).data.profile.id
   assert.equal(f.store.dailyTokens(user, usageDay()), 0)
 })
+
+test('a drawing of a variation or a part stays in its conversation and is never shared', () => {
+  const saved = []
+  const store = { saveCachedVisual: (key, visual) => { saved.push([key, visual]); return true } }
+  const right = { id: 'site-q-902', topic: 'Triangles', stem: 'In a right triangle ABC, AB = 4 cm and AC = 3 cm. Find BC.' }
+  const figure = { type: 'geometry', points: [{ id: 'A', x: 0, y: 0 }, { id: 'B', x: 4, y: 0 }, { id: 'C', x: 0, y: 3 }], segments: [{ from: 'A', to: 'B' }, { from: 'B', to: 'C' }, { from: 'C', to: 'A' }] }
+  for (const request of ['draw this triangle with AB = 10 instead of 4', 'what if AC were 6? show the diagram', 'draw the figure with a different angle', 'show only triangle ABD', 'agar AB 8 ho toh diagram dikhao', 'draw the diagram for AB = 12'])
+    assert.equal(rememberDiagram(store, right, request, figure), false, request)
+  assert.equal(saved.length, 0)
+  assert.equal(rememberDiagram(store, right, 'draw the diagram with AB = 4 and AC = 3', figure), true)
+})
+
+test('a voice ticket explains the daily limit instead of failing at the connection', async t => {
+  const f = await fixture(t, { env: { CLY_DAILY_TOKENS: '1000', CLY_PROVIDER: 'gemini', GEMINI_API_KEY: 'test-only-gemini-key-000' } })
+  const a = await f.login('learner-a'); const id = await f.open(a, 'q01')
+  const user = (await f.request('/session', { cookie: a })).data.profile.id
+  f.store.addDailyTokens(user, usageDay(), 1500)
+  const ticket = await f.request(`/conversations/${id}/voice-ticket`, { cookie: a, body: {} })
+  assert.equal(ticket.status, 429)
+  assert.equal(ticket.data.error.code, 'DAILY_LIMIT')
+})

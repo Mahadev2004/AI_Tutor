@@ -160,7 +160,8 @@ test('dashboard feedback and retry are owned, idempotent, preserve the original 
   const retried = await f.request(`${base}/retry`, { cookie, body: retryBody })
   assert.equal(retried.status, 200)
   assert.equal(inputs[2].message, body.message)
-  assert.equal(inputs[2].language, 'hi')
+  // The reply language follows the learner automatically, whatever the request sends.
+  assert.equal(inputs[2].language, 'auto')
   assert.deepEqual(inputs[2].history, [])
   assert.equal(retried.data.messages.length, 2)
   assert.equal(retried.data.messages.at(-1).id, messageId)

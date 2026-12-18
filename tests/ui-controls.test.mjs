@@ -145,7 +145,7 @@ test('retry uses the stored request and hint mode, replaces its reply and does n
   assert.equal(inputs.length, 3)
   assert.equal(inputs[2].message, 'One hint about this exact step.')
   assert.equal(inputs[2].mode, 'hint')
-  assert.equal(inputs[2].language, 'hi')
+  assert.equal(inputs[2].language, 'auto') // automatic, even when a language is sent
   assert.deepEqual(inputs[2].history, [])
   assert.equal(retry.data.messages.length, 4)
   assert.equal(retry.data.messages.at(-1).id, messageId)

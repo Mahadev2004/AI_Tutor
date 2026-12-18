@@ -17,7 +17,7 @@ const overview = buildDashboardOverview({
 
 test('three distinct teaching presets match the frontend and select supported prebuilt voices', () => {
   assert.deepEqual(TEACHING_STYLE_PRESETS, TEACHING_STYLES)
-  assert.deepEqual(TEACHING_STYLES.map(({ id, voice }) => [id, voice]), [['strict', 'Kore'], ['moderate', 'Charon'], ['soft', 'Achernar']])
+  assert.deepEqual(TEACHING_STYLES.map(({ id, voice }) => [id, voice]), [['strict', 'Puck'], ['moderate', 'Charon'], ['soft', 'Achernar']])
   assert.equal(new Set(TEACHING_STYLES.map(item => item.voice)).size, 3)
   for (const { id, voice } of TEACHING_STYLES) {
     assert.ok(VOICES.includes(voice))
@@ -25,7 +25,7 @@ test('three distinct teaching presets match the frontend and select supported pr
   }
 })
 
-test('default voice is Achernar for every configured style unless CLY_VOICE picks Charon or Kore', () => {
+test('default voice is Achernar for every configured style unless CLY_VOICE picks Charon or Puck', () => {
   const defaults = loadConfig({ CLY_PROVIDER: 'mock' })
   assert.equal(defaults.teachingStyle, 'moderate')
   assert.equal(defaults.voiceName, 'Achernar')
@@ -39,8 +39,8 @@ test('default voice is Achernar for every configured style unless CLY_VOICE pick
     assert.equal(health.apiKey, undefined)
     assert.equal(health.siteSecret, undefined)
   }
-  assert.equal(loadConfig({ CLY_PROVIDER: 'mock', CLY_TEACHING_STYLE: 'soft', CLY_VOICE: 'Kore' }).voiceName, 'Kore')
-  assert.throws(() => loadConfig({ CLY_PROVIDER: 'mock', CLY_VOICE: 'Puck' }), /CLY_VOICE must be one of Achernar, Charon, Kore/)
+  assert.equal(loadConfig({ CLY_PROVIDER: 'mock', CLY_TEACHING_STYLE: 'soft', CLY_VOICE: 'Puck' }).voiceName, 'Puck')
+  assert.throws(() => loadConfig({ CLY_PROVIDER: 'mock', CLY_VOICE: 'Kore' }), /CLY_VOICE must be one of Achernar, Charon, Puck/)
   assert.throws(() => loadConfig({ CLY_PROVIDER: 'mock', CLY_TEACHING_STYLE: 'angry' }), /CLY_TEACHING_STYLE/)
   for (const invalid of ['angry', 'Soft', '', null, {}, []]) assert.throws(() => normalizeTeachingStyle(invalid), /strict, moderate or soft/)
 })

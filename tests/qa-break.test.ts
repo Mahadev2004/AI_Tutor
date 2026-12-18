@@ -55,8 +55,34 @@ test('the page renders a question, its parts and its drawing', async () => {
   assert.match(html, /Break the question/)
   assert.match(html, /Part A/)
   assert.match(html, /<svg[^>]*viewBox="0 0 760/)
-  // Before the check the working lines and the tricky-part picker stay hidden.
+  // Before the check a part can already be picked to hear it explained; the working stays hidden.
+  assert.match(html, /Did a part not make sense\?/)
+  assert.match(html, /aria-pressed="false"[^>]*>Part A/)
   assert.doesNotMatch(html, /Which part felt tricky/)
+})
+
+test('before solving, a part is explained without giving its working or the answer away', () => {
+  for (const question of questions) for (const part of question.breakdown.parts) {
+    const before = partBeats(question, part.id, false)
+    const { given } = partPieces(question.drawing, question.breakdown.parts, part.id)
+    assert.equal(before[0].caption, part.say)
+    assert.deepEqual(before.flatMap(beat => beat.reveal), given, `${question.id} ${part.id}: only the given facts are drawn`)
+    assert.ok(!before.some(beat => beat.caption === part.why), `${question.id} ${part.id}: no "why"`)
+    assert.ok(before.length >= 2 && before.at(-1)!.flash)
+    if (part.nudge) assert.equal(before[1].caption, `Ask yourself: ${part.nudge}`)
+    // Every formula the part names comes with the concept note's statement of it.
+    assert.equal(part.concepts?.length ?? 0, part.formulas?.length ?? 0, `${question.id} ${part.id}`)
+  }
+  const [heron] = partBeats(triangle, 'a', false).filter(beat => beat.caption.startsWith('This part uses'))
+  assert.match(heron.say, /^This part uses Heron's formula: Area equals square root of s\(s minus a\)/)
+  assert.ok(partBeats(triangle, 'a', false).some(beat => beat.caption.startsWith('For example, sides 3, 4 and 5')))
+})
+
+test('maths reads aloud cleanly: fractions with degrees, choose, dots, factorial, modulus', () => {
+  assert.equal(texToWords('\\frac{\\theta}{360^\\circ}'), 'theta over 360 degrees')
+  assert.equal(texToWords('\\binom{n}{r} = \\frac{n(n - 1) \\cdots}{r!}'), 'n choose r equals n(n minus 1) and so on over r factorial')
+  assert.equal(texToWords('|u + v| = |u| + |v|'), 'the modulus of u plus v equals the modulus of u plus the modulus of v')
+  assert.equal(texToWords('a \\cdot b'), 'a times b')
 })
 
 test('the drawing gets whole colours, not this site\'s bare Tailwind channels', async () => {

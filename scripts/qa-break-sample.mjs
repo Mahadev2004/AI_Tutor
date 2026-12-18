@@ -24,6 +24,18 @@ async function bank(paper) {
   return bankCache.get(paper)
 }
 
+// A part's formulas as the concept note states them, each with its small example in other numbers
+// (the client's cardFormulas). Used to explain a part before the student solves the question.
+function concepts(names, note) {
+  const boxes = new Map((note?.mechanic?.lines ?? []).filter(line => line.kind === 'formula').map(line => [line.name, line]))
+  return (names ?? []).flatMap(name => {
+    const box = boxes.get(name)
+    if (!box) return []
+    const example = /^For example, ([\s\S]+)$/.exec(box.why.trim())?.[1]
+    return [{ name, tex: box.tex, ...(example ? { example } : {}) }]
+  })
+}
+
 const picked = []
 for (const [area, count] of Object.entries(PER_AREA)) {
   let taken = 0
@@ -41,7 +53,7 @@ for (const [area, count] of Object.entries(PER_AREA)) {
     picked.push({
       id: solution.id, area, subtopic: solution.subtopic, skill: solution.skillName, move: solution.move,
       type: question.questionType, prompt: question.prompt, options: question.options ?? [], answer: String(answer),
-      breakdown: { ask: solution.breakdown.ask, parts },
+      breakdown: { ask: solution.breakdown.ask, parts: parts.map(part => ({ ...part, concepts: concepts(part.formulas, solution.note) })) },
       working: solution.note?.here ?? [], finalAnswer: solution.note?.answer ?? null,
       drawing: JSON.parse(readFileSync(join(data, 'drawings', area, file), 'utf8')),
     })

@@ -15,13 +15,19 @@ const AREAS: Record<string, string> = { geometry: 'Geometry', algebra: 'Algebra'
 // The client's part colours: lilac, sky, rose, peach (no mint: green means right after the check).
 const TINTS = ['#DFD8FF', '#D6ECFB', '#FBD9E4', '#FCE3CF']
 const ASK_TINT = '#FBEFBF'
-// Colours the client's drawing uses that this site's theme does not define.
-const DRAWING_VARS = { '--butter': ASK_TINT, '--muted': 'var(--ink-muted)', '--line-3': 'color-mix(in srgb, var(--ink) 28%, transparent)' } as CSSProperties
+// The client's drawing reads its colours as whole colours (var(--ink)); this site keeps them as bare
+// channels for Tailwind (--ink: 32 32 37), which a drawing reads as black. So the drawing's box gets
+// whole-colour copies (the light theme is the only one), and the colours this theme lacks.
+const DRAWING_VARS = {
+  '--paper': 'rgb(255 255 255)', '--paper-2': 'rgb(247 247 251)', '--ink': 'rgb(32 32 37)', '--ink-2': 'rgb(75 76 85)',
+  '--indigo': 'rgb(80 54 255)', '--indigo-ink': 'rgb(64 40 215)', '--line-2': 'rgb(221 221 225)', '--line-3': 'rgb(190 190 198)',
+  '--muted': 'rgb(119 119 129)', '--butter': ASK_TINT,
+} as CSSProperties
 
 export default function QaBreakPage() {
   const [index, setIndex] = useState(0)
   const question = QUESTIONS[index]
-  return <div style={DRAWING_VARS}>
+  return <div className="qa-break">
     <section aria-label="QA Revision" className="mb-5 rounded-2xl border border-line bg-paper p-4">
       <h2 className="font-semibold">QA Revision · Break the question</h2>
       <p className="mt-1 text-sm leading-6 text-ink-muted">Answer and check, then pick the part that felt tricky: a voice explains it while its drawing builds. A sample of {QUESTIONS.length} questions from the client's QA Revision; the voice is your browser's for now.</p>
@@ -99,7 +105,7 @@ function QaQuestionView({ question }: { question: QaQuestion }) {
 
     <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="rounded-2xl border border-line bg-paper p-2">
-        <QuestionDrawingView drawing={question.drawing} active={part} showAll={!part} answered={checked} partTints={tints} activeLabel={partIndex >= 0 ? `Part ${String.fromCharCode(65 + partIndex)}` : undefined} revealed={part ? narration.revealed : undefined} />
+        <div style={DRAWING_VARS}><QuestionDrawingView drawing={question.drawing} active={part} showAll={!part} answered={checked} partTints={tints} activeLabel={partIndex >= 0 ? `Part ${String.fromCharCode(65 + partIndex)}` : undefined} revealed={part ? narration.revealed : undefined} /></div>
         {checked && question.working.length ? <div className="mt-2 space-y-1.5 px-2 pb-2 text-sm">{question.working.map((line, at) => <div key={at} className="rounded-lg bg-paper-2 px-3 py-2">{line.before ? <span className="mr-1"><ClyMathText text={line.before} /></span> : null}{line.tex ? <ClyMathText text={`\\(${line.tex}\\)`} /> : null}{line.text ? <ClyMathText text={line.text} /> : null}{line.after ? <span className="ml-1 text-ink-muted"><ClyMathText text={line.after} /></span> : null}</div>)}{question.finalAnswer ? <p className="px-1 pt-1 font-semibold"><ClyMathText text={question.finalAnswer} /></p> : null}</div> : null}
       </div>
       <div className="space-y-3">

@@ -101,7 +101,9 @@ export function partBeats(question: QaQuestion, partId: string): Beat[] {
   const { given, added } = partPieces(question.drawing, question.breakdown.parts, partId)
   const beats: Beat[] = [{ caption: part.say, say: speakable(part.say), reveal: given }]
   if (part.formulas?.length) {
-    const named = `This part needs ${part.formulas.length > 1 ? `${part.formulas.slice(0, -1).join(', ')} and ${part.formulas.at(-1)}` : part.formulas[0]}.`
+    // Formula names start a card ("A triangle cut at the centroid"); mid-sentence their article is small.
+    const names = part.formulas.map(name => name.replace(/^(A|An|The) /, article => article.toLowerCase()))
+    const named = `This part needs ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}.`
     beats.push({ caption: named, say: named, reveal: [] })
   }
   beats.push({ caption: part.why, say: speakable(part.why), reveal: added, flash: true })

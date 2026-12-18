@@ -7,8 +7,8 @@ import { QuestionDrawingView } from './QuestionDrawingView'
 
 /**
  * QA Revision, "Break the question" with a voice that draws (testing site, 18 Dec 2026). A sample
- * of the client's questions: answer and check, then pick the part that felt tricky and listen while
- * its drawing builds. The voice is the browser's for now; Cly's own voice is the next step.
+ * of the client's questions: pick a part to hear it explained (before solving, without the answer;
+ * after the check, how it is used) and listen while its drawing builds. The voice is the browser's for now; Cly's own voice is the next step.
  */
 const QUESTIONS = sample.questions as unknown as QaQuestion[]
 const AREAS: Record<string, string> = { geometry: 'Geometry', algebra: 'Algebra', 'number-system-modern-maths': 'Number system' }
@@ -111,7 +111,7 @@ function QaQuestionView({ question }: { question: QaQuestion }) {
         {checked && question.working.length ? <div className="mt-2 space-y-1.5 px-2 pb-2 text-sm">{question.working.map((line, at) => <div key={at} className="rounded-lg bg-paper-2 px-3 py-2">{line.before ? <span className="mr-1"><ClyMathText text={line.before} /></span> : null}{line.tex ? <ClyMathText text={`\\(${line.tex}\\)`} /> : null}{line.text ? <ClyMathText text={line.text} /> : null}{line.after ? <span className="ml-1 text-ink-muted"><ClyMathText text={line.after} /></span> : null}</div>)}{question.finalAnswer ? <p className="px-1 pt-1 font-semibold"><ClyMathText text={question.finalAnswer} /></p> : null}</div> : null}
       </div>
       <div className="space-y-3">
-        <div aria-live="polite" className="min-h-28 rounded-2xl bg-ink p-4 text-paper"><p className="text-xs font-semibold text-indigo-tint">{partIndex >= 0 ? `Part ${String.fromCharCode(65 + partIndex)}` : 'Drawing'}</p><p className="mt-1.5 text-base leading-7">{narration.caption ? <ClyMathText text={narration.caption} /> : checked ? 'Pick the part that felt tricky.' : 'Answer and press Check. Until then the drawing shows only what the question gives.'}</p></div>
+        <div aria-live="polite" className="min-h-28 rounded-2xl bg-ink p-4 text-paper"><p className="text-xs font-semibold text-indigo-tint">{partIndex >= 0 ? `Part ${String.fromCharCode(65 + partIndex)}` : 'Drawing'}</p><p className="mt-1.5 text-base leading-7">{narration.caption ? <ClyMathText text={narration.caption} /> : checked ? 'Pick the part that felt tricky.' : 'Pick a part to hear it explained, or answer and press Check. Until then the drawing shows only what the question gives.'}</p></div>
         <div className="h-1.5 overflow-hidden rounded-full bg-line" aria-hidden="true"><i className="block h-full bg-indigo transition-[width] duration-300" style={{ width: `${beats.length ? Math.round((narration.done ? 1 : narration.at / beats.length) * 100) : 0}%` }} /></div>
         {part ? <div className="flex flex-wrap gap-2 text-sm">
           <button type="button" disabled={narration.done} onClick={() => narration.playing ? narration.pause() : narration.resume()} className="min-h-11 rounded-xl border border-indigo/30 bg-paper px-3 font-semibold text-indigo disabled:opacity-40">{narration.playing ? 'Pause' : 'Play'}</button>
@@ -205,7 +205,6 @@ function useNarration(beats: Beat[]) {
     play: () => { setShown(new Set()); setAt(0); if (beats.length) playFrom(0) },
     pause: stop,
     resume: () => playFrom(at),
-    stop,
     // A new speed or mute applies at once: the line being said starts again with it.
     setRate: (value: number) => { setRate(value); settings.current.rate = value; if (playing) playFrom(at) },
     setMuted: (value: boolean) => { setMuted(value); settings.current.muted = value; if (playing) playFrom(at) },

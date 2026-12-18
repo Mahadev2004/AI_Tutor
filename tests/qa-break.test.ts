@@ -31,9 +31,9 @@ test('a part draws in its own facts with its line, and the working lines with it
   assert.ok(b.added.length > 0 && b.added.every(piece => piece.added))
   const beats = partBeats(triangle, 'b')
   assert.equal(beats[0].caption, triangle.breakdown.parts[1].say)
-  // A formula's name reads mid-sentence: "needs a triangle cut", not "needs A triangle cut".
-  assert.equal(beats[1].say, 'This part needs a triangle cut at the centroid.')
-  assert.equal(partBeats(triangle, 'a')[1].say, "This part needs Heron's formula.")
+  // Formula names are card titles, so they follow a colon.
+  assert.equal(beats[1].say, 'The idea this part needs: A triangle cut at the centroid.')
+  assert.equal(partBeats(triangle, 'a')[1].say, "The idea this part needs: Heron's formula.")
   assert.equal(beats.at(-1)!.flash, true)
   assert.deepEqual(beats.at(-1)!.reveal, b.added)
   assert.equal(partBeats(triangle, 'nope').length, 0)
@@ -73,8 +73,13 @@ test('before solving, a part is explained without giving its working or the answ
     // Every formula the part names comes with the concept note's statement of it.
     assert.equal(part.concepts?.length ?? 0, part.formulas?.length ?? 0, `${question.id} ${part.id}`)
   }
-  const [heron] = partBeats(triangle, 'a', false).filter(beat => beat.caption.startsWith('This part uses'))
-  assert.match(heron.say, /^This part uses Heron's formula: Area equals square root of s\(s minus a\)/)
+  const [heron] = partBeats(triangle, 'a', false).filter(beat => beat.caption.startsWith('The idea here'))
+  assert.match(heron.say, /^The idea here: Heron's formula\. Area equals square root of s\(s minus a\)/)
+  const two = questions.flatMap(q => q.breakdown.parts.map(p => ({ q, p }))).find(({ p }) => (p.concepts?.length ?? 0) > 1)!
+  const ideas = partBeats(two.q, two.p.id, false).filter(beat => /^(The|Another) idea here: /.test(beat.caption))
+  assert.equal(ideas.length, 2)
+  assert.match(ideas[1].caption, /^Another idea here: /)
+  assert.match(partBeats(two.q, two.p.id)[1].say, /^The ideas this part needs: .+ and .+\.$/)
   assert.ok(partBeats(triangle, 'a', false).some(beat => beat.caption.startsWith('For example, sides 3, 4 and 5')))
 })
 

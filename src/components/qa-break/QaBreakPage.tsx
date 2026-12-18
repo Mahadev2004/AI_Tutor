@@ -68,10 +68,11 @@ function QaQuestionView({ question }: { question: QaQuestion }) {
   const beats = useMemo(() => (part ? partBeats(question, part) : []), [question, part])
   const narration = useNarration(beats)
   const partIndex = part ? parts.findIndex(item => item.id === part) : -1
+  const prompt = useMemo(() => promptPieces(question), [question])
 
   return <section aria-label="Question" className="rounded-[20px] border border-line bg-paper p-5 shadow-sm sm:p-7">
     <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-ink-muted">{AREAS[question.area] ?? question.area}{question.skill ? ` · ${question.skill}` : ''}</p>
-    <p className="mt-3 text-base leading-8">{promptPieces(question).map((piece, at) => <span key={at} style={piece.tint ? { background: piece.tint, borderRadius: 6, padding: '2px 4px', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' } : undefined}><ClyMathText text={piece.text} /></span>)}</p>
+    <p className="mt-3 text-base leading-8">{prompt.map((piece, at) => <span key={at} style={piece.tint ? { background: piece.tint, borderRadius: 6, padding: '2px 4px', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' } : undefined}><ClyMathText text={piece.text} /></span>)}</p>
 
     {question.type === 'MCQ' && question.options.length ? <div role="radiogroup" aria-label="Options" className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
       {question.options.map(option => {
@@ -98,7 +99,7 @@ function QaQuestionView({ question }: { question: QaQuestion }) {
     {checked ? <div className="mt-6 rounded-2xl bg-paper-2 p-4">
       <h3 className="font-semibold">Which part felt tricky?</h3>
       <div className="mt-3 flex flex-wrap gap-2">
-        {parts.map((item, at) => <button key={item.id} type="button" aria-pressed={part === item.id} onClick={() => setPart(item.id)} className={`min-h-11 rounded-full border-2 px-4 text-sm font-semibold ${part === item.id ? 'border-indigo' : 'border-transparent'}`} style={{ background: TINTS[at % TINTS.length] }}>Part {String.fromCharCode(65 + at)}</button>)}
+        {parts.map((item, at) => <button key={item.id} type="button" aria-pressed={part === item.id} onClick={() => (part === item.id ? narration.play() : setPart(item.id))} className={`min-h-11 rounded-full border-2 px-4 text-sm font-semibold ${part === item.id ? 'border-indigo' : 'border-transparent'}`} style={{ background: TINTS[at % TINTS.length] }}>Part {String.fromCharCode(65 + at)}</button>)}
         <button type="button" onClick={() => setPart(null)} className="min-h-11 rounded-full border border-line bg-paper px-4 text-sm font-semibold text-indigo">Show the whole drawing</button>
       </div>
     </div> : null}
@@ -167,7 +168,8 @@ function useNarration(beats: Beat[]) {
         later(350, () => step(index + 1))
       }
       // The time guess draws the pieces in step; a voice's word boundaries, when it reports them, move them on sooner.
-      const timed = () => beat.reveal.forEach((_, k) => later((k / beat.reveal.length) * seconds * 1000, () => show(piecesAt(beat, k / beat.reveal.length))))
+      let timing = false
+      const timed = () => { if (timing) return; timing = true; beat.reveal.forEach((_, k) => later((k / beat.reveal.length) * seconds * 1000, () => show(piecesAt(beat, k / beat.reveal.length)))) }
       const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined
       if (settings.current.muted || !synth) { timed(); later(seconds * 1000 + 300, finish); return }
       const utterance = new SpeechSynthesisUtterance(beat.say)
@@ -198,6 +200,8 @@ function useNarration(beats: Beat[]) {
     pause: stop,
     resume: () => playFrom(at),
     stop,
-    setRate, setMuted,
+    // A new speed or mute applies at once: the line being said starts again with it.
+    setRate: (value: number) => { setRate(value); settings.current.rate = value; if (playing) playFrom(at) },
+    setMuted: (value: boolean) => { setMuted(value); settings.current.muted = value; if (playing) playFrom(at) },
   }
 }

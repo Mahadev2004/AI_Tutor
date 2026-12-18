@@ -31,7 +31,9 @@ test('a part draws in its own facts with its line, and the working lines with it
   assert.ok(b.added.length > 0 && b.added.every(piece => piece.added))
   const beats = partBeats(triangle, 'b')
   assert.equal(beats[0].caption, triangle.breakdown.parts[1].say)
-  assert.match(beats[1].say, /This part needs A triangle cut at the centroid/)
+  // A formula's name reads mid-sentence: "needs a triangle cut", not "needs A triangle cut".
+  assert.equal(beats[1].say, 'This part needs a triangle cut at the centroid.')
+  assert.equal(partBeats(triangle, 'a')[1].say, "This part needs Heron's formula.")
   assert.equal(beats.at(-1)!.flash, true)
   assert.deepEqual(beats.at(-1)!.reveal, b.added)
   assert.equal(partBeats(triangle, 'nope').length, 0)

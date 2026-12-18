@@ -30,7 +30,7 @@ export default function QaBreakPage() {
   return <div className="qa-break">
     <section aria-label="QA Revision" className="mb-5 rounded-2xl border border-line bg-paper p-4">
       <h2 className="font-semibold">QA Revision · Break the question</h2>
-      <p className="mt-1 text-sm leading-6 text-ink-muted">Answer and check, then pick the part that felt tricky: a voice explains it while its drawing builds. A sample of {QUESTIONS.length} questions from the client's QA Revision; the voice is your browser's for now.</p>
+      <p className="mt-1 text-sm leading-6 text-ink-muted">Read the question in its parts. If a part does not make sense, pick it: a voice explains it while its drawing builds, before you solve. After you check, a part explains how it is used. A sample of {QUESTIONS.length} questions from the client's QA Revision; the voice is your browser's for now.</p>
       <label className="mt-3 block text-xs text-ink-muted">Question
         <select aria-label="Question" value={index} onChange={event => setIndex(Number(event.target.value))} className="mt-1 block w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink">
           {QUESTIONS.map((item, at) => <option key={item.id} value={at}>{AREAS[item.area] ?? item.area} · {item.subtopic ?? item.id} ({item.id.replace('#', ' Q')})</option>)}
@@ -65,7 +65,7 @@ function QaQuestionView({ question }: { question: QaQuestion }) {
   const parts = question.breakdown.parts
   const right = checked && sameAnswer(chosen, question.answer)
   const tints = useMemo(() => Object.fromEntries(parts.map((item, at) => [item.id, TINTS[at % TINTS.length]])), [parts])
-  const beats = useMemo(() => (part ? partBeats(question, part) : []), [question, part])
+  const beats = useMemo(() => (part ? partBeats(question, part, checked) : []), [question, part, checked])
   const narration = useNarration(beats)
   const partIndex = part ? parts.findIndex(item => item.id === part) : -1
   const prompt = useMemo(() => promptPieces(question), [question])
@@ -96,13 +96,14 @@ function QaQuestionView({ question }: { question: QaQuestion }) {
     </div>
     <p className={`mt-3 rounded-xl px-4 py-2.5 text-sm transition-shadow ${narration.flash ? 'shadow-[0_0_0_3px_var(--indigo)]' : ''}`} style={{ background: ASK_TINT }}><b>What it asks: </b><ClyMathText text={question.breakdown.ask} /></p>
 
-    {checked ? <div className="mt-6 rounded-2xl bg-paper-2 p-4">
-      <h3 className="font-semibold">Which part felt tricky?</h3>
+    <div className="mt-6 rounded-2xl bg-paper-2 p-4">
+      <h3 className="font-semibold">{checked ? 'Which part felt tricky?' : 'Did a part not make sense?'}</h3>
+      <p className="mt-1 text-sm text-ink-2">{checked ? 'Pick it to hear how it is used here.' : 'Pick it and hear it explained before you solve. Nothing gives the answer away.'}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {parts.map((item, at) => <button key={item.id} type="button" aria-pressed={part === item.id} onClick={() => (part === item.id ? narration.play() : setPart(item.id))} className={`min-h-11 rounded-full border-2 px-4 text-sm font-semibold ${part === item.id ? 'border-indigo' : 'border-transparent'}`} style={{ background: TINTS[at % TINTS.length] }}>Part {String.fromCharCode(65 + at)}</button>)}
         <button type="button" onClick={() => setPart(null)} className="min-h-11 rounded-full border border-line bg-paper px-4 text-sm font-semibold text-indigo">Show the whole drawing</button>
       </div>
-    </div> : null}
+    </div>
 
     <div className="mt-5 grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="rounded-2xl border border-line bg-paper p-2">

@@ -9,7 +9,9 @@
 import { mathSegments } from '@/components/ai-companion/cly-math-segments'
 import type { DrawingPiece, QuestionDrawing } from './drawing-types'
 
-export type QaPart = { id: string; text: string; say: string; nudge?: string; formulas?: string[]; needed?: boolean; why: string }
+/** A formula from the question's concept note: its name, the formula, and a small example with other numbers. */
+export type QaConcept = { name: string; tex: string; example?: string }
+export type QaPart = { id: string; text: string; say: string; nudge?: string; formulas?: string[]; concepts?: QaConcept[]; needed?: boolean; why: string }
 export type QaQuestion = {
   id: string; area: string; subtopic?: string; skill?: string; move?: string
   type: 'MCQ' | 'TITA' | string; prompt: string; options: Array<{ id: string; text: string }>; answer: string
@@ -26,8 +28,9 @@ export type Beat = { caption: string; say: string; reveal: DrawingPiece[]; flash
 const TEX_WORDS: Array<[RegExp, string]> = [
   [/\\(?:left|right|displaystyle|limits)\b/g, ''],
   [/\\[,;:! ]|\\quad|\\qquad/g, ' '],
-  [/\^\{?\\circ\}?/g, ' degrees '],
-  [/\\times|\\cdot/g, ' times '],
+  // Only a brace that belongs to the degree sign goes: "\frac{\theta}{360^\circ}" keeps its own.
+  [/\^\{\\circ\}|\^\\circ/g, ' degrees '],
+  [/\\times|\\cdot(?!s)/g, ' times '],
   [/\\div/g, ' divided by '],
   [/\\pm/g, ' plus or minus '],
   [/\\(?:leq?|leqslant)\b/g, ' less than or equal to '],
@@ -52,12 +55,15 @@ export function texToWords(tex: string): string {
       .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, ' $1 over $2 ')
       .replace(/\\sqrt\[([^\]]*)\]\{([^{}]*)\}/g, ' root $1 of $2 ')
       .replace(/\\sqrt\{([^{}]*)\}/g, ' square root of $1 ')
+      .replace(/\\binom\{([^{}]*)\}\{([^{}]*)\}/g, ' $1 choose $2 ')
       .replace(/\^\{2\}|\^2(?!\d)/g, ' squared ')
       .replace(/\^\{3\}|\^3(?!\d)/g, ' cubed ')
       .replace(/\^\{([^{}]*)\}/g, ' to the power $1 ')
       .replace(/_\{([^{}]*)\}/g, ' $1 ')
   }
   text = text
+    .replace(/\|([^|]+)\|/g, ' the modulus of $1 ')
+    .replace(/(\w)!/g, '$1 factorial')
     .replace(/\^(\w)/g, ' to the power $1 ')
     .replace(/_(\w)/g, ' $1 ')
     .replace(/\\([a-zA-Z]+)/g, ' $1 ')
@@ -94,12 +100,27 @@ export function partPieces(drawing: QuestionDrawing, parts: QaPart[], partId: st
   return { given: own.filter(piece => !piece.added), added: own.filter(piece => piece.added) }
 }
 
-/** The narration of one part: its facts, its formulas, then why it matters, with the goal flashed last. */
-export function partBeats(question: QaQuestion, partId: string): Beat[] {
+/**
+ * The narration of one part. Before the student has answered it explains the part without solving it:
+ * its facts, the question to ask about them, and the concept it carries with an example in other
+ * numbers. Once answered: its facts, its formulas, then why it matters here, with the goal flashed last.
+ */
+export function partBeats(question: QaQuestion, partId: string, answered = true): Beat[] {
   const part = question.breakdown.parts.find(item => item.id === partId)
   if (!part) return []
   const { given, added } = partPieces(question.drawing, question.breakdown.parts, partId)
   const beats: Beat[] = [{ caption: part.say, say: speakable(part.say), reveal: given }]
+  if (!answered) {
+    if (part.nudge) beats.push({ caption: `Ask yourself: ${part.nudge}`, say: speakable(`Ask yourself: ${part.nudge}`), reveal: [] })
+    for (const concept of part.concepts ?? []) {
+      const line = `This part uses ${concept.name.replace(/^(A|An|The) /, article => article.toLowerCase())}: $${concept.tex}$.`
+      beats.push({ caption: line, say: speakable(line), reveal: [] })
+      if (concept.example) beats.push({ caption: `For example, ${concept.example}`, say: speakable(`For example, ${concept.example}`), reveal: [] })
+    }
+    const close = 'Now use this part on the question, keeping in mind what it asks.'
+    beats.push({ caption: close, say: close, reveal: [], flash: true })
+    return beats
+  }
   if (part.formulas?.length) {
     // Formula names start a card ("A triangle cut at the centroid"); mid-sentence their article is small.
     const names = part.formulas.map(name => name.replace(/^(A|An|The) /, article => article.toLowerCase()))

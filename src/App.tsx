@@ -4,7 +4,7 @@ import { api, ClyApiError, errorMessage, type DashboardResumeTarget, type Health
 import { ClyCompanion, useClyCompanion } from '@/components/ai-companion/ClyCompanion'
 import { ClyMarkdown } from '@/components/ai-companion/ClyMarkdown'
 import { CLY_HIGHLIGHT_EVENT, type ClyHighlight } from '@/components/ai-companion/ClyVisual'
-import { ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-panel'
+import { CLY_PANEL_SIZE, ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-panel'
 import { LearningRoom } from '@/components/learning-room/LearningRoom'
 
 type View = 'dashboard' | 'practice' | 'room'
@@ -181,7 +181,7 @@ function TestHost() {
   useEffect(() => { setHighlight(null) }, [selected?.id])
   useEffect(() => { if (highlight) document.querySelector('mark[data-cly-mark]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [highlight])
   const markFor = (target: ClyHighlight['target'], option?: string) => highlight && highlight.target === target && (target !== 'option' || highlight.option === option) ? highlight.quote : undefined
-  return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || (view === 'practice' && selected) || (view === 'room' && videoId)) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: panel.width === 'wide' ? 784 : panel.width === 'narrow' ? 576 : 448 } : undefined}>
+  return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || (view === 'practice' && selected) || (view === 'room' && videoId)) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: CLY_PANEL_SIZE } : undefined}>
     <div className={`mx-auto ${view === 'room' ? 'max-w-6xl' : 'max-w-4xl'}`}>
       <header className="mb-7"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo">Clymber · Cly</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Try your tutor.</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-2">A test page for the same Cly panel you’ll use on your home page and beside a question.</p></header>
       {health ? <section className="mb-5 rounded-2xl border border-line bg-paper px-4 py-3" aria-label="Test environment"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">{health.provider === 'mock' ? 'Mock demo · no Gemini calls' : 'Gemini mode · live API calls'}</p><span className="text-xs text-ink-muted">{health.reviewMode ? 'Shared review site' : health.mode === 'demo' ? 'Local test profiles' : 'Website session'}</span></div><p className="mt-1 text-xs leading-5 text-ink-2">{health.provider === 'mock' ? 'Text replies are fixed examples for testing the interface and saved progress. Voice is unavailable in this mode.' : health.keyConfigured ? 'Text and microphone audio are sent to Gemini. A successful voice connection still depends on your key’s model access.' : 'No Gemini key is configured. Add GEMINI_API_KEY to the server’s .env file and restart; text and voice require it.'}</p></section> : null}

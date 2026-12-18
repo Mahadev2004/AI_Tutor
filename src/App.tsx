@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, LogOut } from 'lucide-react'
 import { api, ClyApiError, errorMessage, type DashboardResumeTarget, type Health, type Progress, type Question, type Session, type TestBank, type PaperSection } from '@/lib/cly-api'
 import { ClyCompanion, useClyCompanion } from '@/components/ai-companion/ClyCompanion'
@@ -6,15 +6,17 @@ import { ClyMarkdown } from '@/components/ai-companion/ClyMarkdown'
 import { CLY_HIGHLIGHT_EVENT, type ClyHighlight } from '@/components/ai-companion/ClyVisual'
 import { CLY_PANEL_SIZE, ClyPanelProvider, useClyPanel } from '@/components/ai-companion/cly-panel'
 import { LearningRoom } from '@/components/learning-room/LearningRoom'
+// QA Revision's drawings, KaTeX and sample data load only when that page opens.
+const QaBreakPage = lazy(() => import('@/components/qa-break/QaBreakPage'))
 
-type View = 'dashboard' | 'practice' | 'room'
+type View = 'dashboard' | 'practice' | 'room' | 'qa'
 const ROOM_BANK = 'learning-room'
 
 /** A test host around the production Cly component, not a replacement website UI. */
 function TestHost() {
   const [view, setView] = useState<View>(() => {
     const params = new URLSearchParams(window.location.search)
-    if (params.get('view') === 'dashboard' || params.get('view') === 'practice') return params.get('view') as View
+    if (params.get('view') === 'dashboard' || params.get('view') === 'practice' || params.get('view') === 'qa') return params.get('view') as View
     // ?view=lessons was the Video lessons page, now the Learning Room.
     if (params.get('view') === 'room' || params.get('view') === 'lessons') return 'room'
     return params.get('preview') === 'site' || params.get('controls') === 'test' || params.has('bank') || params.has('section') ? 'practice' : 'dashboard'
@@ -182,11 +184,11 @@ function TestHost() {
   useEffect(() => { if (highlight) document.querySelector('mark[data-cly-mark]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [highlight])
   const markFor = (target: ClyHighlight['target'], option?: string) => highlight && highlight.target === target && (target !== 'option' || highlight.option === option) ? highlight.quote : undefined
   return <main className={`min-h-screen bg-paper-2 px-4 py-6 text-ink sm:px-8 sm:py-8 ${session?.authenticated && (view === 'dashboard' || (view === 'practice' && selected) || (view === 'room' && videoId)) && !companion.open ? 'max-lg:pr-[116px]' : ''}`} style={panel.isOpen ? { marginRight: CLY_PANEL_SIZE } : undefined}>
-    <div className={`mx-auto ${view === 'room' ? 'max-w-6xl' : 'max-w-4xl'}`}>
+    <div className={`mx-auto ${view === 'room' || view === 'qa' ? 'max-w-6xl' : 'max-w-4xl'}`}>
       <header className="mb-7"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo">Clymber · Cly</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Try your tutor.</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-2">A test page for the same Cly panel you’ll use on your home page and beside a question.</p></header>
       {health ? <section className="mb-5 rounded-2xl border border-line bg-paper px-4 py-3" aria-label="Test environment"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">{health.provider === 'mock' ? 'Mock demo · no Gemini calls' : 'Gemini mode · live API calls'}</p><span className="text-xs text-ink-muted">{health.reviewMode ? 'Shared review site' : health.mode === 'demo' ? 'Local test profiles' : 'Website session'}</span></div><p className="mt-1 text-xs leading-5 text-ink-2">{health.provider === 'mock' ? 'Text replies are fixed examples for testing the interface and saved progress. Voice is unavailable in this mode.' : health.keyConfigured ? 'Text and microphone audio are sent to Gemini. A successful voice connection still depends on your key’s model access.' : 'No Gemini key is configured. Add GEMINI_API_KEY to the server’s .env file and restart; text and voice require it.'}</p></section> : null}
       {health?.mode === 'demo' && !health.reviewMode ? <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-line-2 px-4 py-3"><span className="mr-1 text-xs text-ink-muted">Demo profile:</span>{(['learner-a', 'learner-b'] as const).map((id, i) => <button key={id} type="button" className="cly-chip" disabled={busy || session?.profile?.id === id} aria-pressed={session?.profile?.id === id} onClick={() => void login(id)}>{i === 0 ? 'Aditi' : 'Rohan'}</button>)}<span className="min-w-0 text-xs text-ink-muted">Separate test progress. These are not site accounts.</span></div> : null}
-      {session?.authenticated ? <nav aria-label="Test view" className="mb-5 flex flex-wrap gap-2"><button type="button" className="cly-chip" aria-pressed={view === 'dashboard'} disabled={busy} onClick={() => chooseView('dashboard')}>Dashboard</button><button type="button" className="cly-chip" aria-pressed={view === 'practice'} disabled={busy} onClick={() => chooseView('practice')}>Practice</button>{health?.learningRoom !== false ? <button type="button" className="cly-chip" aria-pressed={view === 'room'} disabled={busy} onClick={() => chooseView('room')}>Learning Room</button> : null}</nav> : null}
+      {session?.authenticated ? <nav aria-label="Test view" className="mb-5 flex flex-wrap gap-2"><button type="button" className="cly-chip" aria-pressed={view === 'dashboard'} disabled={busy} onClick={() => chooseView('dashboard')}>Dashboard</button><button type="button" className="cly-chip" aria-pressed={view === 'practice'} disabled={busy} onClick={() => chooseView('practice')}>Practice</button><button type="button" className="cly-chip" aria-pressed={view === 'qa'} disabled={busy} onClick={() => chooseView('qa')}>QA Revision</button>{health?.learningRoom !== false ? <button type="button" className="cly-chip" aria-pressed={view === 'room'} disabled={busy} onClick={() => chooseView('room')}>Learning Room</button> : null}</nav> : null}
       {session?.authenticated && view === 'practice' && banks.length ? <section aria-label="Test paper" className="mb-5 rounded-2xl border border-line bg-paper p-4">
         <div className="flex flex-wrap gap-3">
           <label className="min-w-0 flex-[2] text-xs text-ink-muted">Test paper<select aria-label="Test paper" className="mt-1 block w-full rounded-xl border border-line-2 bg-paper px-3 py-2 text-sm text-ink" value={bankId} onChange={event => chooseBank(event.target.value)}>{banks.map(bank => <option key={bank.id} value={bank.id}>{bank.title} ({bank.questionCount})</option>)}</select></label>
@@ -220,6 +222,7 @@ function TestHost() {
         <p className="mt-4 text-xs leading-5 text-ink-muted">Ask Cly “How am I doing?” for recorded activity across your test sets. Enable testing controls to mark your understanding or use “My progress”. Understanding is your assessment.</p>
         <ClyCompanion key={`${session.profile?.id}:${selected.id}`} handle={companion} questionId={selected.id} questionLabel={`Question ${selected.displayNumber ?? index + 1}`} turnMode={selected.mode} resumeLastDoubtOnOpen={resumeQuestionId === selected.id} provider={health?.provider ?? 'mock'} voices={health?.voices} defaultVoice={health?.voiceName} defaultTeachingStyle={health?.teachingStyle} teachingStyles={health?.teachingStyles} onProgress={setProgress} onBackToDashboard={() => chooseView('dashboard', true)} showProgressControls={health?.mode === 'demo' && showTestingControls} showPreferences={health?.mode === 'demo' && showTestingControls} showSendButton={health?.mode === 'demo' && showTestingControls} />
       </> : null}
+      {session?.authenticated && view === 'qa' && !busy ? <Suspense fallback={<p className="rounded-xl border border-line bg-paper p-4 text-sm">Loading QA Revision…</p>}><QaBreakPage /></Suspense> : null}
       {session?.authenticated && session.profile && view === 'room' && !busy ? <>
         <div className="mb-3 flex items-center justify-between gap-3"><p className="text-sm text-ink-2">{session.profile.displayName}</p><button type="button" className="cly-icon-button" onClick={() => void logout()} aria-label="Sign out of test profile" title="Sign out"><LogOut size={16} /></button></div>
         <LearningRoom key={`${session.profile.id}:${resumeQuestionId ?? ''}`} initialVideoId={videoId} onOpenVideo={openVideo} profileId={session.profile.id} health={health} companion={companion} onProgress={setProgress} resumeLastDoubtOnOpen={Boolean(videoId) && resumeQuestionId === `lr-${videoId}`} showTestingControls={showTestingControls} />
